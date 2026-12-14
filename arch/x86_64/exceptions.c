@@ -1,0 +1,144 @@
+/*
+ * arch/x86_64/exceptions.c - CPU exception reporting. See exceptions.h.
+ */
+#include "arch/x86_64/exceptions.h"
+
+#include "arch/x86_64/cpu.h"
+#include "arch/x86_64/idt.h"
+#include "arch/x86_64/interrupt_frame.h"
+#include "drivers/serial/uart16550.h"
+#include "kernel/panic.h"
+#include "lib/format.h"
+
+#include <stdint.h>
+
+struct exception_info {
+    const char *mnemonic;
+    const char *name;
+};
+
+/* Intel SDM Vol. 3A, table 7-1. Reserved vectors keep a descriptive name. */
+static const struct exception_info exception_table[IDT_EXCEPTION_COUNT] = {
+    [0] = {"#DE", "Divide Error"},
+    [1] = {"#DB", "Debug"},
+    [2] = {"NMI", "Non-Maskable Interrupt"},
+    [3] = {"#BP", "Breakpoint"},
+    [4] = {"#OF", "Overflow"},
+    [5] = {"#BR", "BOUND Range Exceeded"},
+    [6] = {"#UD", "Invalid Opcode"},
+    [7] = {"#NM", "Device Not Available"},
+    [8] = {"#DF", "Double Fault"},
+    [9] = {"---", "Coprocessor Segment Overrun (reserved)"},
+    [10] = {"#TS", "Invalid TSS"},
+    [11] = {"#NP", "Segment Not Present"},
+    [12] = {"#SS", "Stack-Segment Fault"},
+    [13] = {"#GP", "General Protection Fault"},
+    [14] = {"#PF", "Page Fault"},
+    [15] = {"---", "Reserved"},
+    [16] = {"#MF", "x87 Floating-Point Error"},
+    [17] = {"#AC", "Alignment Check"},
+    [18] = {"#MC", "Machine Check"},
+    [19] = {"#XM", "SIMD Floating-Point Exception"},
+    [20] = {"#VE", "Virtualization Exception"},
+    [21] = {"#CP", "Control Protection Exception"},
+    [22] = {"---", "Reserved"},
+    [23] = {"---", "Reserved"},
+    [24] = {"---", "Reserved"},
+    [25] = {"---", "Reserved"},
+    [26] = {"---", "Reserved"},
+    [27] = {"---", "Reserved"},
+    [28] = {"#HV", "Hypervisor Injection Exception"},
+    [29] = {"#VC", "VMM Communication Exception"},
+    [30] = {"#SX", "Security Exception"},
+    [31] = {"---", "Reserved"},
+};
+
+static volatile uint64_t breakpoint_count = 0;
+
+uint64_t exceptions_breakpoint_count(void)
+{
+    return breakpoint_count;
+}
+
+/* Write " name=0x<16 hex digits>". */
+static void write_register(const char *name, uint64_t value)
+{
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+
+    format_hex_u64(hex, sizeof hex, value, 16);
+    uart16550_write(" ");
+    uart16550_write(name);
+    uart16550_write("=");
+    uart16550_write(hex);
+}
+
+static void report_exception(const struct interrupt_frame *frame)
+{
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+
+    /* The vector comes from our own stubs, but check it rather than index the
+     * table with an unvalidated value. */
+    const struct exception_info unknown = {"???", "Unknown Vector"};
+    const struct exception_info *info =
+        frame->vector < IDT_EXCEPTION_COUNT ? &exception_table[frame->vector] : &unknown;
+
+    format_hex_u64(hex, sizeof hex, frame->vector, 2);
+    uart16550_write("\n[exception] ");
+    uart16550_write(info->mnemonic);
+    uart16550_write(" ");
+    uart16550_write(info->name);
+    uart16550_write(" (vector ");
+    uart16550_write(hex);
+    uart16550_write(")\n");
+
+    uart16550_write("[exception]");
+    write_register("error", frame->error_code);
+    if (frame->vector == EXCEPTION_VECTOR_PAGE_FAULT) {
+        /* CR2 holds the faulting address. Read it before anything else can
+         * fault and overwrite it. */
+        write_register("cr2", cpu_read_cr2());
+    }
+    uart16550_write("\n");
+
+    uart16550_write("[exception]");
+    write_register("rip", frame->rip);
+    write_register("cs", frame->cs);
+    write_register("rflags", frame->rflags);
+    uart16550_write("\n[exception]");
+    write_register("rsp", frame->rsp);
+    write_register("ss", frame->ss);
+    uart16550_write("\n[exception]");
+    write_register("rax", frame->rax);
+    write_register("rbx", frame->rbx);
+    write_register("rcx", frame->rcx);
+    uart16550_write("\n[exception]");
+    write_register("rdx", frame->rdx);
+    write_register("rsi", frame->rsi);
+    write_register("rdi", frame->rdi);
+    uart16550_write("\n[exception]");
+    write_register("rbp", frame->rbp);
+    write_register("r8", frame->r8);
+    write_register("r9", frame->r9);
+    uart16550_write("\n[exception]");
+    write_register("r10", frame->r10);
+    write_register("r11", frame->r11);
+    write_register("r12", frame->r12);
+    uart16550_write("\n[exception]");
+    write_register("r13", frame->r13);
+    write_register("r14", frame->r14);
+    write_register("r15", frame->r15);
+    uart16550_write("\n");
+}
+
+void interrupt_dispatch(struct interrupt_frame *frame)
+{
+    if (frame->vector == EXCEPTION_VECTOR_BREAKPOINT) {
+        /* INT3 is a trap: the saved RIP already points past the instruction,
+         * so returning simply resumes execution. */
+        breakpoint_count++;
+        return;
+    }
+
+    report_exception(frame);
+    panic("unhandled CPU exception");
+}
