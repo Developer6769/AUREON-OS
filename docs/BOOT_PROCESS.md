@@ -1,6 +1,7 @@
 # Boot Process
 
-This describes the boot path as implemented in Milestone 0.1 and verified
+This describes the boot path as implemented so far (Milestone 0.1 and the
+Milestone 0.2 work on the GDT, TSS and IDT) and verified
 in QEMU 8.2.2 with OVMF (edk2 2024.02) and Limine 11.2.1.
 
 This document follows AUREON OS from power-on to `kmain()`, and explains
@@ -24,8 +25,9 @@ which component is responsible for each step.
     ▼
  kmain()  (kernel/main.c)
     │  initialises COM1, prints the banner,
-    │  checks the base revision was accepted,
-    │  installs the kernel's own GDT and TSS and verifies both
+    │  checks the base revision was accepted, logs the command line,
+    │  installs the kernel's own GDT, TSS and IDT and verifies each,
+    │  runs a fault self-test if selftest=<case> was given
     ▼
  cpu_halt_forever()
 ```
@@ -66,7 +68,10 @@ Limine:
    permissions in its program header.
 3. Scans the kernel image between the **request markers** for **request**
    structures. Each request has a unique 64-bit ID; Limine fills in a
-   response pointer for every request it supports.
+   response pointer for every request it supports. The kernel makes one
+   request so far: the *executable command line*, which is the `cmdline:`
+   option of the boot entry (empty in `boot/limine.conf`; the
+   fault-injection test images set `selftest=<case>`).
 4. Builds page tables containing the kernel mapping and the *higher-half
    direct map* (HHDM) of physical memory, then calls `ExitBootServices`.
    From then on, UEFI services are no longer available.
@@ -91,7 +96,7 @@ Guaranteed by the Limine protocol specification:
 | `RFLAGS` | `0x2`: interrupts disabled (`IF=0`), direction flag clear |
 | `CS` / data segments | `0x28` / `0x30` in a Limine-provided GDT |
 | GDT | In bootloader-reclaimable memory. The kernel replaces it with its own right after the base revision check (see [INTERRUPTS.md](INTERRUPTS.md)) |
-| IDT | **None loaded** (base 0, limit 0). Any exception triple-faults, which resets the machine |
+| IDT | **None loaded** (base 0, limit 0). Until the kernel loads its own, any exception triple-faults, which resets the machine |
 | `RSP` | Top of a stack of at least 64 KiB, with a return address of 0 pushed |
 | Legacy PIC | All IRQs masked |
 | NX | Enabled in `EFER` if the CPU supports it |
@@ -99,11 +104,12 @@ Guaranteed by the Limine protocol specification:
 
 Implications for the kernel today:
 
-- `kmain()` must never return (the return address is 0) and must not enable
-  interrupts until an IDT exists.
-- Any CPU exception currently resets the machine. With QEMU's
-  `-no-reboot`, it exits instead. The integration test relies on this to
-  detect crashes.
+- `kmain()` must never return (the return address is 0).
+- Before the IDT is loaded (step 6 below), any CPU exception resets the
+  machine. With QEMU's `-no-reboot`, it exits instead; the integration test
+  detects that. After it, exceptions are reported and the kernel panics.
+- Interrupts stay disabled: the IDT has no gates for hardware interrupts
+  yet.
 
 ## 4. Kernel image layout
 
@@ -124,17 +130,29 @@ Each segment is page-aligned, so no page is both writable and executable.
    so it comes first and can report every later failure. If the loopback
    self-test fails, all serial writes become no-ops instead of hanging.
 2. Print `AUREON OS <version>`.
-3. Verify the base revision was accepted. If not, print a `FATAL` line and
-   halt.
-4. Install the kernel's own GDT (`gdt_init`), then read every segment
+3. Verify the base revision was accepted. If not, panic.
+4. Log the kernel command line from Limine (`[boot] command line: "..."`).
+   It is untrusted input, so at most 200 characters are echoed, and any
+   byte that is not printable ASCII is shown as `?`.
+5. Install the kernel's own GDT (`gdt_init`), then read every segment
    register back from the CPU and print the selectors. If any doesn't match
-   the kernel GDT, print a `FATAL` line and halt. See
+   the kernel GDT, panic. See
    [INTERRUPTS.md](INTERRUPTS.md).
-5. Install the TSS (`tss_init`), with IST stacks for the double fault, NMI
+6. Install the TSS (`tss_init`), with IST stacks for the double fault, NMI
    and machine check handlers. Then confirm the CPU accepted it: the task
    register must read `0x28`, and the CPU must have marked the TSS
-   descriptor busy. Otherwise print a `FATAL` line and halt.
-6. Print the completion line and halt with `cli; hlt` in a loop.
+   descriptor busy. Otherwise panic.
+7. Install the IDT (`idt_init`) with gates for the 32 CPU exceptions, and
+   confirm with `SIDT` that the CPU uses it. Then run `INT3` once and check
+   that the handler ran and that registers survived the round trip. See
+   [INTERRUPTS.md](INTERRUPTS.md).
+8. If the command line has `selftest=<case>`, trigger that fault on purpose
+   (`kernel/selftest.c`); it must end in an exception report and a panic.
+   An unknown case also panics.
+9. Print the completion line and halt with `cli; hlt` in a loop.
+
+A *panic* (`kernel/panic.c`) prints `[panic] KERNEL PANIC: <reason>` and
+`[panic] system halted`, then halts the CPU for good.
 
 ## Observed serial output
 
@@ -146,8 +164,11 @@ BdsDxe: starting Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1
 
 AUREON OS 0.1.0-dev
 [boot] Limine base revision 6 accepted
+[boot] command line: ""
 [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
 [tss] loaded: tr=0x28 type=busy
+[idt] loaded: 32 exception gates, limit=0x0fff
+[idt] self-test: int3 handled, execution resumed, registers preserved
 [boot] early initialization complete, halting
 ```
 
@@ -161,5 +182,8 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `boot/limine.conf` | Bootloader configuration |
 | `arch/x86_64/linker.ld` | Kernel virtual layout and segment permissions |
 | `kernel/main.c` | Limine requests and the entry point |
+| `kernel/cmdline.c` | Kernel command line parsing |
+| `kernel/selftest.c` | Fault injection for `selftest=<case>` |
+| `kernel/panic.c` | `panic()` |
 | `drivers/serial/uart16550.c` | COM1 output |
 | `Makefile` | Builds the ELF and the ISO |
