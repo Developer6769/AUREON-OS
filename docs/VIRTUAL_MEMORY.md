@@ -12,6 +12,7 @@ all the memory the bootloader used.
 | Kernel page tables, W^X (`mm/vmm.c`) | **Implemented and verified at boot** |
 | Guarded kernel stack | **Implemented and verified** |
 | Guarded IST (exception) stacks | **Implemented and verified** |
+| Kernel address range allocator, guarded page allocations | **Implemented, unit-tested and verified at boot** |
 | Reclaiming bootloader memory | **Implemented** |
 | Freeing empty page tables after unmap | Planned |
 | User address spaces | Planned (Milestone 0.8) |
@@ -159,6 +160,40 @@ every exception that uses an IST slot, so this takes effect at once.
 The `.bss` stacks remain in use only for exceptions before paging is set
 up.
 
+### Allocating kernel memory
+
+Code that needs memory mapped somewhere in the kernel, the heap first,
+uses `vmm_alloc_pages(pages)` and `vmm_free_pages(address, pages)`.
+Allocations come from a 64 GiB area at `0xffffd00000000000`:
+
+```
+ ...| guard | pages ... | guard | pages ... |   free   ...
+```
+
+- **Address ranges** come from `mm/va_range.c`: a sorted array of free
+  ranges in static storage (256 entries, one per separate hole), first fit
+  from the lowest address, merging with both neighbours on free. Double
+  frees, ranges overlapping free space or outside the area, and a free that
+  would need an entry when none is left are refused.
+- **Every allocation reserves one extra page in front** and leaves it
+  unmapped as a guard page; the pages above it are fresh PMM pages, zeroed,
+  mapped writable and no-execute. If physical memory runs out partway,
+  everything taken so far is given back.
+- **Freeing validates first.** Allocations sit back to back and free space
+  is unmapped, so a live allocation is exactly an unmapped page, the given
+  number of mapped pages, and an unmapped page after them. A wrong address
+  or page count fails that check and panics before anything changes.
+
+`tests/unit/test_va_range.c` checks the free list's invariants (sorted,
+inside the area, never touching, summing to the free total) after every
+operation, 1017 checks. Three deliberate bugs were each caught: no overlap
+check, no merge with the following range, and no capacity check (which
+AddressSanitizer stopped as a buffer overflow).
+
+```
+[vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
+```
+
 ### Reclaiming the bootloader's memory
 
 After the switch, nothing uses bootloader-reclaimable memory any more: the
@@ -182,7 +217,12 @@ At boot, `vmm_self_test()` checks that CR3 holds the kernel's PML4, that
 text, rodata, data and the request page have the intended writable and
 no-execute bits, and that a page mapped at an unused address
 (`0xffffc00000000000`) can be written there, read back through the HHDM,
-and unmapped again.
+and unmapped again. It then allocates 3 pages with `vmm_alloc_pages()`,
+checks they are zeroed and writable with unmapped pages on both sides,
+frees them, checks the physical page count (apart from page tables created
+for the area, which stay) and the address space are restored, and that the
+next allocation reuses the range. Allocating without the guard page made
+the boot panic.
 
 Self-test cases run by `make test-faults` show that the CPU, not just the
 table bits, enforces the protections:
@@ -193,6 +233,8 @@ table bits, enforces the protections:
 | `vmm-exec-data` | call the first byte of `.data` | `#PF`, error `0x11` (present, instruction fetch) |
 | `kernel-stack-overflow` | push until the guard page | `#DF` on IST1, `rsp=0xffffe00000001000` |
 | `ist-stack-overflow` | on the IST1 stack, 64 bytes above its bottom, push until its guard page | `#DF` on a fresh IST1 stack (the CPU always reloads it from the top), `rsp=0xffffe00000021000` |
+| `vmm-alloc-guard` | write 8 bytes below a 1-page allocation | `#PF`, error `0x2` (not present, write), `cr2=0xffffd00000000ff8` |
+| `vmm-bad-free` | free a 2-page allocation as 1 page | panic: `vmm_free_pages: not an allocation from vmm_alloc_pages` |
 
 With text mapped writable and data executable on purpose, the first two
 cases fail. With the guard page under the IST1 stack mapped on purpose, the
@@ -208,8 +250,8 @@ overflow ran one page further (`rsp=0xffffe00000020000`) and
   an empty table in place.
 - **One address space, one CPU.** There is no TLB shootdown, because there
   are no other CPUs yet.
-- **Fixed virtual addresses.** Stacks use fixed slots and the self-test
-  page a fixed address; there is no allocator for kernel virtual address
-  ranges yet.
+- **Stacks still use fixed slots.** The kernel and IST stacks, and the
+  first self-test page, are at fixed addresses rather than from
+  `vmm_alloc_pages()`; new users of kernel memory should use the allocator.
 - **Unguarded early IST stacks.** Until the switch to the kernel's page
   tables, the IST stacks are still the `.bss` ones without guard pages.
