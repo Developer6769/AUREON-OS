@@ -8,8 +8,9 @@ implemented so far.
 |-----------|--------|
 | GDT (Global Descriptor Table) | **Implemented and verified** |
 | TSS (Task State Segment) | **Implemented and verified** |
-| IDT (Interrupt Descriptor Table) | Planned |
-| CPU exception handlers | Planned |
+| IDT (Interrupt Descriptor Table) | **Implemented and verified** |
+| CPU exception handlers | **Implemented and verified** (report and panic) |
+| Hardware interrupts (PIC/APIC, timer) | Planned |
 
 ## The GDT
 
@@ -95,7 +96,7 @@ trust that the load worked) and prints:
 [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
 ```
 
-If any value is wrong, the kernel prints a `FATAL` line and halts. The QEMU
+If any value is wrong, the kernel panics (`[panic] KERNEL PANIC: ...`). The QEMU
 boot test expects this exact line.
 
 It was also checked once by hand with the QEMU monitor (`info registers`):
@@ -148,7 +149,7 @@ a separate, known-good stack, and the handler can report what happened.
 | 3 | Machine check (`#MC`) | Hardware error; the interrupted state cannot be trusted |
 
 Each stack is 16 KiB, statically allocated (there is no memory allocator
-yet). The IDT entries that select them are added in the next step.
+yet). The IDT gates for vectors 8, 2 and 18 select them (see below).
 
 ### Descriptor and loading
 
@@ -165,7 +166,7 @@ descriptor names an *available* TSS, and changes its type in the GDT to
 ### Verification
 
 The kernel doesn't trust that LTR worked. It checks two things only the CPU
-could have caused, and halts with `FATAL` if either is wrong:
+could have caused, and panics if either is wrong:
 
 - `STR` (read task register) returns `0x28`;
 - the TSS descriptor in the GDT now has the *busy* type.
@@ -194,3 +195,114 @@ It was also checked once by hand with the QEMU monitor:
   the first switch to user mode.
 - **One TSS.** Each CPU core will need its own TSS and IST stacks once more
   cores are started.
+
+## The IDT
+
+### Gates
+
+The *Interrupt Descriptor Table* has 256 entries, one per vector. Each is a
+16-byte *gate* holding the handler address, the code segment selector, an
+IST index, the gate type and the privilege level allowed to raise the
+vector with `INT n`. `idt_make_gate()` (`arch/x86_64/idt_descriptor.h`)
+builds one and is unit-tested (`tests/unit/test_idt_descriptor.c`).
+
+`idt_init()` (`arch/x86_64/idt.c`) fills the 32 CPU exception vectors; the
+other 224 stay zero, which the CPU treats as *not present*. Every exception
+gate is:
+
+| Field | Value | Why |
+|-------|-------|-----|
+| Selector | `0x08` | Kernel code segment |
+| Type | Interrupt gate | Clears `IF` on entry, so no maskable interrupt can run on top of a half-handled fault |
+| DPL | 0 | User code (later) cannot raise exceptions with `INT n` |
+| IST | 1 for `#DF`, 2 for `NMI`, 3 for `#MC`, 0 (no switch) otherwise | See [Why the IST matters](#why-the-ist-matters) |
+
+The table lives in `.bss` (zeroed by Limine) and is loaded with `LIDT`
+(limit `0x0fff` = 256 × 16 − 1).
+
+### Entry stubs (`arch/x86_64/isr_stubs.asm`)
+
+Each vector has its own small assembly stub. The CPU pushes an error code
+for only some exceptions (8, 10–14, 17, 21, 29, 30), so stubs for the others
+push a placeholder 0 first; every stub then pushes its vector number. All of
+them jump to `isr_common`, which:
+
+1. pushes all 15 general-purpose registers;
+2. passes the stack pointer, now pointing at a `struct interrupt_frame`
+   (`arch/x86_64/interrupt_frame.h`), to `interrupt_dispatch()`, after `cld`
+   because the C ABI requires the direction flag clear;
+3. restores the registers from the frame, drops the vector and error code,
+   and returns with `IRETQ`.
+
+The frame is 22 × 8 = 176 bytes, a multiple of 16, so the stack stays
+16-byte aligned for the C call (the CPU aligns `RSP` before pushing its own
+part). Static assertions pin the field offsets to the push order.
+
+### Exception handling (`arch/x86_64/exceptions.c`)
+
+- **`#BP` (vector 3)** is counted and returns. `INT3` is a trap: the saved
+  `RIP` already points past the instruction, so execution simply resumes.
+- **Every other exception** is fatal for now. The handler prints a report
+  and calls `panic()`:
+
+  ```
+  [exception] #PF Page Fault (vector 0x0e)
+  [exception] error=0x0000000000000000 cr2=0x0000700000000000
+  [exception] rip=... cs=0x0000000000000008 rflags=...
+  [exception] rsp=... ss=0x0000000000000010
+  [exception] rax=... rbx=... rcx=...
+  ...
+  [panic] KERNEL PANIC: unhandled CPU exception
+  [panic] system halted
+  ```
+
+  The report names the exception (Intel SDM Vol. 3A, table 7-1), and gives
+  the error code, the interrupted `RIP`, `CS`, `RFLAGS`, `RSP`, `SS` and all
+  general-purpose registers. For a page fault it also gives `CR2`, the
+  faulting address, read before anything else could fault and overwrite it.
+
+`panic()` (`kernel/panic.c`) disables interrupts, prints the reason and halts
+the CPU for good. A second panic while printing the first just halts.
+
+### Verification
+
+At boot, `kmain()` checks with `SIDT` that the CPU's IDTR holds the kernel
+IDT's base and limit, then runs a self-test of the whole path:
+
+```
+[idt] loaded: 32 exception gates, limit=0x0fff
+[idt] self-test: int3 handled, execution resumed, registers preserved
+```
+
+The self-test loads markers into `R8` and `R11`, runs `INT3`, and checks
+that the breakpoint handler ran exactly once and that both registers came
+back unchanged. Both are caller-saved, so the C handler is free to clobber
+them: only the stub's save and restore can preserve them, and the two
+different markers would also catch a restore that swapped them.
+
+The fatal path is tested by causing real faults. Booting with
+`selftest=<case>` on the kernel command line (`kernel/selftest.c`) makes the
+kernel trigger one deliberately after the self-test:
+
+| Case | Trigger | Exception |
+|------|---------|-----------|
+| `fault-de` | `div` by zero | `#DE`, vector 0x00 |
+| `fault-ud` | `ud2` | `#UD`, vector 0x06 |
+| `fault-gp` | read of non-canonical `0x0000800000000000` | `#GP`, vector 0x0d |
+| `fault-pf` | read of unmapped `0x0000700000000000` | `#PF`, vector 0x0e |
+| `fault-df` | `int3` with `RSP` pointing at unmapped memory | `#DF`, vector 0x08 |
+
+The triggers are inline assembly, because dividing by zero or dereferencing
+an invalid pointer in C is undefined behaviour the compiler may remove. The
+double fault case tests the IST: the CPU cannot push the `#BP` frame, nor
+the `#PF` frame that follows, and only the switch to the IST1 stack lets the
+`#DF` be reported, with the unusable `rsp=0x0000700000000000` in the frame.
+`make test-faults` boots each case in QEMU and checks the report (see
+[TESTING.md](TESTING.md)).
+
+### Known limitations
+
+- **Every exception except `#BP` panics.** Page faults will become
+  recoverable with virtual memory (Milestone 0.4).
+- **No hardware interrupts.** Vectors 32–255 are not present and interrupts
+  stay disabled; the timer and other devices come with Milestone 0.6.
