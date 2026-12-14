@@ -109,26 +109,28 @@ input file.
 
 ## QEMU fault-injection tests
 
-`make test-faults` checks that CPU exceptions are reported correctly, which
-can only be tested by causing them. It builds one extra image per case under
+`make test-faults` checks that CPU exceptions are reported correctly, and
+that the kernel's own consistency checks fire, which can only be tested by
+causing the failure. It builds one extra image per case under
 `build/selftest/`, identical to the normal image except that the boot entry
 has `cmdline: selftest=<case>`. With that option the kernel deliberately
-triggers the fault after early initialization (see `kernel/selftest.h`).
+triggers the failure after early initialization (see `kernel/selftest.h`).
 Each image is booted with `boot_test.py --case <case>`.
 
-| Case | Fault triggered | Expected report |
-|------|-----------------|-----------------|
+| Case | Failure triggered | Expected report |
+|------|-------------------|-----------------|
 | `fault-de` | `div` by zero | `#DE Divide Error (vector 0x00)`, error 0 |
 | `fault-ud` | `ud2` | `#UD Invalid Opcode (vector 0x06)`, error 0 |
 | `fault-gp` | read of a non-canonical address | `#GP General Protection Fault (vector 0x0d)`, error 0 |
 | `fault-pf` | read of an unmapped address | `#PF Page Fault (vector 0x0e)`, error 0, `cr2=0x0000700000000000` |
 | `fault-df` | `int3` with RSP pointing at unmapped memory | `#DF Double Fault (vector 0x08)`, error 0, interrupted `rsp=0x0000700000000000` |
+| `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
 
 For every case the test expects the normal boot lines up to the PMM
 self-test, the command line echo `selftest=<case>`, the line
-`[selftest] triggering <case>`, the exception report, then
-`[panic] KERNEL PANIC: unhandled CPU exception` and `[panic] system halted`,
-and finally that the VM stays halted. The double fault case is reported only
+`[selftest] triggering <case>`, then the case's report and panic line
+(`[panic] KERNEL PANIC: unhandled CPU exception` for the CPU faults),
+`[panic] system halted`, and finally that the VM stays halted. The double fault case is reported only
 because its IDT gate switches to the dedicated IST1 stack; without it the
 CPU would triple fault and QEMU would exit, failing the test.
 
@@ -138,7 +140,9 @@ a test configuration cannot pass silently.
 
 The harness was checked against the wrong expectation: booting the
 `fault-ud` image as `--case fault-pf`, and the `fault-gp` image as
-`--case normal`, both fail with exit status 1.
+`--case normal`, both fail with exit status 1. Disabling the double-free
+check in `pmm_free_page()` makes the `pmm-double-free` case fail with
+`self-test fault did not occur`.
 
 ## Continuous integration
 

@@ -53,11 +53,11 @@ AUREON OS 0.1.0-dev
 ```
 
 This is verified automatically on every push: CI runs host-side unit tests,
-builds the kernel and boots it in QEMU. It also boots it five more times with
+builds the kernel and boots it in QEMU. It also boots it six more times with
 `selftest=<case>` on the command line, which makes the kernel deliberately
-trigger a divide error, invalid opcode, general protection fault, page fault
-or double fault, and checks each exception report (see
-[docs/TESTING.md](docs/TESTING.md)).
+trigger a divide error, invalid opcode, general protection fault, page fault,
+double fault or a double free of a physical page, and checks each report and
+panic (see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
 
