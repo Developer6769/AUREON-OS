@@ -124,7 +124,10 @@ back, frees them, and checks the free count is restored:
 [pmm] self-test: 2 pages allocated, written, verified and freed
 ```
 
-The QEMU boot test expects this line and the tracking line.
+The QEMU boot test expects this line and the tracking line. The
+double-free check is tested separately: booting with
+`selftest=pmm-double-free` frees a page twice, and `make test-faults`
+expects the panic.
 
 ### Known limitations
 
