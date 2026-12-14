@@ -25,8 +25,10 @@ import argparse
 import queue
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -237,6 +239,24 @@ def run(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_with_fresh_vars(args: argparse.Namespace) -> int:
+    """Run the test on a private copy of the OVMF variable store.
+
+    The firmware writes to its variable store on every boot. Sharing one file
+    between runs means a QEMU stopped in the middle of a write can leave it
+    corrupt, and every later boot then hangs in the firmware. A fresh copy
+    per run, deleted afterwards, makes each boot independent.
+    """
+    template = Path(args.ovmf_vars)
+    if not template.is_file():
+        print(f"error: required file not found: {template}", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory(prefix="aureon-boot-test-") as scratch:
+        private_vars = Path(scratch) / "ovmf_vars.fd"
+        shutil.copyfile(template, private_vars)
+        return run(argparse.Namespace(**{**vars(args), "ovmf_vars": private_vars}))
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--qemu", default="qemu-system-x86_64",
@@ -246,7 +266,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--iso", required=True, type=Path, help="bootable ISO image")
     parser.add_argument("--ovmf-code", required=True, type=Path, help="OVMF code firmware")
     parser.add_argument("--ovmf-vars", required=True, type=Path,
-                        help="writable copy of the OVMF variable store")
+                        help="OVMF variable store to start from; it is never modified, "
+                             "each run boots with a private copy")
     parser.add_argument("--timeout", type=float, default=30.0,
                         help="seconds to wait for all expected lines (default: 30)")
     parser.add_argument("--log", default=None,
@@ -259,4 +280,4 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 if __name__ == "__main__":
-    sys.exit(run(parse_args(sys.argv[1:])))
+    sys.exit(run_with_fresh_vars(parse_args(sys.argv[1:])))

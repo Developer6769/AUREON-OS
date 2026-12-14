@@ -246,15 +246,17 @@ run-gui: $(ISO_IMAGE) $(OVMF_VARS_COPY)
 debug: $(ISO_IMAGE) $(OVMF_VARS_COPY)
 	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio -s -S
 
+# The tests start from the system variable store; boot_test.py gives each boot
+# its own copy, so one interrupted run cannot leave a corrupt store behind.
 BOOT_TEST := $(PYTHON) tests/integration/boot_test.py \
-	--qemu $(QEMU) --ovmf-code $(OVMF_CODE) --ovmf-vars $(OVMF_VARS_COPY)
+	--qemu $(QEMU) --ovmf-code $(OVMF_CODE) --ovmf-vars $(OVMF_VARS)
 
-test: $(ISO_IMAGE) $(OVMF_VARS_COPY)
+test: $(ISO_IMAGE)
 	$(BOOT_TEST) --case normal --iso $(ISO_IMAGE)
 
 # Boot every fault-injection image. All cases run even if one fails; the
 # target fails if any did.
-test-faults: $(SELFTEST_ISOS) $(OVMF_VARS_COPY)
+test-faults: $(SELFTEST_ISOS)
 	@failed=""; \
 	for case in $(SELFTEST_CASES); do \
 		$(BOOT_TEST) --case $$case --iso $(SELFTEST_DIR)/$$case.iso || failed="$$failed $$case"; \
