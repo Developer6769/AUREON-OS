@@ -24,6 +24,7 @@
 
 #include <limine.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /*
@@ -52,8 +53,48 @@ static volatile uint64_t limine_requests_start_marker[] = LIMINE_REQUESTS_START_
 LIMINE_REQUEST_IN(".limine_requests")
 static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(AUREON_LIMINE_BASE_REVISION);
 
+/* The `cmdline:` option of the boot entry in limine.conf. */
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_executable_cmdline_request cmdline_request = {
+    .id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID,
+    .revision = 0,
+};
+
 LIMINE_REQUEST_IN(".limine_requests_end")
 static volatile uint64_t limine_requests_end_marker[] = LIMINE_REQUESTS_END_MARKER;
+
+/* Longest command line echoed in the boot log; the rest is elided. */
+#define CMDLINE_LOG_MAX_CHARS 200
+
+/*
+ * The kernel command line from Limine, or "" if the bootloader gave none.
+ * Never NULL.
+ */
+static const char *boot_cmdline(void)
+{
+    const struct limine_executable_cmdline_response *response = cmdline_request.response;
+
+    if (response == NULL || response->cmdline == NULL) {
+        return "";
+    }
+    return response->cmdline;
+}
+
+/*
+ * Echo the command line to the boot log. It is untrusted input, so the output
+ * is capped, and anything other than printable ASCII is shown as '?' so it
+ * cannot inject terminal control sequences into the log.
+ */
+static void log_cmdline(const char *cmdline)
+{
+    uart16550_write("[boot] command line: \"");
+    size_t i = 0;
+    for (; i < CMDLINE_LOG_MAX_CHARS && cmdline[i] != '\0'; i++) {
+        const char c = cmdline[i];
+        uart16550_putc(c >= ' ' && c <= '~' ? c : '?');
+    }
+    uart16550_write(cmdline[i] != '\0' ? "...\"\n" : "\"\n");
+}
 
 /* Write " <name>=0x<selector>" to the serial port. */
 static void log_selector(const char *name, uint16_t selector)
@@ -183,6 +224,9 @@ __attribute__((noreturn)) void kmain(void)
         panic("bootloader does not support Limine base revision " BASE_REVISION_STR);
     }
     uart16550_write("[boot] Limine base revision " BASE_REVISION_STR " accepted\n");
+
+    const char *cmdline = boot_cmdline();
+    log_cmdline(cmdline);
 
     init_gdt();
     init_tss();
