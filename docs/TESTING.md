@@ -41,6 +41,7 @@ that is pure computation, with no hardware access.
 | `test_gdt_descriptor` | `arch/x86_64/gdt_descriptor.h` | Flat 64-bit kernel/user descriptors against their known encodings; base/limit field splitting; truncation of oversized fields; 16-byte TSS descriptors and the available/busy types |
 | `test_format` | `lib/format.c` | Hex formatting, zero padding, exact-fit and too-small buffers, NULL/zero-size output |
 | `test_idt_descriptor` | `arch/x86_64/idt_descriptor.h` | Kernel interrupt gate with an IST stack and user trap gate against their known encodings; each offset byte in its own field; truncation of oversized IST, type and DPL fields |
+| `test_page_bitmap` | `mm/page_bitmap.c` | Starts all used; lowest-first allocation until exhausted; free and reuse below the search hint; double free and out-of-range pages rejected; padding bits in a partial last word never allocated; ranges clipped without overflow and counted exactly; zero pages |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
 
 The framework was validated by introducing a wrong expectation and
@@ -69,16 +70,27 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [tss] loaded: tr=0x28 type=busy
    [idt] loaded: 32 exception gates, limit=0x0fff
    [idt] self-test: int3 handled, execution resumed, registers preserved
+   [boot] HHDM offset 0x<16 hex digits>
+   [memmap] <n> regions, usable <n> KiB
+   [pmm] tracking <n> pages, bitmap <n> KiB at 0x<not 0>, free <n> KiB
+   [pmm] self-test: 2 pages allocated, written, verified and freed
    [boot] early initialization complete, halting
    ```
    The name and version are read from `kernel/version.h`, so the test never
    falls out of sync with the kernel. Each expected line is a regular
-   expression that must match the whole line; most are literal text.
+   expression that must match the whole line; most are literal text. Sizes
+   that depend on the firmware's memory map are matched by pattern; the
+   individual memory map lines in between are not checked.
 2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
    that is not itself the next expected line fails the test immediately.
 3. **The kernel stays halted:** after the last line, the VM must still be
    running 2 seconds later. QEMU runs with `-no-reboot`, so a CPU reset,
    such as a triple fault, makes QEMU exit and the test fail.
+
+Each run boots with a private, temporary copy of the OVMF variable store,
+deleted afterwards. The firmware writes to the store on every boot, and a
+shared copy was once left corrupt by an interrupted run, which made every
+later boot hang in the firmware.
 
 The captured serial output is printed and saved to
 `build/boot_test_<case>.log` (`build/boot_test_normal.log` here). In CI, it is uploaded as part of the
@@ -112,7 +124,7 @@ Each image is booted with `boot_test.py --case <case>`.
 | `fault-pf` | read of an unmapped address | `#PF Page Fault (vector 0x0e)`, error 0, `cr2=0x0000700000000000` |
 | `fault-df` | `int3` with RSP pointing at unmapped memory | `#DF Double Fault (vector 0x08)`, error 0, interrupted `rsp=0x0000700000000000` |
 
-For every case the test expects the normal boot lines up to the IDT
+For every case the test expects the normal boot lines up to the PMM
 self-test, the command line echo `selftest=<case>`, the line
 `[selftest] triggering <case>`, the exception report, then
 `[panic] KERNEL PANIC: unhandled CPU exception` and `[panic] system halted`,
