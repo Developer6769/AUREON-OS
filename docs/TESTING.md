@@ -37,7 +37,7 @@ that is pure computation, with no hardware access.
 
 | Test | Code under test | Checks |
 |------|-----------------|--------|
-| `test_gdt_descriptor` | `arch/x86_64/gdt_descriptor.h` | Flat 64-bit kernel/user descriptors against their known encodings; base/limit field splitting; truncation of oversized fields |
+| `test_gdt_descriptor` | `arch/x86_64/gdt_descriptor.h` | Flat 64-bit kernel/user descriptors against their known encodings; base/limit field splitting; truncation of oversized fields; 16-byte TSS descriptors and the available/busy types |
 | `test_format` | `lib/format.c` | Hex formatting, zero padding, exact-fit and too-small buffers, NULL/zero-size output |
 
 The framework was validated by introducing a wrong expectation and
@@ -62,6 +62,7 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    AUREON OS <version>
    [boot] Limine base revision 6 accepted
    [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
+   [tss] loaded: tr=0x28 type=busy
    [boot] early initialization complete, halting
    ```
    The name and version are read from `kernel/version.h`, so the test never
