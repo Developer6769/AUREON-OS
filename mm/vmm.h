@@ -68,6 +68,28 @@ bool vmm_translate(uint64_t virtual_address, uint64_t *physical_address, uint64_
  */
 uint64_t vmm_map_stack(unsigned int slot, unsigned int pages);
 
+/*
+ * Kernel allocations of mapped memory come from this area. Each one has an
+ * unmapped guard page directly below it.
+ */
+#define VMM_ALLOC_AREA      0xffffd00000000000ull
+#define VMM_ALLOC_AREA_SIZE 0x0000001000000000ull /* 64 GiB */
+
+/*
+ * Allocate `pages` pages of zeroed, writable, non-executable kernel memory at
+ * a fresh address range with an unmapped guard page below it. Returns the
+ * address, or 0 if there is not enough address space or physical memory (in
+ * which case nothing stays allocated).
+ */
+uint64_t vmm_alloc_pages(unsigned int pages);
+
+/*
+ * Free an allocation from vmm_alloc_pages(): unmap the pages, return them to
+ * the PMM and the range (guard page included) to the address allocator.
+ * Panics if `address` and `pages` are not exactly a live allocation.
+ */
+void vmm_free_pages(uint64_t address, unsigned int pages);
+
 /* Physical address of the kernel PML4 (the value loaded into CR3). */
 uint64_t vmm_kernel_root(void);
 
