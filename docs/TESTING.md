@@ -10,6 +10,7 @@ Test categories that do not exist yet are listed as planned.
 | Formatting | `make check-format` | Yes | Implemented |
 | Build (warnings are errors) | `make` | Yes | Implemented |
 | QEMU boot test | `make test` | Yes | Implemented |
+| QEMU fault-injection tests | `make test-faults` | Yes | Implemented |
 | Host-side unit tests | `make unit-test` | Yes | Implemented |
 | Regression tests | — | — | Planned (added with the first fixed bug) |
 
@@ -39,6 +40,8 @@ that is pure computation, with no hardware access.
 |------|-----------------|--------|
 | `test_gdt_descriptor` | `arch/x86_64/gdt_descriptor.h` | Flat 64-bit kernel/user descriptors against their known encodings; base/limit field splitting; truncation of oversized fields; 16-byte TSS descriptors and the available/busy types |
 | `test_format` | `lib/format.c` | Hex formatting, zero padding, exact-fit and too-small buffers, NULL/zero-size output |
+| `test_idt_descriptor` | `arch/x86_64/idt_descriptor.h` | Kernel interrupt gate with an IST stack and user trap gate against their known encodings; each offset byte in its own field; truncation of oversized IST, type and DPL fields |
+| `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
 
 The framework was validated by introducing a wrong expectation and
 confirming that the run reported it and exited with status 1.
@@ -61,21 +64,24 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    ```
    AUREON OS <version>
    [boot] Limine base revision 6 accepted
+   [boot] command line: ""
    [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
    [tss] loaded: tr=0x28 type=busy
+   [idt] loaded: 32 exception gates, limit=0x0fff
+   [idt] self-test: int3 handled, execution resumed, registers preserved
    [boot] early initialization complete, halting
    ```
    The name and version are read from `kernel/version.h`, so the test never
-   falls out of sync with the kernel.
-2. **No fatal errors:** any line containing `FATAL` or `PANIC` fails the
-   test immediately.
+   falls out of sync with the kernel. Each expected line is a regular
+   expression that must match the whole line; most are literal text.
+2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
+   that is not itself the next expected line fails the test immediately.
 3. **The kernel stays halted:** after the last line, the VM must still be
    running 2 seconds later. QEMU runs with `-no-reboot`, so a CPU reset,
-   such as the triple fault caused by an exception with no IDT, makes QEMU
-   exit and the test fail.
+   such as a triple fault, makes QEMU exit and the test fail.
 
 The captured serial output is printed and saved to
-`build/boot_test_serial.log`. In CI, it is uploaded as part of the
+`build/boot_test_<case>.log` (`build/boot_test_normal.log` here). In CI, it is uploaded as part of the
 `aureon-os-boot` artifact, together with the ISO and kernel ELF.
 
 Exit status: `0` pass, `1` test failure, `2` setup error (for example, a
@@ -89,9 +95,44 @@ passes and that each failure mode is reported distinctly: a `FATAL` line,
 an early VM exit after the last line, a hang (timeout), and a missing
 input file.
 
+## QEMU fault-injection tests
+
+`make test-faults` checks that CPU exceptions are reported correctly, which
+can only be tested by causing them. It builds one extra image per case under
+`build/selftest/`, identical to the normal image except that the boot entry
+has `cmdline: selftest=<case>`. With that option the kernel deliberately
+triggers the fault after early initialization (see `kernel/selftest.h`).
+Each image is booted with `boot_test.py --case <case>`.
+
+| Case | Fault triggered | Expected report |
+|------|-----------------|-----------------|
+| `fault-de` | `div` by zero | `#DE Divide Error (vector 0x00)`, error 0 |
+| `fault-ud` | `ud2` | `#UD Invalid Opcode (vector 0x06)`, error 0 |
+| `fault-gp` | read of a non-canonical address | `#GP General Protection Fault (vector 0x0d)`, error 0 |
+| `fault-pf` | read of an unmapped address | `#PF Page Fault (vector 0x0e)`, error 0, `cr2=0x0000700000000000` |
+| `fault-df` | `int3` with RSP pointing at unmapped memory | `#DF Double Fault (vector 0x08)`, error 0, interrupted `rsp=0x0000700000000000` |
+
+For every case the test expects the normal boot lines up to the IDT
+self-test, the command line echo `selftest=<case>`, the line
+`[selftest] triggering <case>`, the exception report, then
+`[panic] KERNEL PANIC: unhandled CPU exception` and `[panic] system halted`,
+and finally that the VM stays halted. The double fault case is reported only
+because its IDT gate switches to the dedicated IST1 stack; without it the
+CPU would triple fault and QEMU would exit, failing the test.
+
+All cases run even if one fails, and the target fails if any did. An
+unknown `selftest=` value panics rather than booting normally, so a typo in
+a test configuration cannot pass silently.
+
+The harness was checked against the wrong expectation: booting the
+`fault-ud` image as `--case fault-pf`, and the `fault-gp` image as
+`--case normal`, both fail with exit status 1.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `main`, on pull requests,
 and on manual dispatch. It uses `ubuntu-24.04`, the same distribution as the
 WSL2 development environment, and runs the formatting check, the unit
-tests, the build and the boot test, in that order.
+tests, the build, the boot test and the fault-injection tests, in that
+order. The ISO, the kernel ELF and every `build/boot_test_*.log` are
+uploaded as the `aureon-os-boot` artifact, also when a step fails.
