@@ -23,6 +23,7 @@
 #include "kernel/version.h"
 #include "lib/format.h"
 #include "mm/memmap.h"
+#include "mm/pmm.h"
 
 #include <limine.h>
 #include <stdbool.h>
@@ -250,6 +251,51 @@ static void init_memory_info(void)
     if (memmap_log(memmap) == 0) {
         panic("the memory map has no usable memory");
     }
+    pmm_init(memmap, hhdm->offset);
+}
+
+/*
+ * Exercise the physical memory manager once: two allocations must be
+ * distinct, page-aligned pages that hold what is written to them through the
+ * HHDM, and freeing both must restore the free count exactly.
+ */
+static void pmm_self_test(void)
+{
+    const uint64_t free_before = pmm_free_page_count();
+    const uint64_t first = pmm_alloc_page();
+    const uint64_t second = pmm_alloc_page();
+
+    if (first == PMM_NO_PAGE || second == PMM_NO_PAGE) {
+        panic("PMM self-test: allocation failed");
+    }
+    if (first == second || first % PMM_PAGE_SIZE != 0 || second % PMM_PAGE_SIZE != 0) {
+        panic("PMM self-test: pages are not distinct and page-aligned");
+    }
+    if (pmm_free_page_count() != free_before - 2) {
+        panic("PMM self-test: free count did not drop by two");
+    }
+
+    /* Fill each whole page with its own pattern, then check both: overlap or
+     * an unmapped page would show up here (or fault). */
+    volatile uint64_t *const a = pmm_physical_to_virtual(first);
+    volatile uint64_t *const b = pmm_physical_to_virtual(second);
+    const size_t words = PMM_PAGE_SIZE / sizeof(uint64_t);
+    for (size_t i = 0; i < words; i++) {
+        a[i] = 0xa5a5a5a500000000ull | i;
+        b[i] = 0x5a5a5a5a00000000ull | i;
+    }
+    for (size_t i = 0; i < words; i++) {
+        if (a[i] != (0xa5a5a5a500000000ull | i) || b[i] != (0x5a5a5a5a00000000ull | i)) {
+            panic("PMM self-test: page contents were not preserved");
+        }
+    }
+
+    pmm_free_page(second);
+    pmm_free_page(first);
+    if (pmm_free_page_count() != free_before) {
+        panic("PMM self-test: free count was not restored");
+    }
+    uart16550_write("[pmm] self-test: 2 pages allocated, written, verified and freed\n");
 }
 
 /* Entry point. Must never return: the return address Limine pushed is 0. */
@@ -279,6 +325,7 @@ __attribute__((noreturn)) void kmain(void)
     init_idt();
     idt_self_test();
     init_memory_info();
+    pmm_self_test();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(cmdline);

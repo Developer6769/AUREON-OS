@@ -63,6 +63,7 @@ KERNEL_SRCS := \
 	drivers/serial/uart16550.c \
 	mm/memmap.c \
 	mm/page_bitmap.c \
+	mm/pmm.c \
 	lib/format.c \
 	lib/string.c
 
