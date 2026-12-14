@@ -7,7 +7,7 @@
  * (`make test-faults`) then checks that the fault is reported correctly.
  * Without the option, nothing happens.
  *
- * Cases (each must end in an exception report and a kernel panic):
+ * CPU fault cases (each must end in an exception report and a kernel panic):
  *
  *   fault-de  divide by zero                       -> #DE, vector 0x00
  *   fault-ud  undefined instruction (UD2)          -> #UD, vector 0x06
@@ -16,6 +16,10 @@
  *   fault-df  exception with an unusable stack     -> #DF, vector 0x08,
  *             which can only be reported because the double fault gate
  *             switches to its own IST stack
+ *
+ * Kernel check cases (each must end in a kernel panic with a specific reason):
+ *
+ *   pmm-double-free  free the same physical page twice -> pmm_free_page panics
  */
 #ifndef AUREON_KERNEL_SELFTEST_H
 #define AUREON_KERNEL_SELFTEST_H
