@@ -1,7 +1,7 @@
 # Boot Process
 
-> **Status:** Describes the Milestone 0.1 design. Not yet verified by an
-> actual boot; this notice will be removed once QEMU boot is confirmed.
+This describes the boot path as implemented in Milestone 0.1 and verified
+in QEMU 8.2.2 with OVMF (edk2 2024.02) and Limine 11.2.1.
 
 This document follows AUREON OS from power-on to `kmain()`, and explains
 which component is responsible for each step.
@@ -126,6 +126,22 @@ Each segment is page-aligned, so no page is both writable and executable.
 3. Verify the base revision was accepted. If not, print a `FATAL` line and
    halt.
 4. Print the completion line and halt with `cli; hlt` in a loop.
+
+## Observed serial output
+
+From `make test` (QEMU 8.2.2, OVMF, Limine 11.2.1):
+
+```
+BdsDxe: loading Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x2,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x2,0xFFFF,0x0)
+
+AUREON OS 0.1.0-dev
+[boot] Limine base revision 6 accepted
+[boot] early initialization complete, halting
+```
+
+The `BdsDxe` lines come from OVMF's boot manager selecting the virtual DVD.
+Limine prints nothing because `timeout: 0` skips its menu.
 
 ## Files
 
