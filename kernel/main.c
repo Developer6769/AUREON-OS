@@ -395,5 +395,6 @@ __attribute__((noreturn)) void kmain(void)
     init_virtual_memory();
 
     kernel_cmdline = cmdline;
-    cpu_switch_stack(vmm_map_boot_stack(), kmain_on_kernel_stack);
+    cpu_switch_stack(vmm_map_stack(VMM_BOOT_STACK_SLOT, VMM_BOOT_STACK_PAGES),
+                     kmain_on_kernel_stack);
 }
