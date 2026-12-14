@@ -25,6 +25,7 @@ which component is responsible for each step.
  kmain()  (kernel/main.c)
     │  initialises COM1, prints the banner,
     │  checks the base revision was accepted,
+    │  installs the kernel's own GDT and verifies it
     ▼
  cpu_halt_forever()
 ```
@@ -89,7 +90,7 @@ Guaranteed by the Limine protocol specification:
 | CPU mode | 64-bit long mode, paging on (4-level unless 5-level requested) |
 | `RFLAGS` | `0x2`: interrupts disabled (`IF=0`), direction flag clear |
 | `CS` / data segments | `0x28` / `0x30` in a Limine-provided GDT |
-| GDT | In bootloader-reclaimable memory. The kernel must load its own GDT before reclaiming that memory (Milestone 0.2) |
+| GDT | In bootloader-reclaimable memory. The kernel replaces it with its own right after the base revision check (see [INTERRUPTS.md](INTERRUPTS.md)) |
 | IDT | **None loaded** (base 0, limit 0). Any exception triple-faults, which resets the machine |
 | `RSP` | Top of a stack of at least 64 KiB, with a return address of 0 pushed |
 | Legacy PIC | All IRQs masked |
@@ -125,7 +126,11 @@ Each segment is page-aligned, so no page is both writable and executable.
 2. Print `AUREON OS <version>`.
 3. Verify the base revision was accepted. If not, print a `FATAL` line and
    halt.
-4. Print the completion line and halt with `cli; hlt` in a loop.
+4. Install the kernel's own GDT (`gdt_init`), then read every segment
+   register back from the CPU and print the selectors. If any doesn't match
+   the kernel GDT, print a `FATAL` line and halt. See
+   [INTERRUPTS.md](INTERRUPTS.md).
+5. Print the completion line and halt with `cli; hlt` in a loop.
 
 ## Observed serial output
 
@@ -137,6 +142,7 @@ BdsDxe: starting Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1
 
 AUREON OS 0.1.0-dev
 [boot] Limine base revision 6 accepted
+[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
 [boot] early initialization complete, halting
 ```
 
