@@ -71,6 +71,43 @@ static inline uint64_t cpu_read_cr2(void)
     return value;
 }
 
+/* CR3 holds the physical address of the active PML4 (bits 51-12). */
+static inline uint64_t cpu_read_cr3(void)
+{
+    uint64_t value;
+    __asm__ volatile("mov %%cr3, %0" : "=r"(value));
+    return value;
+}
+
+/*
+ * Switch to another set of page tables. This also flushes every non-global
+ * TLB entry. The "memory" clobber keeps the compiler from moving memory
+ * accesses across the switch.
+ */
+static inline void cpu_write_cr3(uint64_t value)
+{
+    __asm__ volatile("mov %0, %%cr3" : : "r"(value) : "memory");
+}
+
+/* Drop the TLB entry for the page containing `virtual_address`, so the next
+ * access re-reads the page tables. */
+static inline void cpu_invlpg(uint64_t virtual_address)
+{
+    __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
+}
+
+/* Model-specific register numbers. */
+#define CPU_MSR_EFER 0xc0000080u
+#define CPU_EFER_NXE (1ull << 11) /* no-execute page protection enabled */
+
+static inline uint64_t cpu_read_msr(uint32_t msr)
+{
+    uint32_t low;
+    uint32_t high;
+    __asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+    return ((uint64_t)high << 32) | low;
+}
+
 /* Read the selector currently in the task register (STR). */
 static inline uint16_t cpu_read_task_register(void)
 {
