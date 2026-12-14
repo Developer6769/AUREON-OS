@@ -44,4 +44,12 @@ bool vmm_translate(uint64_t virtual_address, uint64_t *physical_address, uint64_
 /* Physical address of the kernel PML4 (the value loaded into CR3). */
 uint64_t vmm_kernel_root(void);
 
+/*
+ * Check the live address space once, after vmm_init(): CR3 holds the kernel
+ * root; text, rodata and data have their intended permissions; and a page
+ * mapped at an unused address can be written there, read back through the
+ * HHDM, and unmapped again. Panics on any failure.
+ */
+void vmm_self_test(void);
+
 #endif /* AUREON_MM_VMM_H */
