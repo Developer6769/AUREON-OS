@@ -1,0 +1,65 @@
+# Continuous integration for AUREON OS.
+#
+# Runs the same steps as a local build on the same OS image the project is
+# developed against (Ubuntu 24.04): formatting check, kernel + ISO build, and
+# the QEMU boot test. The ISO and the captured serial log are kept as
+# artifacts so a failing boot can be inspected.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make clang lld xorriso qemu-system-x86 ovmf clang-format python3
+
+      - name: Show tool versions
+        run: |
+          clang --version | head -1
+          ld.lld --version
+          make --version | head -1
+          xorriso -version 2>&1 | head -1
+          qemu-system-x86_64 --version | head -1
+          clang-format --version
+
+      - name: Check formatting
+        run: make check-format
+
+      - name: Build kernel and ISO
+        run: make
+
+      - name: Boot test in QEMU
+        run: make test
+
+      - name: Upload boot artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aureon-os-boot
+          path: |
+            build/aureon-os.iso
+            build/aureon-kernel.elf
+            build/boot_test_serial.log
+          if-no-files-found: warn
