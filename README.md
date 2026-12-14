@@ -34,7 +34,8 @@ kernel, which:
 - builds its own page tables, with the kernel mapped W^X (code read-only,
   data non-executable), checks they map everything it uses, switches to them
   and tests a mapping;
-- moves onto its own 64 KiB stack with an unmapped guard page below it;
+- moves onto its own 64 KiB stack, and its exception (IST) stacks onto
+  mapped ones, each with an unmapped guard page below it;
 - frees all the memory the bootloader used (42 MB in QEMU);
 - halts the CPU safely.
 
@@ -58,17 +59,19 @@ AUREON OS 0.1.0-dev
 [vmm] switched to kernel page tables, cr3=0x0000000000003000
 [vmm] kernel image 88 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
 [vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
+[tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
 [pmm] reclaimed 42352 KiB of bootloader memory from 8 regions, free 255052 KiB
 [boot] early initialization complete, halting
 ```
 
 This is verified automatically on every push: CI runs host-side unit tests,
-builds the kernel and boots it in QEMU. It also boots it nine more times with
+builds the kernel and boots it in QEMU. It also boots it ten more times with
 `selftest=<case>` on the command line, which makes the kernel deliberately
 trigger a divide error, invalid opcode, general protection fault, page fault,
 double fault, a double free of a physical page, a write to its own code, a
-jump into its data, or a kernel stack overflow, and checks each report and
+jump into its data, or an overflow of the kernel stack or the double fault
+stack, and checks each report and
 panic (see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
@@ -77,8 +80,8 @@ panic (see [docs/TESTING.md](docs/TESTING.md)).
 - UEFI boot only; legacy BIOS boot is not supported.
 - Every CPU exception except the breakpoint is fatal: it is reported and the
   kernel panics. No hardware interrupts (timer, keyboard) are handled yet.
-- The kernel stack has a guard page, but the exception (IST) stacks do not
-  yet.
+- The exception (IST) stacks get guard pages only once the kernel's page
+  tables are in use; during early boot they are unguarded.
 - Serial output only (COM1, polled); no framebuffer output.
 
 ## Quick start
@@ -125,7 +128,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.1 | First boot, serial output | **Done** |
 | 0.2 | GDT, IDT, exception handling | **Done** |
 | 0.3 | Physical memory manager | **Done** (multi-page allocations deferred until needed) |
-| 0.4 | Virtual memory, paging | In progress (kernel page tables, W^X, guarded stack, bootloader memory reclaimed) |
+| 0.4 | Virtual memory, paging | In progress (kernel page tables, W^X, guarded kernel and IST stacks, bootloader memory reclaimed) |
 | 0.5 | Kernel heap | Planned |
 | 0.6 | Timer, framebuffer, keyboard, PCI | Planned |
 | 0.7 | Threads, scheduler, synchronization | Planned |
