@@ -103,6 +103,10 @@ def expected_lines(case: str) -> list[str]:
         lit("[tss] loaded: tr=0x28 type=busy"),
         lit("[idt] loaded: 32 exception gates, limit=0x0fff"),
         lit("[idt] self-test: int3 handled, execution resumed, registers preserved"),
+        rf"\[boot\] HHDM offset {HEX64}",
+        # The region list depends on the firmware; the summary must exist and
+        # report some usable memory (the kernel panics on none).
+        r"\[memmap\] [1-9][0-9]* regions, usable [1-9][0-9]* KiB",
     ]
     if case == "normal":
         return [*common, lit("[boot] early initialization complete, halting")]
