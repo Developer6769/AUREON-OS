@@ -37,6 +37,8 @@ kernel, which:
 - moves onto its own 64 KiB stack, and its exception (IST) stacks onto
   mapped ones, each with an unmapped guard page below it;
 - frees all the memory the bootloader used (42 MB in QEMU);
+- allocates kernel memory at fresh address ranges, each with a guard page,
+  and tests allocating, freeing and reusing a range;
 - halts the CPU safely.
 
 Serial output from QEMU:
@@ -52,26 +54,28 @@ AUREON OS 0.1.0-dev
 [boot] HHDM offset 0xffff800000000000
 [memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
 [memmap] 0x0000000000001000-0x000000000009ffff 636 KiB usable
-...                                   (29 regions in QEMU with 256 MiB)
-[memmap] 29 regions, usable 213328 KiB
-[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213320 KiB
+...                                   (32 regions in QEMU with 256 MiB)
+[memmap] 32 regions, usable 213308 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213300 KiB
 [pmm] self-test: 2 pages allocated, written, verified and freed
 [vmm] switched to kernel page tables, cr3=0x0000000000003000
-[vmm] kernel image 88 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
+[vmm] kernel image 96 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
 [vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
+[vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
 [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
-[pmm] reclaimed 42356 KiB of bootloader memory from 7 regions, free 255004 KiB
+[pmm] reclaimed 42368 KiB of bootloader memory from 9 regions, free 254984 KiB
 [boot] early initialization complete, halting
 ```
 
 This is verified automatically on every push: CI runs host-side unit tests,
-builds the kernel and boots it in QEMU. It also boots it ten more times with
+builds the kernel and boots it in QEMU. It also boots it twelve more times with
 `selftest=<case>` on the command line, which makes the kernel deliberately
 trigger a divide error, invalid opcode, general protection fault, page fault,
 double fault, a double free of a physical page, a write to its own code, a
-jump into its data, or an overflow of the kernel stack or the double fault
-stack, and checks each report and
+jump into its data, an overflow of the kernel stack or the double fault
+stack, a write into an allocation's guard page, or a bad free of kernel
+memory, and checks each report and
 panic (see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
@@ -128,7 +132,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.1 | First boot, serial output | **Done** |
 | 0.2 | GDT, IDT, exception handling | **Done** |
 | 0.3 | Physical memory manager | **Done** (multi-page allocations deferred until needed) |
-| 0.4 | Virtual memory, paging | In progress (kernel page tables, W^X, guarded kernel and IST stacks, bootloader memory reclaimed) |
+| 0.4 | Virtual memory, paging | In progress (kernel page tables, W^X, guarded kernel and IST stacks, bootloader memory reclaimed, kernel address allocator) |
 | 0.5 | Kernel heap | Planned |
 | 0.6 | Timer, framebuffer, keyboard, PCI | Planned |
 | 0.7 | Threads, scheduler, synchronization | Planned |
