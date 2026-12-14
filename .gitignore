@@ -11,5 +11,4 @@ iso_root/
 *.elf
 
 # Downloaded third-party dependencies (fetched by the build, not vendored)
-third_party/limine/
-third_party/limine-protocol/
+third_party/
