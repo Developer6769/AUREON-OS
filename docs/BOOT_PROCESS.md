@@ -169,9 +169,9 @@ Each segment is page-aligned, so no page is both writable and executable.
     continue on it in `kmain_on_kernel_stack()`.
 11. Free all bootloader-reclaimable memory. No Limine response is read
     after this.
-12. If the command line has `selftest=<case>`, trigger that fault on purpose
-   (`kernel/selftest.c`); it must end in an exception report and a panic.
-   An unknown case also panics.
+12. If the command line has `selftest=<case>`, trigger that failure on
+    purpose (`kernel/selftest.c`); it must end in the case's report and a
+    panic. An unknown case also panics.
 13. Print the completion line and halt with `cli; hlt` in a loop.
 
 A *panic* (`kernel/panic.c`) prints `[panic] KERNEL PANIC: <reason>` and
