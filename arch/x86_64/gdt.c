@@ -13,6 +13,8 @@ enum gdt_index {
     GDT_INDEX_KERNEL_DATA,
     GDT_INDEX_USER_DATA,
     GDT_INDEX_USER_CODE,
+    GDT_INDEX_TSS_LOW, /* a TSS descriptor is 16 bytes: two consecutive slots */
+    GDT_INDEX_TSS_HIGH,
     GDT_ENTRY_COUNT
 };
 
@@ -30,6 +32,8 @@ _Static_assert(SELECTOR_MATCHES_INDEX(GDT_USER_DATA_SELECTOR, GDT_INDEX_USER_DAT
                "user data selector does not match its GDT index");
 _Static_assert(SELECTOR_MATCHES_INDEX(GDT_USER_CODE_SELECTOR, GDT_INDEX_USER_CODE),
                "user code selector does not match its GDT index");
+_Static_assert(SELECTOR_MATCHES_INDEX(GDT_TSS_SELECTOR, GDT_INDEX_TSS_LOW),
+               "TSS selector does not match its GDT index");
 
 /* The operand of LGDT: table size minus one, then its linear address. */
 struct gdt_pointer {
@@ -43,9 +47,9 @@ _Static_assert(sizeof(struct gdt_pointer) == 10, "LGDT operand must be 10 bytes"
 void gdt_load(const struct gdt_pointer *pointer, uint16_t code_selector, uint16_t data_selector);
 
 /*
- * The table lives in writable .data, not .rodata: the CPU sets the "busy" bit
- * in a TSS descriptor when the task register is loaded, so a read-only GDT
- * would page-fault once a TSS is added. The accessed bit is preset in every
+ * The table lives in writable memory (.bss), not read-only data: the CPU sets
+ * the "busy" bit in the TSS descriptor when the task register is loaded, so a
+ * read-only GDT would page-fault on LTR. The accessed bit is preset in every
  * code/data descriptor so the CPU never needs to write to those entries.
  */
 static uint64_t gdt[GDT_ENTRY_COUNT] __attribute__((aligned(16)));
@@ -72,10 +76,28 @@ void gdt_init(void)
         0, GDT_LIMIT_MAX, DATA_ACCESS | GDT_ACCESS_DPL_USER, DATA_FLAGS);
     gdt[GDT_INDEX_USER_CODE] = gdt_make_segment_descriptor(
         0, GDT_LIMIT_MAX, CODE_ACCESS | GDT_ACCESS_DPL_USER, CODE_FLAGS);
+    /* Not present until gdt_install_tss(); loading it before then faults. */
+    gdt[GDT_INDEX_TSS_LOW] = 0;
+    gdt[GDT_INDEX_TSS_HIGH] = 0;
 
     const struct gdt_pointer pointer = {
         .limit = (uint16_t)(sizeof gdt - 1),
         .base = (uint64_t)(uintptr_t)gdt,
     };
     gdt_load(&pointer, GDT_KERNEL_CODE_SELECTOR, GDT_KERNEL_DATA_SELECTOR);
+}
+
+void gdt_install_tss(uint64_t base, uint32_t limit)
+{
+    const struct gdt_system_descriptor descriptor = gdt_make_tss_descriptor(base, limit);
+
+    gdt[GDT_INDEX_TSS_LOW] = descriptor.low;
+    gdt[GDT_INDEX_TSS_HIGH] = descriptor.high;
+}
+
+uint8_t gdt_tss_descriptor_type(void)
+{
+    /* Volatile read: the CPU, not this program, sets the busy bit during LTR. */
+    const volatile uint64_t *entry = &gdt[GDT_INDEX_TSS_LOW];
+    return gdt_descriptor_system_type(*entry);
 }

@@ -15,6 +15,7 @@
  *   2      0x10      kernel data, ring 0
  *   3      0x1B      user data, ring 3     (0x18 | RPL 3)
  *   4      0x23      user code, 64-bit, ring 3 (0x20 | RPL 3)
+ *   5-6    0x28      TSS (a 16-byte system descriptor, two slots)
  *
  * The order is deliberate, including user data before user code: the
  * SYSCALL/SYSRET instructions (Milestone 0.8) derive the selectors from fixed
@@ -32,6 +33,7 @@
 #define GDT_KERNEL_DATA_SELECTOR 0x10
 #define GDT_USER_DATA_SELECTOR   (0x18 | GDT_SELECTOR_RPL_USER)
 #define GDT_USER_CODE_SELECTOR   (0x20 | GDT_SELECTOR_RPL_USER)
+#define GDT_TSS_SELECTOR         0x28
 
 /*
  * Build the GDT, load it with LGDT, and reload every segment register so that
@@ -42,5 +44,20 @@
  * depends on segment selectors. Safe to call only once.
  */
 void gdt_init(void);
+
+/*
+ * Write the descriptor for a TSS at `base`, `limit` + 1 bytes long, into the
+ * TSS slots. The descriptor is marked available; loading it into the task
+ * register (LTR with GDT_TSS_SELECTOR) is the caller's job. Call after
+ * gdt_init(), once.
+ */
+void gdt_install_tss(uint64_t base, uint32_t limit);
+
+/*
+ * The system type currently stored in the TSS descriptor:
+ * GDT_SYSTEM_TYPE_TSS_AVAILABLE before LTR, GDT_SYSTEM_TYPE_TSS_BUSY after
+ * the CPU has accepted it (see arch/x86_64/gdt_descriptor.h).
+ */
+uint8_t gdt_tss_descriptor_type(void);
 
 #endif /* AUREON_ARCH_X86_64_GDT_H */
