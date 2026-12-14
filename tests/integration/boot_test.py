@@ -131,7 +131,9 @@ SELFTEST_CASES: dict[str, list[str]] = {
     "vmm-alloc-guard": [
         lit("[exception] #PF Page Fault (vector 0x0e)"),
         # Error 0x2: the page is not present, and the access was a write.
-        lit("[exception] error=0x0000000000000002 cr2=0xffffd00000000ff8"),
+        # The heap's 64 KiB chunk and its guard page take the first 17 pages
+        # of the area, so this allocation is at 0xffffd00000012000.
+        lit("[exception] error=0x0000000000000002 cr2=0xffffd00000011ff8"),
         EXCEPTION_PANIC,
     ],
     "vmm-bad-free": [

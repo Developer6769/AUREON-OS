@@ -41,8 +41,8 @@
  *
  *   vmm-alloc-guard  write 8 bytes below a vmm_alloc_pages() allocation, into
  *                   its guard page -> #PF, error 0x2 (not present, write),
- *                   cr2 = 0xffffd00000000ff8 (the first allocation in the
- *                   area, at 0xffffd00000001000)
+ *                   cr2 = 0xffffd00000011ff8 (the allocation is at
+ *                   0xffffd00000012000, after the heap's 64 KiB chunk)
  *   vmm-bad-free    free a 2-page allocation as 1 page -> vmm_free_pages
  *                   panics before changing anything
  */
