@@ -62,6 +62,7 @@ KERNEL_SRCS := \
 	arch/x86_64/exceptions.c \
 	drivers/serial/uart16550.c \
 	mm/memmap.c \
+	mm/page_bitmap.c \
 	lib/format.c \
 	lib/string.c
 
@@ -82,6 +83,7 @@ HOST_OBJ_DIR   := $(BUILD_DIR)/host-obj
 
 UNIT_TEST_LINK_test_format := lib/format.c
 UNIT_TEST_LINK_test_cmdline := kernel/cmdline.c
+UNIT_TEST_LINK_test_page_bitmap := mm/page_bitmap.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
