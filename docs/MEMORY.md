@@ -43,12 +43,18 @@ the kernel panics.
 
 | Type (log name) | Meaning | PMM |
 |-----------------|---------|-----|
-| `usable` | Free RAM | Handed out |
-| `bootloader-reclaimable` | Limine's page tables, the kernel stack, the request responses | Tracked, kept in use |
-| `kernel-and-modules` | The loaded kernel image | Not tracked |
-| `acpi-reclaimable` | ACPI tables, free once parsed | Not tracked |
-| `acpi-nvs`, `reserved`, `reserved-mapped`, `bad-memory` | Must never be touched | Not tracked |
-| `framebuffer` | Video memory | Not tracked |
+| `usable` | Free RAM | Freed, handed out |
+| `bootloader-reclaimable` | Limine's page tables, the kernel stack, the request responses | In use for now; sets the end of the tracked range |
+| `kernel-and-modules` | The loaded kernel image | Always in use |
+| `acpi-reclaimable` | ACPI tables, free once parsed | Always in use (for now) |
+| `acpi-nvs`, `reserved`, `reserved-mapped`, `bad-memory` | Must never be touched | Always in use |
+| `framebuffer` | Video memory | Always in use |
+
+The bitmap covers every page from 0 up to the end of the highest usable or
+bootloader-reclaimable region, whatever its type. Pages that are never
+freed simply stay marked used. Regions above that end (in QEMU, the
+framebuffer and the PCI and firmware ranges above 2 GiB) are outside the
+bitmap altogether.
 
 Bootloader-reclaimable memory cannot be freed yet: the kernel still runs on
 Limine's page tables and stack and reads its responses from there. It
