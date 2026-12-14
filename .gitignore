@@ -1,0 +1,15 @@
+# IDE
+.idea/
+.vscode/
+
+# Build output
+build/
+iso_root/
+*.iso
+*.o
+*.d
+*.elf
+
+# Downloaded third-party dependencies (fetched by the build, not vendored)
+third_party/limine/
+third_party/limine-protocol/
