@@ -22,6 +22,7 @@
 #include "kernel/selftest.h"
 #include "kernel/version.h"
 #include "lib/format.h"
+#include "mm/memmap.h"
 
 #include <limine.h>
 #include <stdbool.h>
@@ -58,6 +59,23 @@ static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(AUREON_LI
 LIMINE_REQUEST_IN(".limine_requests")
 static volatile struct limine_executable_cmdline_request cmdline_request = {
     .id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID,
+    .revision = 0,
+};
+
+/* Physical memory regions and their types. */
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_memmap_request memmap_request = {
+    .id = LIMINE_MEMMAP_REQUEST_ID,
+    .revision = 0,
+};
+
+/*
+ * The higher-half direct map: all physical memory mapped at one fixed
+ * virtual offset, which is how the kernel reaches a physical address.
+ */
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_hhdm_request hhdm_request = {
+    .id = LIMINE_HHDM_REQUEST_ID,
     .revision = 0,
 };
 
@@ -207,6 +225,33 @@ static void idt_self_test(void)
     uart16550_write("[idt] self-test: int3 handled, execution resumed, registers preserved\n");
 }
 
+/*
+ * Log the physical memory map and the HHDM offset. Both are required for
+ * memory management, so a bootloader that does not provide them is fatal.
+ */
+static void init_memory_info(void)
+{
+    const struct limine_memmap_response *memmap = memmap_request.response;
+    const struct limine_hhdm_response *hhdm = hhdm_request.response;
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+
+    if (memmap == NULL || memmap->entries == NULL || memmap->entry_count == 0) {
+        panic("the bootloader provided no memory map");
+    }
+    if (hhdm == NULL) {
+        panic("the bootloader provided no higher-half direct map");
+    }
+
+    format_hex_u64(hex, sizeof hex, hhdm->offset, 16);
+    uart16550_write("[boot] HHDM offset ");
+    uart16550_write(hex);
+    uart16550_write("\n");
+
+    if (memmap_log(memmap) == 0) {
+        panic("the memory map has no usable memory");
+    }
+}
+
 /* Entry point. Must never return: the return address Limine pushed is 0. */
 __attribute__((noreturn)) void kmain(void);
 
@@ -233,6 +278,7 @@ __attribute__((noreturn)) void kmain(void)
     init_tss();
     init_idt();
     idt_self_test();
+    init_memory_info();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(cmdline);

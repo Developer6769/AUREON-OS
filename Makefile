@@ -61,6 +61,7 @@ KERNEL_SRCS := \
 	arch/x86_64/idt.c \
 	arch/x86_64/exceptions.c \
 	drivers/serial/uart16550.c \
+	mm/memmap.c \
 	lib/format.c \
 	lib/string.c
 
@@ -86,7 +87,7 @@ UNIT_TEST_LINK_test_cmdline := kernel/cmdline.c
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
 
 FORMAT_FILES := $(KERNEL_SRCS) \
-	$(shell find kernel arch drivers lib tests/unit -name '*.h' 2>/dev/null) \
+	$(shell find kernel arch drivers lib mm tests/unit -name '*.h' 2>/dev/null) \
 	$(UNIT_TEST_SRCS)
 
 # ---------------------------------------------------------------------------
