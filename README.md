@@ -1,21 +1,41 @@
 # AUREON OS
 
+[![CI](https://github.com/Developer6769/AUREON-OS/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer6769/AUREON-OS/actions/workflows/ci.yml)
+
 An experimental 64-bit operating system for x86_64, written from scratch in C17
 and assembly. It boots through UEFI using the Limine bootloader and is
 developed and tested in QEMU.
 
 ## Status
 
-**Pre-alpha.** Milestone 0.1 (first boot) is drafted but **has not yet been
-built or booted**. The source files exist; the first compile and QEMU run are
-pending.
+**Milestone 0.1 (first boot) is complete.** AUREON OS boots through UEFI
+firmware and Limine into its own C kernel, which:
 
-Planned behaviour for 0.1: UEFI firmware → Limine → `kmain()`, which brings up
-the COM1 serial port, prints its name and version, checks the boot protocol
-revision, and halts safely.
+- initializes the COM1 serial port, with a loopback self-test;
+- prints its name and version;
+- verifies that the bootloader accepted the Limine boot protocol revision it
+  requested;
+- halts the CPU safely.
 
-This README describes only what actually exists, and is updated as milestones
-are completed and verified.
+Serial output from QEMU:
+
+```
+AUREON OS 0.1.0-dev
+[boot] Limine base revision 6 accepted
+[boot] early initialization complete, halting
+```
+
+This is verified automatically on every push: CI builds the kernel and boots
+it in QEMU (see [docs/TESTING.md](docs/TESTING.md)).
+
+### Known limitations
+
+- Tested only in QEMU (q35 + OVMF). Not tested on real hardware.
+- UEFI boot only; legacy BIOS boot is not supported.
+- No GDT/IDT of its own yet: any CPU exception triple-faults and resets the
+  machine.
+- Serial output only (COM1, polled); no framebuffer output.
+- No host-side unit tests yet.
 
 ## Quick start
 
@@ -39,18 +59,20 @@ make test     # boot in QEMU and verify the expected serial output
 | `lib/` | Freestanding runtime support (`memcpy` and friends) |
 | `tests/integration/` | QEMU boot test |
 | `tools/` | Development scripts |
+| `.github/workflows/` | CI pipeline |
 | `docs/` | Design and build documentation |
 
 ## Documentation
 
 - [Building](docs/BUILDING.md)
 - [Boot process](docs/BOOT_PROCESS.md)
+- [Testing](docs/TESTING.md)
 
 ## Roadmap
 
 | Milestone | Scope | Status |
 |-----------|-------|--------|
-| 0.1 | First boot, serial output | Drafted, unverified |
+| 0.1 | First boot, serial output | **Done** |
 | 0.2 | GDT, IDT, exception handling | Planned |
 | 0.3 | Physical memory manager | Planned |
 | 0.4 | Virtual memory, paging | Planned |
