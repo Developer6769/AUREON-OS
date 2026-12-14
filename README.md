@@ -8,13 +8,16 @@ developed and tested in QEMU.
 
 ## Status
 
-**Milestone 0.1 (first boot) is complete.** AUREON OS boots through UEFI
-firmware and Limine into its own C kernel, which:
+**Milestone 0.1 (first boot) is complete; Milestone 0.2 (CPU foundations) is
+in progress.** AUREON OS boots through UEFI firmware and Limine into its own
+C kernel, which:
 
 - initializes the COM1 serial port, with a loopback self-test;
 - prints its name and version;
 - verifies that the bootloader accepted the Limine boot protocol revision it
   requested;
+- installs its own GDT (kernel and user segments) and verifies, by reading
+  the CPU's segment registers back, that it is in effect;
 - halts the CPU safely.
 
 Serial output from QEMU:
@@ -22,20 +25,20 @@ Serial output from QEMU:
 ```
 AUREON OS 0.1.0-dev
 [boot] Limine base revision 6 accepted
+[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
 [boot] early initialization complete, halting
 ```
 
-This is verified automatically on every push: CI builds the kernel and boots
-it in QEMU (see [docs/TESTING.md](docs/TESTING.md)).
+This is verified automatically on every push: CI runs host-side unit tests,
+builds the kernel and boots it in QEMU (see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
 
 - Tested only in QEMU (q35 + OVMF). Not tested on real hardware.
 - UEFI boot only; legacy BIOS boot is not supported.
-- No GDT/IDT of its own yet: any CPU exception triple-faults and resets the
-  machine.
+- No IDT yet: any CPU exception triple-faults and resets the machine.
+- No TSS yet, so no separate stacks for interrupts or a double fault.
 - Serial output only (COM1, polled); no framebuffer output.
-- No host-side unit tests yet.
 
 ## Quick start
 
@@ -53,10 +56,11 @@ make test     # boot in QEMU and verify the expected serial output
 | Path | Contents |
 |------|----------|
 | `boot/` | Limine bootloader configuration |
-| `arch/x86_64/` | Linker script, port I/O, CPU control |
+| `arch/x86_64/` | Linker script, GDT, port I/O, CPU control |
 | `kernel/` | Kernel entry point and version information |
 | `drivers/serial/` | 16550 UART (COM1) driver |
-| `lib/` | Freestanding runtime support (`memcpy` and friends) |
+| `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting) |
+| `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot test |
 | `tools/` | Development scripts |
 | `.github/workflows/` | CI pipeline |
@@ -66,6 +70,7 @@ make test     # boot in QEMU and verify the expected serial output
 
 - [Building](docs/BUILDING.md)
 - [Boot process](docs/BOOT_PROCESS.md)
+- [Descriptor tables and interrupts](docs/INTERRUPTS.md)
 - [Testing](docs/TESTING.md)
 
 ## Roadmap
@@ -73,7 +78,7 @@ make test     # boot in QEMU and verify the expected serial output
 | Milestone | Scope | Status |
 |-----------|-------|--------|
 | 0.1 | First boot, serial output | **Done** |
-| 0.2 | GDT, IDT, exception handling | Planned |
+| 0.2 | GDT, IDT, exception handling | In progress (GDT done) |
 | 0.3 | Physical memory manager | Planned |
 | 0.4 | Virtual memory, paging | Planned |
 | 0.5 | Kernel heap | Planned |
