@@ -28,6 +28,10 @@ which component is responsible for each step.
     │  checks the base revision was accepted, logs the command line,
     │  installs the kernel's own GDT, TSS and IDT and verifies each,
     │  reads the memory map, sets up and tests the page allocator,
+    │  switches to its own page tables and tests them
+    ▼
+ kmain_on_kernel_stack()  (on the kernel's own guarded stack)
+    │  frees the bootloader's memory,
     │  runs a fault self-test if selftest=<case> was given
     ▼
  cpu_halt_forever()
@@ -72,11 +76,14 @@ Limine:
    permissions in its program header.
 3. Scans the kernel image between the **request markers** for **request**
    structures. Each request has a unique 64-bit ID; Limine fills in a
-   response pointer for every request it supports. The kernel makes three:
+   response pointer for every request it supports. The kernel makes four:
    the *executable command line*, which is the `cmdline:` option of the boot
    entry (empty in `boot/limine.conf`; the fault-injection test images set
-   `selftest=<case>`), the *memory map*, and the *HHDM* offset (see
-   [MEMORY.md](MEMORY.md)).
+   `selftest=<case>`), the *memory map* and the *HHDM* offset (see
+   [MEMORY.md](MEMORY.md)), and the *executable address*, where the kernel
+   was loaded (see [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)). Responses live
+   in bootloader-reclaimable memory, so the kernel reads none after it
+   frees that memory.
 4. Builds page tables containing the kernel mapping and the *higher-half
    direct map* (HHDM) of physical memory, then calls `ExitBootServices`.
    From then on, UEFI services are no longer available.
@@ -102,7 +109,7 @@ Guaranteed by the Limine protocol specification:
 | `CS` / data segments | `0x28` / `0x30` in a Limine-provided GDT |
 | GDT | In bootloader-reclaimable memory. The kernel replaces it with its own right after the base revision check (see [INTERRUPTS.md](INTERRUPTS.md)) |
 | IDT | **None loaded** (base 0, limit 0). Until the kernel loads its own, any exception triple-faults, which resets the machine |
-| `RSP` | Top of a stack of at least 64 KiB, with a return address of 0 pushed |
+| `RSP` | Top of a stack of at least 64 KiB in bootloader-reclaimable memory, with a return address of 0 pushed. The kernel moves to its own stack before freeing that memory |
 | Legacy PIC | All IRQs masked |
 | NX | Enabled in `EFER` if the CPU supports it |
 | Other GPRs | Zero |
@@ -154,10 +161,18 @@ Each segment is page-aligned, so no page is both writable and executable.
 8. Log the HHDM offset and the memory map, set up the physical memory
    manager, then allocate, write, verify and free two pages. A missing memory
    map or HHDM, or no usable memory, panics. See [MEMORY.md](MEMORY.md).
-9. If the command line has `selftest=<case>`, trigger that fault on purpose
+9. Build the kernel's own page tables (kernel image W^X plus the HHDM),
+   check that they map everything the kernel uses exactly as Limine's did,
+   load them into CR3, and test them. See
+   [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md).
+10. Map a 64 KiB kernel stack with an unmapped guard page below it, and
+    continue on it in `kmain_on_kernel_stack()`.
+11. Free all bootloader-reclaimable memory. No Limine response is read
+    after this.
+12. If the command line has `selftest=<case>`, trigger that fault on purpose
    (`kernel/selftest.c`); it must end in an exception report and a panic.
    An unknown case also panics.
-10. Print the completion line and halt with `cli; hlt` in a loop.
+13. Print the completion line and halt with `cli; hlt` in a loop.
 
 A *panic* (`kernel/panic.c`) prints `[panic] KERNEL PANIC: <reason>` and
 `[panic] system halted`, then halts the CPU for good.
@@ -180,9 +195,14 @@ AUREON OS 0.1.0-dev
 [boot] HHDM offset 0xffff800000000000
 [memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
 ...
-[memmap] 31 regions, usable 213380 KiB
-[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213372 KiB
+[memmap] 31 regions, usable 213332 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213324 KiB
 [pmm] self-test: 2 pages allocated, written, verified and freed
+[vmm] switched to kernel page tables, cr3=0x0000000000003000
+[vmm] kernel image 88 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
+[vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
+[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
+[pmm] reclaimed 42352 KiB of bootloader memory from 8 regions, free 255052 KiB
 [boot] early initialization complete, halting
 ```
 
@@ -201,5 +221,6 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `kernel/panic.c` | `panic()` |
 | `mm/memmap.c` | Memory map logging |
 | `mm/pmm.c`, `mm/page_bitmap.c` | Physical page allocator |
+| `mm/vmm.c`, `mm/page_table.c` | Kernel page tables and kernel stack |
 | `drivers/serial/uart16550.c` | COM1 output |
 | `Makefile` | Builds the ELF and the ISO |
