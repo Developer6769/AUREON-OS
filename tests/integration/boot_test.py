@@ -110,6 +110,15 @@ SELFTEST_CASES: dict[str, list[str]] = {
         r"\[exception\] error=0x0000000000000011 cr2=0xffffffff80[0-9a-f]{3}000",
         EXCEPTION_PANIC,
     ],
+    "kernel-stack-overflow": [
+        lit("[exception] #DF Double Fault (vector 0x08)"),
+        lit("[exception] error=0x0000000000000000"),
+        rf"\[exception\] rip={HEX64} cs=0x0000000000000008 rflags={HEX64}",
+        # The push that faulted did not complete: RSP is still the lowest
+        # mapped byte of the kernel stack, right above the guard page.
+        lit("[exception] rsp=0xffffe00000001000 ss=0x0000000000000010"),
+        EXCEPTION_PANIC,
+    ],
     "pmm-double-free": [
         lit("[panic] KERNEL PANIC: pmm_free_page: page is not in use "
             "(double free or untracked page)"),
@@ -146,6 +155,8 @@ def expected_lines(case: str) -> list[str]:
         r"[1-9][0-9]* page tables, NX on",
         lit("[vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and "
             "unmapped"),
+        lit("[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, "
+            "guard page below"),
     ]
     if case == "normal":
         return [*common, lit("[boot] early initialization complete, halting")]

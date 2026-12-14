@@ -28,6 +28,11 @@
  *                   (present, write), cr2 = the start of .text
  *   vmm-exec-data   jump to the first byte of kernel data -> #PF, error 0x11
  *                   (present, instruction fetch), cr2 = the start of .data
+ *
+ *   kernel-stack-overflow  push until the kernel stack runs into its guard
+ *                   page -> the #PF cannot be delivered on that stack, so it
+ *                   becomes #DF, vector 0x08, reported on the IST1 stack with
+ *                   rsp = the bottom of the kernel stack
  */
 #ifndef AUREON_KERNEL_SELFTEST_H
 #define AUREON_KERNEL_SELFTEST_H

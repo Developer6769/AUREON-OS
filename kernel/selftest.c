@@ -85,6 +85,18 @@ static void trigger_execute_data(void)
     __asm__ volatile("call *%0" : : "r"(__data_start) : "memory");
 }
 
+/* Push until the stack pointer reaches the unmapped guard page. The loop is
+ * in assembly so the compiler cannot reason about it or remove it. */
+static void trigger_kernel_stack_overflow(void)
+{
+    __asm__ volatile("1:\n\t"
+                     "pushq $0\n\t"
+                     "jmp 1b"
+                     :
+                     :
+                     : "memory");
+}
+
 /* Allocate a page and free it twice; the second free must panic. */
 static void trigger_pmm_double_free(void)
 {
@@ -102,10 +114,15 @@ struct selftest_case {
 };
 
 static const struct selftest_case cases[] = {
-    {"fault-de", trigger_divide_error},        {"fault-ud", trigger_invalid_opcode},
-    {"fault-gp", trigger_general_protection},  {"fault-pf", trigger_page_fault},
-    {"fault-df", trigger_double_fault},        {"pmm-double-free", trigger_pmm_double_free},
-    {"vmm-write-text", trigger_write_to_text}, {"vmm-exec-data", trigger_execute_data},
+    {"fault-de", trigger_divide_error},
+    {"fault-ud", trigger_invalid_opcode},
+    {"fault-gp", trigger_general_protection},
+    {"fault-pf", trigger_page_fault},
+    {"fault-df", trigger_double_fault},
+    {"pmm-double-free", trigger_pmm_double_free},
+    {"vmm-write-text", trigger_write_to_text},
+    {"vmm-exec-data", trigger_execute_data},
+    {"kernel-stack-overflow", trigger_kernel_stack_overflow},
 };
 
 void selftest_run_requested(const char *cmdline)
