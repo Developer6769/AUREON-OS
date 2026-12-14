@@ -245,3 +245,70 @@ uint64_t vmm_kernel_root(void)
 {
     return kernel_space.root;
 }
+
+/* An unused kernel address: 64 TiB above the HHDM base, far past any RAM it
+ * maps, and below the kernel image. */
+#define VMM_TEST_ADDRESS 0xffffc00000000000ull
+
+/* Panic unless `address` is mapped with exactly the writable and
+ * no-execute bits in `expected`. */
+static void check_permissions(uint64_t address, uint64_t expected, const char *what)
+{
+    uint64_t flags = 0;
+    const uint64_t mask = PTE_WRITABLE | PTE_NO_EXECUTE;
+
+    if (!page_table_translate(&kernel_space, address, NULL, &flags) ||
+        (flags & mask) != (expected & mask)) {
+        uart16550_write("[vmm] wrong permissions: ");
+        uart16550_write(what);
+        uart16550_write("\n");
+        panic("VMM self-test: a kernel section has the wrong permissions");
+    }
+}
+
+void vmm_self_test(void)
+{
+    if ((cpu_read_cr3() & PTE_ADDRESS_MASK) != kernel_space.root) {
+        panic("VMM self-test: CR3 does not hold the kernel page tables");
+    }
+
+    check_permissions(addr(__text_start), 0, "text");
+    check_permissions(addr(__rodata_start), no_execute, "rodata");
+    check_permissions(addr(__data_start), PTE_WRITABLE | no_execute, "data");
+    check_permissions(addr(__kernel_start), PTE_WRITABLE | no_execute, "limine requests");
+
+    const uint64_t page = pmm_alloc_page();
+    if (page == PMM_NO_PAGE) {
+        panic("VMM self-test: no page to map");
+    }
+    if (page_table_translate(&kernel_space, VMM_TEST_ADDRESS, NULL, NULL)) {
+        panic("VMM self-test: the test address is already mapped");
+    }
+    if (vmm_map_page(VMM_TEST_ADDRESS, page, PTE_WRITABLE | PTE_NO_EXECUTE) != PAGE_TABLE_OK) {
+        panic("VMM self-test: mapping the test page failed");
+    }
+
+    /* Write through the new mapping, read through the HHDM: both must reach
+     * the same physical page. */
+    volatile uint64_t *const mapped = (volatile uint64_t *)(uintptr_t)VMM_TEST_ADDRESS;
+    volatile uint64_t *const direct = pmm_physical_to_virtual(page);
+    const size_t words = PAGING_PAGE_SIZE / sizeof(uint64_t);
+    for (size_t i = 0; i < words; i++) {
+        mapped[i] = 0xc0ffee0000000000ull | i;
+    }
+    for (size_t i = 0; i < words; i++) {
+        if (direct[i] != (0xc0ffee0000000000ull | i)) {
+            panic("VMM self-test: the mapping does not reach the mapped page");
+        }
+    }
+
+    uint64_t unmapped = 0;
+    if (vmm_unmap_page(VMM_TEST_ADDRESS, &unmapped) != PAGE_TABLE_OK || unmapped != page ||
+        page_table_translate(&kernel_space, VMM_TEST_ADDRESS, NULL, NULL)) {
+        panic("VMM self-test: unmapping the test page failed");
+    }
+    pmm_free_page(page);
+
+    uart16550_write("[vmm] self-test: CR3 in use, sections W^X, page mapped, written, "
+                    "read back and unmapped\n");
+}

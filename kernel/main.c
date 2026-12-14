@@ -315,6 +315,7 @@ static void init_virtual_memory(void)
         panic("the bootloader did not report the kernel's load address");
     }
     vmm_init(memmap_request.response, kernel->physical_base, kernel->virtual_base);
+    vmm_self_test();
 }
 
 /* Entry point. Must never return: the return address Limine pushed is 0. */
