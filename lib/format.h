@@ -25,4 +25,16 @@
  */
 size_t format_hex_u64(char *out, size_t out_size, uint64_t value, unsigned int min_digits);
 
+/* Buffer size that fits any formatted uint64_t in decimal: 20 digits + NUL. */
+#define FORMAT_DEC_U64_BUFFER_SIZE 21
+
+/*
+ * Write `value` in decimal, without padding or separators, and NUL-terminate
+ * it. Returns the number of characters written, excluding the NUL. Buffer
+ * handling is the same as for format_hex_u64(): on a NULL `out` or a buffer
+ * that is too small, nothing is formatted, `out` is set to "" when possible,
+ * and 0 is returned.
+ */
+size_t format_dec_u64(char *out, size_t out_size, uint64_t value);
+
 #endif /* AUREON_LIB_FORMAT_H */

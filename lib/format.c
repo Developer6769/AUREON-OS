@@ -47,3 +47,29 @@ size_t format_hex_u64(char *out, size_t out_size, uint64_t value, unsigned int m
     out[length] = '\0';
     return length;
 }
+
+size_t format_dec_u64(char *out, size_t out_size, uint64_t value)
+{
+    /* Count digits: at least one, so that 0 prints as "0". */
+    size_t length = 1;
+    for (uint64_t rest = value / 10; rest != 0; rest /= 10) {
+        length++;
+    }
+
+    if (out == NULL) {
+        return 0;
+    }
+    if (out_size < length + 1) {
+        if (out_size > 0) {
+            out[0] = '\0';
+        }
+        return 0;
+    }
+
+    out[length] = '\0';
+    for (size_t i = length; i > 0; i--) {
+        out[i - 1] = (char)('0' + value % 10);
+        value /= 10;
+    }
+    return length;
+}
