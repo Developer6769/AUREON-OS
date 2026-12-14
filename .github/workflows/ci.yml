@@ -1,8 +1,8 @@
 # Continuous integration for AUREON OS.
 #
 # Runs the same steps as a local build on the same OS image the project is
-# developed against (Ubuntu 24.04): formatting check, kernel + ISO build, and
-# the QEMU boot test. The ISO and the captured serial log are kept as
+# developed against (Ubuntu 24.04): formatting check, host unit tests,
+# kernel + ISO build, and the QEMU boot test. The ISO and the captured serial log are kept as
 # artifacts so a failing boot can be inspected.
 
 name: CI
@@ -47,6 +47,9 @@ jobs:
 
       - name: Check formatting
         run: make check-format
+
+      - name: Unit tests (host)
+        run: make unit-test
 
       - name: Build kernel and ISO
         run: make
