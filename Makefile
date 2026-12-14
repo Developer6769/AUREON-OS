@@ -21,6 +21,7 @@ CLANG_FORMAT := clang-format
 XORRISO      := xorriso
 QEMU         := qemu-system-x86_64
 PYTHON       := python3
+HOST_CC      := cc
 
 TARGET_TRIPLE := x86_64-unknown-none-elf
 
@@ -61,7 +62,13 @@ KERNEL_ASM_SRCS :=
 KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o) $(KERNEL_ASM_SRCS:%.asm=$(OBJ_DIR)/%.asm.o)
 KERNEL_DEPS := $(KERNEL_OBJS:.o=.d)
 
-FORMAT_FILES := $(KERNEL_SRCS) $(shell find kernel arch drivers lib -name '*.h' 2>/dev/null)
+# Host-side unit tests: each tests/unit/test_*.c becomes its own executable.
+UNIT_TEST_SRCS := $(wildcard tests/unit/test_*.c)
+UNIT_TEST_BINS := $(UNIT_TEST_SRCS:tests/unit/%.c=$(BUILD_DIR)/unit/%)
+
+FORMAT_FILES := $(KERNEL_SRCS) \
+	$(shell find kernel arch drivers lib tests/unit -name '*.h' 2>/dev/null) \
+	$(UNIT_TEST_SRCS)
 
 # ---------------------------------------------------------------------------
 # Flags
@@ -119,6 +126,16 @@ KERNEL_LDFLAGS := \
 	--build-id=sha1 \
 	-T $(LINKER_SCRIPT)
 
+# Unit tests run on the build machine, so they use the host compiler with a
+# hosted C library, plus sanitizers to catch undefined behaviour and memory
+# errors in the code under test.
+HOST_TEST_CFLAGS := \
+	-std=c17 -O1 -g \
+	$(WARNINGS) \
+	-fsanitize=address,undefined -fno-sanitize-recover=all \
+	-I. -Itests/unit \
+	-MMD -MP
+
 QEMU_FLAGS := \
 	-machine q35 \
 	-m 256M \
@@ -130,7 +147,7 @@ QEMU_FLAGS := \
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug test unit-test check-format format clean distclean help
 
 all: iso
 
@@ -196,6 +213,13 @@ test: $(ISO_IMAGE) $(OVMF_VARS_COPY)
 		--ovmf-code $(OVMF_CODE) \
 		--ovmf-vars $(OVMF_VARS_COPY)
 
+$(BUILD_DIR)/unit/%: tests/unit/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_TEST_CFLAGS) $< -o $@
+
+unit-test: $(UNIT_TEST_BINS)
+	@set -e; for test in $(UNIT_TEST_BINS); do ./$$test; done
+
 check-format:
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMAT_FILES)
 
@@ -217,9 +241,10 @@ help:
 	@echo "  run-gui        boot in QEMU with a display window"
 	@echo "  debug          boot in QEMU halted, waiting for GDB on :1234"
 	@echo "  test           boot in QEMU and verify the expected serial output"
+	@echo "  unit-test      build and run host-side unit tests"
 	@echo "  check-format   verify clang-format compliance"
 	@echo "  format         apply clang-format in place"
 	@echo "  clean          remove $(BUILD_DIR)/"
 	@echo "  distclean      also remove downloaded dependencies"
 
--include $(KERNEL_DEPS)
+-include $(KERNEL_DEPS) $(UNIT_TEST_BINS:=.d)
