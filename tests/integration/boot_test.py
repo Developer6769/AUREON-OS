@@ -107,6 +107,10 @@ def expected_lines(case: str) -> list[str]:
         # The region list depends on the firmware; the summary must exist and
         # report some usable memory (the kernel panics on none).
         r"\[memmap\] [1-9][0-9]* regions, usable [1-9][0-9]* KiB",
+        # Sizes depend on the firmware's map. The bitmap is never at page 0.
+        rf"\[pmm\] tracking [1-9][0-9]* pages, bitmap [1-9][0-9]* KiB at (?!0x0{{16}}){HEX64}, "
+        r"free [1-9][0-9]* KiB",
+        lit("[pmm] self-test: 2 pages allocated, written, verified and freed"),
     ]
     if case == "normal":
         return [*common, lit("[boot] early initialization complete, halting")]
