@@ -56,18 +56,18 @@ AUREON OS 0.1.0-dev
 [boot] HHDM offset 0xffff800000000000
 [memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
 [memmap] 0x0000000000001000-0x000000000009ffff 636 KiB usable
-...                                   (32 regions in QEMU with 256 MiB)
-[memmap] 32 regions, usable 213308 KiB
-[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213300 KiB
+...                                   (29 regions in QEMU with 256 MiB)
+[memmap] 29 regions, usable 213280 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213272 KiB
 [pmm] self-test: 2 pages allocated, written, verified and freed
 [vmm] switched to kernel page tables, cr3=0x0000000000003000
-[vmm] kernel image 96 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
+[vmm] kernel image 100 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
 [vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
 [vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
 [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
 [heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
-[pmm] reclaimed 42368 KiB of bootloader memory from 9 regions, free 254984 KiB
+[pmm] reclaimed 42392 KiB of bootloader memory from 7 regions, free 254916 KiB
 [boot] early initialization complete, halting
 ```
 
@@ -79,8 +79,7 @@ double fault, a double free of a physical page, a write to its own code, a
 jump into its data, an overflow of the kernel stack or the double fault
 stack, a write into an allocation's guard page, a bad free of kernel
 memory, or a heap double free, bad free or overflow, and checks each report
-and
-panic (see [docs/TESTING.md](docs/TESTING.md)).
+and panic (see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
 
