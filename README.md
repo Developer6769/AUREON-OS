@@ -62,3 +62,11 @@ make test     # boot in QEMU and verify the expected serial output
 | 0.10 | Init, shell, utilities | Planned |
 | 0.11 | Networking, hardening | Planned |
 | 1.0 | Experimental release | Planned |
+
+## License
+
+AUREON OS is released under the [MIT License](LICENSE).
+
+Third-party components fetched at build time keep their own licenses:
+Limine (BSD-2-Clause) and limine-protocol (0BSD). They are not part of this
+repository.
