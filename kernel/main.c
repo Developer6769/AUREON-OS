@@ -12,8 +12,10 @@
  * answers before entry.
  */
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/gdt.h"
 #include "drivers/serial/uart16550.h"
 #include "kernel/version.h"
+#include "lib/format.h"
 
 #include <limine.h>
 #include <stdbool.h>
@@ -48,6 +50,51 @@ static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(AUREON_LI
 LIMINE_REQUEST_IN(".limine_requests_end")
 static volatile uint64_t limine_requests_end_marker[] = LIMINE_REQUESTS_END_MARKER;
 
+/* Write " <name>=0x<selector>" to the serial port. */
+static void log_selector(const char *name, uint16_t selector)
+{
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+
+    format_hex_u64(hex, sizeof hex, selector, 2);
+    uart16550_write(" ");
+    uart16550_write(name);
+    uart16550_write("=");
+    uart16550_write(hex);
+}
+
+/*
+ * Install the kernel's GDT, then read every segment register back from the CPU
+ * to confirm the switch really happened, rather than trusting that it did.
+ */
+static void init_gdt(void)
+{
+    gdt_init();
+
+    const uint16_t cs = cpu_read_cs();
+    const uint16_t ds = cpu_read_ds();
+    const uint16_t es = cpu_read_es();
+    const uint16_t fs = cpu_read_fs();
+    const uint16_t gs = cpu_read_gs();
+    const uint16_t ss = cpu_read_ss();
+
+    uart16550_write("[gdt] loaded:");
+    log_selector("cs", cs);
+    log_selector("ds", ds);
+    log_selector("es", es);
+    log_selector("fs", fs);
+    log_selector("gs", gs);
+    log_selector("ss", ss);
+    uart16550_write("\n");
+
+    const bool data_ok = ds == GDT_KERNEL_DATA_SELECTOR && es == GDT_KERNEL_DATA_SELECTOR &&
+                         fs == GDT_KERNEL_DATA_SELECTOR && gs == GDT_KERNEL_DATA_SELECTOR &&
+                         ss == GDT_KERNEL_DATA_SELECTOR;
+    if (cs != GDT_KERNEL_CODE_SELECTOR || !data_ok) {
+        uart16550_write("[gdt] FATAL: segment registers do not match the kernel GDT\n");
+        cpu_halt_forever();
+    }
+}
+
 /* Entry point. Must never return: the return address Limine pushed is 0. */
 __attribute__((noreturn)) void kmain(void);
 
@@ -67,6 +114,8 @@ __attribute__((noreturn)) void kmain(void)
         cpu_halt_forever();
     }
     uart16550_write("[boot] Limine base revision " BASE_REVISION_STR " accepted\n");
+
+    init_gdt();
 
     uart16550_write("[boot] early initialization complete, halting\n");
     cpu_halt_forever();
