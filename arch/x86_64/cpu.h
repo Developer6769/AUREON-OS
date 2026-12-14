@@ -37,6 +37,40 @@ static inline void cpu_load_task_register(uint16_t selector)
     __asm__ volatile("ltr %0" : : "r"(selector) : "memory");
 }
 
+/*
+ * Operand of LGDT/LIDT/SGDT/SIDT: table size in bytes minus one, then its
+ * linear address.
+ */
+struct cpu_descriptor_table_pointer {
+    uint16_t limit;
+    uint64_t base;
+} __attribute__((packed));
+
+_Static_assert(sizeof(struct cpu_descriptor_table_pointer) == 10,
+               "descriptor table pointer must be 10 bytes");
+
+/* Load the interrupt descriptor table register (LIDT). */
+static inline void cpu_load_idt(const struct cpu_descriptor_table_pointer *pointer)
+{
+    __asm__ volatile("lidt %0" : : "m"(*pointer) : "memory");
+}
+
+/* Read the interrupt descriptor table register (SIDT). */
+static inline struct cpu_descriptor_table_pointer cpu_read_idt(void)
+{
+    struct cpu_descriptor_table_pointer pointer;
+    __asm__ volatile("sidt %0" : "=m"(pointer));
+    return pointer;
+}
+
+/* CR2 holds the linear address that caused the most recent page fault. */
+static inline uint64_t cpu_read_cr2(void)
+{
+    uint64_t value;
+    __asm__ volatile("mov %%cr2, %0" : "=r"(value));
+    return value;
+}
+
 /* Read the selector currently in the task register (STR). */
 static inline uint16_t cpu_read_task_register(void)
 {
