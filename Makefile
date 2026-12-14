@@ -64,6 +64,7 @@ KERNEL_SRCS := \
 	mm/memmap.c \
 	mm/page_bitmap.c \
 	mm/pmm.c \
+	mm/page_table.c \
 	lib/format.c \
 	lib/string.c
 
@@ -86,6 +87,7 @@ UNIT_TEST_LINK_test_format := lib/format.c
 UNIT_TEST_LINK_test_cmdline := kernel/cmdline.c
 UNIT_TEST_LINK_test_page_bitmap := mm/page_bitmap.c
 UNIT_TEST_LINK_test_paging :=
+UNIT_TEST_LINK_test_page_table := mm/page_table.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
