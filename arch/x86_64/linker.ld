@@ -28,6 +28,12 @@ SECTIONS
     . = 0xffffffff80000000;
 
     /*
+     * Section boundary symbols, used by mm/vmm.c to map each part of the
+     * kernel with its own permissions. Every boundary is page-aligned.
+     */
+    __kernel_start = .;
+
+    /*
      * Limine scans only the region between the start and end markers for
      * request structures, so they are grouped into one section in order.
      * KEEP() stops --gc-sections from discarding them: nothing in the kernel
@@ -41,12 +47,15 @@ SECTIONS
 
     /* Page-align each segment so their permissions never share a page. */
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __text_start = .;
 
     .text : {
         *(.text .text.*)
     } :text
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __text_end = .;
+    __rodata_start = .;
 
     .rodata : {
         *(.rodata .rodata.*)
@@ -57,6 +66,8 @@ SECTIONS
     } :rodata
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __rodata_end = .;
+    __data_start = .;
 
     /* Some linkers always emit a GOT even for non-PIC static code. */
     .got : {
@@ -76,6 +87,10 @@ SECTIONS
         *(.bss .bss.*)
         *(COMMON)
     } :data
+
+    . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __data_end = .;
+    __kernel_end = .;
 
     /*
      * Unwind tables are useless without a C++ runtime/exception support, and
