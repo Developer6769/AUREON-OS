@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            make clang lld xorriso qemu-system-x86 ovmf clang-format python3
+            make clang lld nasm xorriso qemu-system-x86 ovmf clang-format python3
 
       - name: Show tool versions
         run: |
@@ -42,6 +42,7 @@ jobs:
           make --version | head -1
           xorriso -version 2>&1 | head -1
           qemu-system-x86_64 --version | head -1
+          nasm -v
           clang-format --version
 
       - name: Check formatting

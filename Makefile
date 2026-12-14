@@ -15,6 +15,7 @@
 # target with no host OS or C library assumptions, so no custom-built
 # x86_64-elf-gcc is required to get started.
 CC           := clang
+NASM         := nasm
 LD           := ld.lld
 CLANG_FORMAT := clang-format
 XORRISO      := xorriso
@@ -53,7 +54,11 @@ KERNEL_SRCS := \
 	drivers/serial/uart16550.c \
 	lib/string.c
 
-KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o)
+# Assembly sources (NASM syntax). Objects are named <file>.asm.o so that an
+# assembly file can never collide with a C file of the same base name.
+KERNEL_ASM_SRCS :=
+
+KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o) $(KERNEL_ASM_SRCS:%.asm=$(OBJ_DIR)/%.asm.o)
 KERNEL_DEPS := $(KERNEL_OBJS:.o=.d)
 
 FORMAT_FILES := $(KERNEL_SRCS) $(shell find kernel arch drivers lib -name '*.h' 2>/dev/null)
@@ -98,6 +103,13 @@ KERNEL_CPPFLAGS := \
 	-isystem $(DEPS_DIR)/limine-protocol/include \
 	-MMD -MP
 
+# NASM: 64-bit ELF objects with DWARF debug info (for GDB), all warnings
+# enabled and treated as errors, and dependency files like the C rule.
+KERNEL_NASMFLAGS := \
+	-f elf64 \
+	-g -F dwarf \
+	-w+all -Werror
+
 KERNEL_LDFLAGS := \
 	-m elf_x86_64 \
 	-nostdlib -static \
@@ -136,6 +148,10 @@ $(DEPS_STAMP): tools/fetch-deps.sh
 $(OBJ_DIR)/%.o: %.c | $(DEPS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(KERNEL_CFLAGS) $(KERNEL_CPPFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/%.asm.o: %.asm
+	@mkdir -p $(dir $@)
+	$(NASM) $(KERNEL_NASMFLAGS) -MD $(@:.o=.d) -MP $< -o $@
 
 $(KERNEL_ELF): $(KERNEL_OBJS) $(LINKER_SCRIPT)
 	@mkdir -p $(dir $@)
