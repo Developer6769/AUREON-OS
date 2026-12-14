@@ -79,6 +79,7 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [vmm] switched to kernel page tables, cr3=0x<16 hex digits>
    [vmm] kernel image <n> KiB mapped W^X, HHDM <n> pages, <n> page tables, NX on
    [vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
+   [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
    [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
    [pmm] reclaimed <n> KiB of bootloader memory from <n> regions, free <n> KiB
    [boot] early initialization complete, halting
@@ -134,6 +135,7 @@ Each image is booted with `boot_test.py --case <case>`.
 | `vmm-write-text` | write to the first byte of `.text` | `#PF Page Fault (vector 0x0e)`, error `0x3` (present, write), `cr2=0xffffffff80001000` |
 | `vmm-exec-data` | call the first byte of `.data` | `#PF Page Fault (vector 0x0e)`, error `0x11` (present, instruction fetch) |
 | `kernel-stack-overflow` | push until RSP reaches the kernel stack's guard page | `#DF Double Fault (vector 0x08)` on IST1, interrupted `rsp=0xffffe00000001000` |
+| `ist-stack-overflow` | on the IST1 stack, push until RSP reaches its guard page | `#DF Double Fault (vector 0x08)` on a fresh IST1 stack, interrupted `rsp=0xffffe00000021000` |
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
 
 For every case the test expects the normal boot lines up to the bootloader
@@ -153,7 +155,9 @@ The harness was checked against the wrong expectation: booting the
 `--case normal`, both fail with exit status 1. Disabling the double-free
 check in `pmm_free_page()` makes the `pmm-double-free` case fail with
 `self-test fault did not occur`. Mapping text writable and data
-executable makes `vmm-write-text` and `vmm-exec-data` fail.
+executable makes `vmm-write-text` and `vmm-exec-data` fail. Mapping the
+guard page under the IST1 stack makes the overflow run one page further
+(`rsp=0xffffe00000020000`), and `ist-stack-overflow` fails.
 
 ## Continuous integration
 
