@@ -1,0 +1,138 @@
+# Boot Process
+
+> **Status:** Describes the Milestone 0.1 design. Not yet verified by an
+> actual boot; this notice will be removed once QEMU boot is confirmed.
+
+This document follows AUREON OS from power-on to `kmain()`, and explains
+which component is responsible for each step.
+
+## Overview
+
+```
+ Power on
+    │
+    ▼
+ UEFI firmware (OVMF in QEMU)
+    │  initialises hardware, finds a bootable device,
+    │  loads \EFI\BOOT\BOOTX64.EFI from the EFI system partition
+    ▼
+ Limine (BOOTX64.EFI)
+    │  reads /boot/limine/limine.conf
+    │  loads /boot/aureon-kernel.elf, scans it for requests,
+    │  builds page tables, exits UEFI boot services,
+    │  enters 64-bit long mode and jumps to the ELF entry point
+    ▼
+ kmain()  (kernel/main.c)
+    │  initialises COM1, prints the banner,
+    │  checks the base revision was accepted,
+    ▼
+ cpu_halt_forever()
+```
+
+## 1. UEFI firmware
+
+UEFI firmware replaces the legacy BIOS. In QEMU it is **OVMF**, an EDK II
+build for virtual machines, supplied as two flash images:
+
+- `OVMF_CODE_4M.fd`: the firmware itself, mapped read-only.
+- `OVMF_VARS_4M.fd`: NVRAM for boot variables. The Makefile copies it to
+  `build/ovmf_vars.fd` so runs never modify the system copy.
+
+With no boot entries configured, the firmware follows the *removable media*
+convention: it looks for `\EFI\BOOT\BOOTX64.EFI` on an EFI system partition
+(a FAT filesystem) and executes it. On our ISO, xorriso embeds the system
+partition image (`limine-uefi-cd.bin`) and records it as the El Torito
+UEFI boot image.
+
+AUREON OS currently supports **UEFI boot only**. Legacy BIOS boot is
+deliberately not configured, to keep one well-tested path.
+
+## 2. Limine
+
+[Limine](https://github.com/limine-bootloader/limine) is a modern bootloader
+that implements its own *Limine boot protocol*. It was chosen over writing a
+custom UEFI loader because the hard, error-prone work (switching to long
+mode, building page tables, retrieving the memory map, exiting boot
+services) is done by a mature, well-specified implementation. The kernel can
+then start at a clean, documented machine state.
+
+Limine:
+
+1. Reads `limine.conf` (ours: `boot/limine.conf`, copied to
+   `/boot/limine/limine.conf`).
+2. Loads the kernel ELF named by `path:` and maps each `PT_LOAD` segment at
+   its linked virtual address (`0xffffffff80000000` and up) with the
+   permissions in its program header.
+3. Scans the kernel image between the **request markers** for **request**
+   structures. Each request has a unique 64-bit ID; Limine fills in a
+   response pointer for every request it supports.
+4. Builds page tables containing the kernel mapping and the *higher-half
+   direct map* (HHDM) of physical memory, then calls `ExitBootServices`.
+   From then on, UEFI services are no longer available.
+5. Jumps to the ELF entry point (`kmain`).
+
+### Base revision
+
+The kernel embeds a **base revision tag** requesting revision 6. Base
+revisions change global protocol behaviour. If Limine supports the
+requested revision, it sets the tag's last element to 0, which the kernel
+checks with `LIMINE_BASE_REVISION_SUPPORTED()`. Revision 6 is the newest in
+the pinned protocol header. Revisions 5 and later fix the x86_64 entry state
+more strictly (see below).
+
+## 3. Machine state at entry (x86_64, base revision ≥ 5)
+
+Guaranteed by the Limine protocol specification:
+
+| Item | State |
+|------|-------|
+| CPU mode | 64-bit long mode, paging on (4-level unless 5-level requested) |
+| `RFLAGS` | `0x2`: interrupts disabled (`IF=0`), direction flag clear |
+| `CS` / data segments | `0x28` / `0x30` in a Limine-provided GDT |
+| GDT | In bootloader-reclaimable memory. The kernel must load its own GDT before reclaiming that memory (Milestone 0.2) |
+| IDT | **None loaded** (base 0, limit 0). Any exception triple-faults, which resets the machine |
+| `RSP` | Top of a stack of at least 64 KiB, with a return address of 0 pushed |
+| Legacy PIC | All IRQs masked |
+| NX | Enabled in `EFER` if the CPU supports it |
+| Other GPRs | Zero |
+
+Implications for the kernel today:
+
+- `kmain()` must never return (the return address is 0) and must not enable
+  interrupts until an IDT exists.
+- Any CPU exception currently resets the machine. With QEMU's
+  `-no-reboot`, it exits instead. The integration test relies on this to
+  detect crashes.
+
+## 4. Kernel image layout
+
+Defined by `arch/x86_64/linker.ld`:
+
+| Segment | Permissions | Contents |
+|---------|-------------|----------|
+| `limine_requests` | R W | Request markers, base revision tag, requests |
+| `text` | R X | Code |
+| `rodata` | R | Constants, string literals, build ID |
+| `data` | R W | `.data`, `.bss` (zeroed by Limine) |
+
+Each segment is page-aligned, so no page is both writable and executable.
+
+## 5. `kmain()`
+
+1. Initialise COM1 (`uart16550_init`). It needs nothing from the bootloader,
+   so it comes first and can report every later failure. If the loopback
+   self-test fails, all serial writes become no-ops instead of hanging.
+2. Print `AUREON OS <version>`.
+3. Verify the base revision was accepted. If not, print a `FATAL` line and
+   halt.
+4. Print the completion line and halt with `cli; hlt` in a loop.
+
+## Files
+
+| File | Role |
+|------|------|
+| `boot/limine.conf` | Bootloader configuration |
+| `arch/x86_64/linker.ld` | Kernel virtual layout and segment permissions |
+| `kernel/main.c` | Limine requests and the entry point |
+| `drivers/serial/uart16550.c` | COM1 output |
+| `Makefile` | Builds the ELF and the ISO |
