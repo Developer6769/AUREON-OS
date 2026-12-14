@@ -148,8 +148,11 @@ a separate, known-good stack, and the handler can report what happened.
 | 2 | Non-maskable interrupt (`NMI`) | Can arrive at any instruction, even halfway through a stack switch |
 | 3 | Machine check (`#MC`) | Hardware error; the interrupted state cannot be trusted |
 
-Each stack is 16 KiB, statically allocated (there is no memory allocator
-yet). The IDT gates for vectors 8, 2 and 18 select them (see below).
+Each stack is 16 KiB. `tss_init()` runs before any memory allocator exists,
+so it starts with stacks statically allocated in `.bss`. Once the kernel
+has its own page tables, they are replaced by mapped stacks with guard
+pages (see [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)). The IDT gates for
+vectors 8, 2 and 18 select them (see below).
 
 ### Descriptor and loading
 
@@ -186,11 +189,11 @@ It was also checked once by hand with the QEMU monitor:
 
 ### Known limitations
 
-- **No guard pages.** There is no virtual memory manager yet, so nothing
-  detects an IST stack overflow. In the current memory layout, the
-  `ist_stacks` array sits directly after the GDT, so an overflow of the
-  double-fault stack would silently corrupt the GDT. Guard pages come with
-  virtual memory (Milestone 0.4).
+- **Guard pages only after paging is set up.** The early `.bss` IST stacks
+  have no guard pages, and the `ist_stacks` array sits directly after the
+  GDT, so an overflow of the double-fault stack during early boot would
+  silently corrupt the GDT. After the switch to the kernel's page tables,
+  the guarded stacks replace them.
 - **`RSP0` is 0.** Fine while only kernel code runs; it must be set before
   the first switch to user mode.
 - **One TSS.** Each CPU core will need its own TSS and IST stacks once more

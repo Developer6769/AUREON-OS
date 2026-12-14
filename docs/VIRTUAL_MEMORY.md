@@ -11,6 +11,7 @@ all the memory the bootloader used.
 | Page table mapper: map, unmap, translate (`mm/page_table.c`) | **Implemented and unit-tested** |
 | Kernel page tables, W^X (`mm/vmm.c`) | **Implemented and verified at boot** |
 | Guarded kernel stack | **Implemented and verified** |
+| Guarded IST (exception) stacks | **Implemented and verified** |
 | Reclaiming bootloader memory | **Implemented** |
 | Freeing empty page tables after unmap | Planned |
 | User address spaces | Planned (Milestone 0.8) |
@@ -108,11 +109,25 @@ address.
 [vmm] kernel image 88 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
 ```
 
+### Kernel stacks
+
+Kernel stacks live in a stack area at `0xffffe00000000000`, split into
+fixed 128 KiB slots. `vmm_map_stack(slot, pages)` maps fresh, zeroed pages
+starting one page into the slot and leaves that first page unmapped as a
+**guard page**, checking it really is unmapped. The rest of the slot is
+unmapped too.
+
+| Slot | Stack | Range | Guard page |
+|------|-------|-------|------------|
+| 0 | Boot CPU kernel stack, 64 KiB | `0xffffe00000001000`–`0xffffe00000011000` | `0xffffe00000000000` |
+| 1 | IST1, double fault, 16 KiB | `0xffffe00000021000`–`0xffffe00000025000` | `0xffffe00000020000` |
+| 2 | IST2, NMI, 16 KiB | `0xffffe00000041000`–`0xffffe00000045000` | `0xffffe00000040000` |
+| 3 | IST3, machine check, 16 KiB | `0xffffe00000061000`–`0xffffe00000065000` | `0xffffe00000060000` |
+
 ### The kernel stack
 
-Limine's stack is in bootloader-reclaimable memory. `vmm_map_boot_stack()`
-maps 64 KiB of fresh pages at `0xffffe00000001000`–`0xffffe00000011000`
-and leaves the page below unmapped as a **guard page**. `kmain()` then moves
+Limine's stack is in bootloader-reclaimable memory, so the kernel maps its
+own in slot 0. `kmain()` then moves
 onto it with `cpu_switch_stack()` and finishes boot in
 `kmain_on_kernel_stack()`, which first checks RSP is really inside it.
 
@@ -125,6 +140,24 @@ fault, which runs on its own IST1 stack and is reported:
 [exception] #DF Double Fault (vector 0x08)
 [exception] rsp=0xffffe00000001000 ss=0x0000000000000010
 ```
+
+### The IST stacks
+
+The double fault, NMI and machine check handlers run on their own stacks,
+named in the TSS (see [INTERRUPTS.md](INTERRUPTS.md)). `tss_init()` runs
+before any allocator exists, so it starts with stacks in `.bss`, which have
+no guard pages: an overflow would silently corrupt the data next to them.
+Right after the switch to the kernel's page tables, the kernel maps a
+guarded 16 KiB stack for each in slots 1–3 and points the TSS at them with
+`tss_set_ist_stack()`, reading each value back. The CPU reads the TSS on
+every exception that uses an IST slot, so this takes effect at once.
+
+```
+[tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
+```
+
+The `.bss` stacks remain in use only for exceptions before paging is set
+up.
 
 ### Reclaiming the bootloader's memory
 
@@ -159,9 +192,12 @@ table bits, enforces the protections:
 | `vmm-write-text` | write to the first byte of `.text` | `#PF`, error `0x3` (present, write), `cr2=0xffffffff80001000` |
 | `vmm-exec-data` | call the first byte of `.data` | `#PF`, error `0x11` (present, instruction fetch) |
 | `kernel-stack-overflow` | push until the guard page | `#DF` on IST1, `rsp=0xffffe00000001000` |
+| `ist-stack-overflow` | on the IST1 stack, 64 bytes above its bottom, push until its guard page | `#DF` on a fresh IST1 stack (the CPU always reloads it from the top), `rsp=0xffffe00000021000` |
 
 With text mapped writable and data executable on purpose, the first two
-cases fail.
+cases fail. With the guard page under the IST1 stack mapped on purpose, the
+overflow ran one page further (`rsp=0xffffe00000020000`) and
+`ist-stack-overflow` failed.
 
 ## Known limitations
 
@@ -172,7 +208,8 @@ cases fail.
   an empty table in place.
 - **One address space, one CPU.** There is no TLB shootdown, because there
   are no other CPUs yet.
-- **Fixed virtual addresses.** The stack and the self-test page use fixed
-  addresses; there is no allocator for kernel virtual address ranges yet.
-- **No guard pages for the IST stacks.** They are still in `.bss`, so an
-  overflow of the double-fault stack would go unnoticed.
+- **Fixed virtual addresses.** Stacks use fixed slots and the self-test
+  page a fixed address; there is no allocator for kernel virtual address
+  ranges yet.
+- **Unguarded early IST stacks.** Until the switch to the kernel's page
+  tables, the IST stacks are still the `.bss` ones without guard pages.
