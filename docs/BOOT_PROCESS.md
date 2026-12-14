@@ -25,7 +25,7 @@ which component is responsible for each step.
  kmain()  (kernel/main.c)
     │  initialises COM1, prints the banner,
     │  checks the base revision was accepted,
-    │  installs the kernel's own GDT and verifies it
+    │  installs the kernel's own GDT and TSS and verifies both
     ▼
  cpu_halt_forever()
 ```
@@ -130,7 +130,11 @@ Each segment is page-aligned, so no page is both writable and executable.
    register back from the CPU and print the selectors. If any doesn't match
    the kernel GDT, print a `FATAL` line and halt. See
    [INTERRUPTS.md](INTERRUPTS.md).
-5. Print the completion line and halt with `cli; hlt` in a loop.
+5. Install the TSS (`tss_init`), with IST stacks for the double fault, NMI
+   and machine check handlers. Then confirm the CPU accepted it: the task
+   register must read `0x28`, and the CPU must have marked the TSS
+   descriptor busy. Otherwise print a `FATAL` line and halt.
+6. Print the completion line and halt with `cli; hlt` in a loop.
 
 ## Observed serial output
 
@@ -143,6 +147,7 @@ BdsDxe: starting Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1
 AUREON OS 0.1.0-dev
 [boot] Limine base revision 6 accepted
 [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
+[tss] loaded: tr=0x28 type=busy
 [boot] early initialization complete, halting
 ```
 
