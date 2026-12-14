@@ -8,9 +8,10 @@ developed and tested in QEMU.
 
 ## Status
 
-**Milestones 0.1 (first boot) and 0.2 (CPU foundations) are complete;
-Milestone 0.3 (physical memory manager) is in progress.** AUREON OS boots through UEFI firmware and Limine into its own
-C kernel, which:
+**Milestones 0.1 (first boot), 0.2 (CPU foundations) and 0.3 (physical
+memory manager) are complete; Milestone 0.4 (virtual memory) is in
+progress.** AUREON OS boots through UEFI firmware and Limine into its own C
+kernel, which:
 
 - initializes the COM1 serial port, with a loopback self-test;
 - prints its name and version;
@@ -30,6 +31,11 @@ C kernel, which:
   Limine, and logs every memory region;
 - sets up a physical page allocator (a bitmap over all RAM) and tests it by
   allocating, writing, verifying and freeing two pages;
+- builds its own page tables, with the kernel mapped W^X (code read-only,
+  data non-executable), checks they map everything it uses, switches to them
+  and tests a mapping;
+- moves onto its own 64 KiB stack with an unmapped guard page below it;
+- frees all the memory the bootloader used (42 MB in QEMU);
 - halts the CPU safely.
 
 Serial output from QEMU:
@@ -46,17 +52,23 @@ AUREON OS 0.1.0-dev
 [memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
 [memmap] 0x0000000000001000-0x000000000009ffff 636 KiB usable
 ...                                   (31 regions in QEMU with 256 MiB)
-[memmap] 31 regions, usable 213380 KiB
-[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213372 KiB
+[memmap] 31 regions, usable 213332 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213324 KiB
 [pmm] self-test: 2 pages allocated, written, verified and freed
+[vmm] switched to kernel page tables, cr3=0x0000000000003000
+[vmm] kernel image 88 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
+[vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
+[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
+[pmm] reclaimed 42352 KiB of bootloader memory from 8 regions, free 255052 KiB
 [boot] early initialization complete, halting
 ```
 
 This is verified automatically on every push: CI runs host-side unit tests,
-builds the kernel and boots it in QEMU. It also boots it six more times with
+builds the kernel and boots it in QEMU. It also boots it nine more times with
 `selftest=<case>` on the command line, which makes the kernel deliberately
 trigger a divide error, invalid opcode, general protection fault, page fault,
-double fault or a double free of a physical page, and checks each report and
+double fault, a double free of a physical page, a write to its own code, a
+jump into its data, or a kernel stack overflow, and checks each report and
 panic (see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
@@ -65,7 +77,8 @@ panic (see [docs/TESTING.md](docs/TESTING.md)).
 - UEFI boot only; legacy BIOS boot is not supported.
 - Every CPU exception except the breakpoint is fatal: it is reported and the
   kernel panics. No hardware interrupts (timer, keyboard) are handled yet.
-- No guard pages around kernel stacks until virtual memory exists.
+- The kernel stack has a guard page, but the exception (IST) stacks do not
+  yet.
 - Serial output only (COM1, polled); no framebuffer output.
 
 ## Quick start
@@ -87,7 +100,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | `boot/` | Limine bootloader configuration |
 | `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception entry and reporting, port I/O, CPU control |
 | `kernel/` | Kernel entry point, version information, panic, command line parsing, fault-injection self-tests |
-| `mm/` | Memory map, page bitmap, physical memory manager |
+| `mm/` | Memory map, page bitmap, physical memory manager, page tables, virtual memory manager |
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting) |
 | `tests/unit/` | Host-side unit tests |
@@ -102,6 +115,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 - [Boot process](docs/BOOT_PROCESS.md)
 - [Descriptor tables and interrupts](docs/INTERRUPTS.md)
 - [Physical memory](docs/MEMORY.md)
+- [Virtual memory](docs/VIRTUAL_MEMORY.md)
 - [Testing](docs/TESTING.md)
 
 ## Roadmap
@@ -110,8 +124,8 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 |-----------|-------|--------|
 | 0.1 | First boot, serial output | **Done** |
 | 0.2 | GDT, IDT, exception handling | **Done** |
-| 0.3 | Physical memory manager | In progress (memory map, page allocator done) |
-| 0.4 | Virtual memory, paging | Planned |
+| 0.3 | Physical memory manager | **Done** (multi-page allocations deferred until needed) |
+| 0.4 | Virtual memory, paging | In progress (kernel page tables, W^X, guarded stack, bootloader memory reclaimed) |
 | 0.5 | Kernel heap | Planned |
 | 0.6 | Timer, framebuffer, keyboard, PCI | Planned |
 | 0.7 | Threads, scheduler, synchronization | Planned |
