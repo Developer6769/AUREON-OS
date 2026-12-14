@@ -41,6 +41,20 @@ enum page_table_result vmm_unmap_page(uint64_t virtual_address, uint64_t *physic
 /* Translate in the kernel address space; see page_table_translate(). */
 bool vmm_translate(uint64_t virtual_address, uint64_t *physical_address, uint64_t *flags);
 
+/*
+ * The boot CPU's kernel stack: BOOT_STACK_PAGES pages ending at
+ * VMM_BOOT_STACK_TOP, with one unmapped guard page directly below, so an
+ * overflow faults instead of silently overwriting whatever lies beneath.
+ */
+#define VMM_BOOT_STACK_GUARD  0xffffe00000000000ull
+#define VMM_BOOT_STACK_PAGES  16u /* 64 KiB, as much as Limine's stack */
+#define VMM_BOOT_STACK_BOTTOM (VMM_BOOT_STACK_GUARD + 0x1000ull)
+#define VMM_BOOT_STACK_TOP    (VMM_BOOT_STACK_BOTTOM + VMM_BOOT_STACK_PAGES * 0x1000ull)
+
+/* Map the boot stack (zeroed pages from the PMM) and return its top. Panics
+ * if memory runs out. Call once. */
+uint64_t vmm_map_boot_stack(void);
+
 /* Physical address of the kernel PML4 (the value loaded into CR3). */
 uint64_t vmm_kernel_root(void);
 

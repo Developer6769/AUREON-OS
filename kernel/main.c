@@ -332,6 +332,35 @@ static void init_virtual_memory(void)
     vmm_self_test();
 }
 
+/* The command line copy, for the code that runs on the kernel stack. */
+static const char *kernel_cmdline = "";
+
+/*
+ * The rest of boot, on the kernel's own stack. Nothing below may use the
+ * bootloader's stack, which is in bootloader-reclaimable memory.
+ */
+__attribute__((noreturn)) static void kmain_on_kernel_stack(void)
+{
+    const uint64_t rsp = cpu_read_rsp();
+    if (rsp <= VMM_BOOT_STACK_BOTTOM || rsp > VMM_BOOT_STACK_TOP) {
+        panic("not running on the kernel stack after the switch");
+    }
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+    format_hex_u64(hex, sizeof hex, VMM_BOOT_STACK_BOTTOM, 16);
+    uart16550_write("[vmm] running on the kernel stack ");
+    uart16550_write(hex);
+    format_hex_u64(hex, sizeof hex, VMM_BOOT_STACK_TOP, 16);
+    uart16550_write("-");
+    uart16550_write(hex);
+    uart16550_write(", guard page below\n");
+
+    /* Only with selftest=<case> on the command line; otherwise returns. */
+    selftest_run_requested(kernel_cmdline);
+
+    uart16550_write("[boot] early initialization complete, halting\n");
+    cpu_halt_forever();
+}
+
 /* Entry point. Must never return: the return address Limine pushed is 0. */
 __attribute__((noreturn)) void kmain(void);
 
@@ -362,9 +391,6 @@ __attribute__((noreturn)) void kmain(void)
     pmm_self_test();
     init_virtual_memory();
 
-    /* Only with selftest=<case> on the command line; otherwise returns. */
-    selftest_run_requested(cmdline);
-
-    uart16550_write("[boot] early initialization complete, halting\n");
-    cpu_halt_forever();
+    kernel_cmdline = cmdline;
+    cpu_switch_stack(vmm_map_boot_stack(), kmain_on_kernel_stack);
 }
