@@ -8,8 +8,8 @@ developed and tested in QEMU.
 
 ## Status
 
-**Milestone 0.1 (first boot) is complete; Milestone 0.2 (CPU foundations) is
-in progress.** AUREON OS boots through UEFI firmware and Limine into its own
+**Milestones 0.1 (first boot) and 0.2 (CPU foundations) are complete;
+Milestone 0.3 (physical memory manager) is in progress.** AUREON OS boots through UEFI firmware and Limine into its own
 C kernel, which:
 
 - initializes the COM1 serial port, with a loopback self-test;
@@ -26,6 +26,10 @@ C kernel, which:
   register intact;
 - reports any other exception with its name, error code and full register
   dump, then panics;
+- reads the physical memory map and the higher-half direct map offset from
+  Limine, and logs every memory region;
+- sets up a physical page allocator (a bitmap over all RAM) and tests it by
+  allocating, writing, verifying and freeing two pages;
 - halts the CPU safely.
 
 Serial output from QEMU:
@@ -38,6 +42,13 @@ AUREON OS 0.1.0-dev
 [tss] loaded: tr=0x28 type=busy
 [idt] loaded: 32 exception gates, limit=0x0fff
 [idt] self-test: int3 handled, execution resumed, registers preserved
+[boot] HHDM offset 0xffff800000000000
+[memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
+[memmap] 0x0000000000001000-0x000000000009ffff 636 KiB usable
+...                                   (31 regions in QEMU with 256 MiB)
+[memmap] 31 regions, usable 213380 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213372 KiB
+[pmm] self-test: 2 pages allocated, written, verified and freed
 [boot] early initialization complete, halting
 ```
 
@@ -76,6 +87,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | `boot/` | Limine bootloader configuration |
 | `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception entry and reporting, port I/O, CPU control |
 | `kernel/` | Kernel entry point, version information, panic, command line parsing, fault-injection self-tests |
+| `mm/` | Memory map, page bitmap, physical memory manager |
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting) |
 | `tests/unit/` | Host-side unit tests |
@@ -89,6 +101,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 - [Building](docs/BUILDING.md)
 - [Boot process](docs/BOOT_PROCESS.md)
 - [Descriptor tables and interrupts](docs/INTERRUPTS.md)
+- [Physical memory](docs/MEMORY.md)
 - [Testing](docs/TESTING.md)
 
 ## Roadmap
@@ -96,8 +109,8 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | Milestone | Scope | Status |
 |-----------|-------|--------|
 | 0.1 | First boot, serial output | **Done** |
-| 0.2 | GDT, IDT, exception handling | In progress (GDT, TSS, IDT, exception reporting done) |
-| 0.3 | Physical memory manager | Planned |
+| 0.2 | GDT, IDT, exception handling | **Done** |
+| 0.3 | Physical memory manager | In progress (memory map, page allocator done) |
 | 0.4 | Virtual memory, paging | Planned |
 | 0.5 | Kernel heap | Planned |
 | 0.6 | Timer, framebuffer, keyboard, PCI | Planned |
