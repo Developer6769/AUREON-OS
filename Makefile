@@ -55,6 +55,8 @@ KERNEL_SRCS := \
 	kernel/panic.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
+	arch/x86_64/idt.c \
+	arch/x86_64/exceptions.c \
 	drivers/serial/uart16550.c \
 	lib/format.c \
 	lib/string.c
@@ -62,7 +64,8 @@ KERNEL_SRCS := \
 # Assembly sources (NASM syntax). Objects are named <file>.asm.o so that an
 # assembly file can never collide with a C file of the same base name.
 KERNEL_ASM_SRCS := \
-	arch/x86_64/gdt_load.asm
+	arch/x86_64/gdt_load.asm \
+	arch/x86_64/isr_stubs.asm
 
 KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o) $(KERNEL_ASM_SRCS:%.asm=$(OBJ_DIR)/%.asm.o)
 KERNEL_DEPS := $(KERNEL_OBJS:.o=.d)
