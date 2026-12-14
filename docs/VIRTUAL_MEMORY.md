@@ -162,8 +162,8 @@ up.
 
 ### Allocating kernel memory
 
-Code that needs memory mapped somewhere in the kernel, the heap first,
-uses `vmm_alloc_pages(pages)` and `vmm_free_pages(address, pages)`.
+Code that needs memory mapped somewhere in the kernel, such as the heap
+(see [HEAP.md](HEAP.md)), uses `vmm_alloc_pages(pages)` and `vmm_free_pages(address, pages)`.
 Allocations come from a 64 GiB area at `0xffffd00000000000`:
 
 ```
@@ -233,7 +233,7 @@ table bits, enforces the protections:
 | `vmm-exec-data` | call the first byte of `.data` | `#PF`, error `0x11` (present, instruction fetch) |
 | `kernel-stack-overflow` | push until the guard page | `#DF` on IST1, `rsp=0xffffe00000001000` |
 | `ist-stack-overflow` | on the IST1 stack, 64 bytes above its bottom, push until its guard page | `#DF` on a fresh IST1 stack (the CPU always reloads it from the top), `rsp=0xffffe00000021000` |
-| `vmm-alloc-guard` | write 8 bytes below a 1-page allocation | `#PF`, error `0x2` (not present, write), `cr2=0xffffd00000000ff8` |
+| `vmm-alloc-guard` | write 8 bytes below a 1-page allocation (after the heap's chunk, at `0xffffd00000012000`) | `#PF`, error `0x2` (not present, write), `cr2=0xffffd00000011ff8` |
 | `vmm-bad-free` | free a 2-page allocation as 1 page | panic: `vmm_free_pages: not an allocation from vmm_alloc_pages` |
 
 With text mapped writable and data executable on purpose, the first two
