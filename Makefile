@@ -68,6 +68,7 @@ KERNEL_SRCS := \
 	mm/vmm.c \
 	mm/va_range.c \
 	mm/heap.c \
+	mm/kheap.c \
 	lib/format.c \
 	lib/string.c
 
