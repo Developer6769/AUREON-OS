@@ -52,6 +52,7 @@ OVMF_VARS_COPY := $(BUILD_DIR)/ovmf_vars.fd
 # reviewable change.
 KERNEL_SRCS := \
 	kernel/main.c \
+	kernel/panic.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
 	drivers/serial/uart16550.c \

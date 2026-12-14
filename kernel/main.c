@@ -16,6 +16,7 @@
 #include "arch/x86_64/gdt_descriptor.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/serial/uart16550.h"
+#include "kernel/panic.h"
 #include "kernel/version.h"
 #include "lib/format.h"
 
@@ -92,8 +93,7 @@ static void init_gdt(void)
                          fs == GDT_KERNEL_DATA_SELECTOR && gs == GDT_KERNEL_DATA_SELECTOR &&
                          ss == GDT_KERNEL_DATA_SELECTOR;
     if (cs != GDT_KERNEL_CODE_SELECTOR || !data_ok) {
-        uart16550_write("[gdt] FATAL: segment registers do not match the kernel GDT\n");
-        cpu_halt_forever();
+        panic("segment registers do not match the kernel GDT");
     }
 }
 
@@ -114,8 +114,7 @@ static void init_tss(void)
     uart16550_write(busy ? " type=busy\n" : " type=NOT-busy\n");
 
     if (tr != GDT_TSS_SELECTOR || !busy) {
-        uart16550_write("[tss] FATAL: the CPU did not accept the TSS\n");
-        cpu_halt_forever();
+        panic("the CPU did not accept the TSS");
     }
 }
 
@@ -134,8 +133,7 @@ __attribute__((noreturn)) void kmain(void)
     uart16550_write("\n" AUREON_NAME " " AUREON_VERSION_STRING "\n");
 
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
-        uart16550_write("[boot] FATAL: Limine base revision " BASE_REVISION_STR " not supported\n");
-        cpu_halt_forever();
+        panic("bootloader does not support Limine base revision " BASE_REVISION_STR);
     }
     uart16550_write("[boot] Limine base revision " BASE_REVISION_STR " accepted\n");
 
