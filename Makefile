@@ -53,6 +53,7 @@ OVMF_VARS_COPY := $(BUILD_DIR)/ovmf_vars.fd
 KERNEL_SRCS := \
 	kernel/main.c \
 	arch/x86_64/gdt.c \
+	arch/x86_64/tss.c \
 	drivers/serial/uart16550.c \
 	lib/format.c \
 	lib/string.c

@@ -13,6 +13,8 @@
  */
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/gdt.h"
+#include "arch/x86_64/gdt_descriptor.h"
+#include "arch/x86_64/tss.h"
 #include "drivers/serial/uart16550.h"
 #include "kernel/version.h"
 #include "lib/format.h"
@@ -95,6 +97,28 @@ static void init_gdt(void)
     }
 }
 
+/*
+ * Install the TSS, then confirm the CPU accepted it: the task register must
+ * hold the TSS selector, and LTR must have changed the descriptor's type in
+ * the GDT from "available" to "busy", which only the CPU does.
+ */
+static void init_tss(void)
+{
+    tss_init();
+
+    const uint16_t tr = cpu_read_task_register();
+    const bool busy = gdt_tss_descriptor_type() == GDT_SYSTEM_TYPE_TSS_BUSY;
+
+    uart16550_write("[tss] loaded:");
+    log_selector("tr", tr);
+    uart16550_write(busy ? " type=busy\n" : " type=NOT-busy\n");
+
+    if (tr != GDT_TSS_SELECTOR || !busy) {
+        uart16550_write("[tss] FATAL: the CPU did not accept the TSS\n");
+        cpu_halt_forever();
+    }
+}
+
 /* Entry point. Must never return: the return address Limine pushed is 0. */
 __attribute__((noreturn)) void kmain(void);
 
@@ -116,6 +140,7 @@ __attribute__((noreturn)) void kmain(void)
     uart16550_write("[boot] Limine base revision " BASE_REVISION_STR " accepted\n");
 
     init_gdt();
+    init_tss();
 
     uart16550_write("[boot] early initialization complete, halting\n");
     cpu_halt_forever();
