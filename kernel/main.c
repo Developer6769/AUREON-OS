@@ -33,17 +33,19 @@
 #define BASE_REVISION_STR  STRINGIFY(AUREON_LIMINE_BASE_REVISION)
 
 /*
- * The requests are volatile because the bootloader, not the program, writes to
- * them; "used" keeps the compiler from discarding them since no C code reads
- * the markers.
+ * Places an object in a Limine request section. The objects are volatile
+ * because the bootloader, not the program, writes to them; "used" keeps the
+ * compiler from discarding them, since no C code reads the markers.
  */
-__attribute__((used, section(".limine_requests_start")))
+#define LIMINE_REQUEST_IN(section_name) __attribute__((used, section(section_name)))
+
+LIMINE_REQUEST_IN(".limine_requests_start")
 static volatile uint64_t limine_requests_start_marker[] = LIMINE_REQUESTS_START_MARKER;
 
-__attribute__((used, section(".limine_requests")))
+LIMINE_REQUEST_IN(".limine_requests")
 static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(AUREON_LIMINE_BASE_REVISION);
 
-__attribute__((used, section(".limine_requests_end")))
+LIMINE_REQUEST_IN(".limine_requests_end")
 static volatile uint64_t limine_requests_end_marker[] = LIMINE_REQUESTS_END_MARKER;
 
 /* Entry point. Must never return: the return address Limine pushed is 0. */
@@ -61,8 +63,7 @@ __attribute__((noreturn)) void kmain(void)
     uart16550_write("\n" AUREON_NAME " " AUREON_VERSION_STRING "\n");
 
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
-        uart16550_write("[boot] FATAL: bootloader does not support Limine base revision "
-                        BASE_REVISION_STR "\n");
+        uart16550_write("[boot] FATAL: Limine base revision " BASE_REVISION_STR " not supported\n");
         cpu_halt_forever();
     }
     uart16550_write("[boot] Limine base revision " BASE_REVISION_STR " accepted\n");
