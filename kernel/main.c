@@ -18,6 +18,7 @@
 #include "arch/x86_64/idt.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/serial/uart16550.h"
+#include "kernel/cmdline.h"
 #include "kernel/panic.h"
 #include "kernel/selftest.h"
 #include "kernel/version.h"
@@ -95,8 +96,16 @@ static volatile uint64_t limine_requests_end_marker[] = LIMINE_REQUESTS_END_MARK
 #define CMDLINE_LOG_MAX_CHARS 200
 
 /*
- * The kernel command line from Limine, or "" if the bootloader gave none.
- * Never NULL.
+ * The kernel's own copy of the command line. Limine's string lives in
+ * bootloader-reclaimable memory, which is freed later in boot, so the kernel
+ * keeps a copy. At most CMDLINE_MAX_LENGTH bytes are examined anyway (see
+ * cmdline.h), so nothing that matters is lost by the bound.
+ */
+static char cmdline_copy[CMDLINE_MAX_LENGTH + 1];
+
+/*
+ * Copy the command line from Limine and return the copy, or "" if the
+ * bootloader gave none. Never NULL; always NUL-terminated.
  */
 static const char *boot_cmdline(void)
 {
@@ -105,7 +114,12 @@ static const char *boot_cmdline(void)
     if (response == NULL || response->cmdline == NULL) {
         return "";
     }
-    return response->cmdline;
+    size_t i = 0;
+    for (; i < CMDLINE_MAX_LENGTH && response->cmdline[i] != '\0'; i++) {
+        cmdline_copy[i] = response->cmdline[i];
+    }
+    cmdline_copy[i] = '\0';
+    return cmdline_copy;
 }
 
 /*
