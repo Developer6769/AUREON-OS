@@ -246,9 +246,19 @@ uint64_t vmm_kernel_root(void)
     return kernel_space.root;
 }
 
-uint64_t vmm_map_boot_stack(void)
+/* Slots in the stack area; plenty for one CPU. */
+#define VMM_STACK_SLOTS 64u
+
+uint64_t vmm_map_stack(unsigned int slot, unsigned int pages)
 {
-    for (uint64_t va = VMM_BOOT_STACK_BOTTOM; va < VMM_BOOT_STACK_TOP; va += PAGING_PAGE_SIZE) {
+    if (slot >= VMM_STACK_SLOTS || pages == 0 || pages > VMM_STACK_MAX_PAGES) {
+        panic("vmm: invalid kernel stack slot or size");
+    }
+    const uint64_t guard = VMM_STACK_BOTTOM(slot) - PAGING_PAGE_SIZE;
+    const uint64_t bottom = VMM_STACK_BOTTOM(slot);
+    const uint64_t top = bottom + (uint64_t)pages * PAGING_PAGE_SIZE;
+
+    for (uint64_t va = bottom; va < top; va += PAGING_PAGE_SIZE) {
         const uint64_t page = pmm_alloc_page();
         if (page == PMM_NO_PAGE) {
             panic("vmm: no memory for the kernel stack");
@@ -258,14 +268,14 @@ uint64_t vmm_map_boot_stack(void)
             contents[i] = 0;
         }
         if (vmm_map_page(va, page, PTE_WRITABLE | PTE_NO_EXECUTE) != PAGE_TABLE_OK) {
-            panic("vmm: could not map the kernel stack");
+            panic("vmm: could not map the kernel stack (slot already in use?)");
         }
     }
     /* The guard page must stay unmapped: that is the whole point. */
-    if (page_table_translate(&kernel_space, VMM_BOOT_STACK_GUARD, NULL, NULL)) {
+    if (page_table_translate(&kernel_space, guard, NULL, NULL)) {
         panic("vmm: the kernel stack guard page is mapped");
     }
-    return VMM_BOOT_STACK_TOP;
+    return top;
 }
 
 /* An unused kernel address: 64 TiB above the HHDM base, far past any RAM it

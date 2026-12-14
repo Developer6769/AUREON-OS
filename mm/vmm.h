@@ -42,18 +42,31 @@ enum page_table_result vmm_unmap_page(uint64_t virtual_address, uint64_t *physic
 bool vmm_translate(uint64_t virtual_address, uint64_t *physical_address, uint64_t *flags);
 
 /*
- * The boot CPU's kernel stack: BOOT_STACK_PAGES pages ending at
- * VMM_BOOT_STACK_TOP, with one unmapped guard page directly below, so an
- * overflow faults instead of silently overwriting whatever lies beneath.
+ * Kernel stacks live in a dedicated area, one fixed 128 KiB slot each. A slot
+ * starts with an unmapped guard page and the stack follows directly above
+ * it, so an overflow faults instead of silently overwriting whatever lies
+ * beneath. The rest of the slot stays unmapped too.
  */
-#define VMM_BOOT_STACK_GUARD  0xffffe00000000000ull
-#define VMM_BOOT_STACK_PAGES  16u /* 64 KiB, as much as Limine's stack */
-#define VMM_BOOT_STACK_BOTTOM (VMM_BOOT_STACK_GUARD + 0x1000ull)
+#define VMM_STACK_AREA      0xffffe00000000000ull
+#define VMM_STACK_SLOT_SIZE 0x20000ull
+#define VMM_STACK_MAX_PAGES 31u /* a slot minus its guard page */
+
+/* Lowest stack address (just above the guard page) of slot `slot`. */
+#define VMM_STACK_BOTTOM(slot) (VMM_STACK_AREA + (uint64_t)(slot) * VMM_STACK_SLOT_SIZE + 0x1000ull)
+
+/* The boot CPU's kernel stack is slot 0: 64 KiB, as much as Limine's. */
+#define VMM_BOOT_STACK_SLOT   0u
+#define VMM_BOOT_STACK_PAGES  16u
+#define VMM_BOOT_STACK_GUARD  VMM_STACK_AREA
+#define VMM_BOOT_STACK_BOTTOM VMM_STACK_BOTTOM(VMM_BOOT_STACK_SLOT)
 #define VMM_BOOT_STACK_TOP    (VMM_BOOT_STACK_BOTTOM + VMM_BOOT_STACK_PAGES * 0x1000ull)
 
-/* Map the boot stack (zeroed pages from the PMM) and return its top. Panics
- * if memory runs out. Call once. */
-uint64_t vmm_map_boot_stack(void);
+/*
+ * Map a stack of `pages` zeroed PMM pages in slot `slot`, check its guard
+ * page is unmapped, and return the stack's top (the initial RSP). Panics on
+ * a bad slot or size, a slot already in use, or no memory.
+ */
+uint64_t vmm_map_stack(unsigned int slot, unsigned int pages);
 
 /* Physical address of the kernel PML4 (the value loaded into CR3). */
 uint64_t vmm_kernel_root(void);
