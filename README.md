@@ -18,6 +18,8 @@ C kernel, which:
   requested;
 - installs its own GDT (kernel and user segments) and verifies, by reading
   the CPU's segment registers back, that it is in effect;
+- installs a TSS with dedicated stacks for the double fault, NMI and machine
+  check handlers, and confirms that the CPU accepted it;
 - halts the CPU safely.
 
 Serial output from QEMU:
@@ -26,6 +28,7 @@ Serial output from QEMU:
 AUREON OS 0.1.0-dev
 [boot] Limine base revision 6 accepted
 [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
+[tss] loaded: tr=0x28 type=busy
 [boot] early initialization complete, halting
 ```
 
@@ -36,8 +39,9 @@ builds the kernel and boots it in QEMU (see [docs/TESTING.md](docs/TESTING.md)).
 
 - Tested only in QEMU (q35 + OVMF). Not tested on real hardware.
 - UEFI boot only; legacy BIOS boot is not supported.
-- No IDT yet: any CPU exception triple-faults and resets the machine.
-- No TSS yet, so no separate stacks for interrupts or a double fault.
+- No IDT yet: any CPU exception triple-faults and resets the machine. (The
+  TSS stacks that the exception handlers will use are already in place.)
+- No guard pages around kernel stacks until virtual memory exists.
 - Serial output only (COM1, polled); no framebuffer output.
 
 ## Quick start
@@ -56,7 +60,7 @@ make test     # boot in QEMU and verify the expected serial output
 | Path | Contents |
 |------|----------|
 | `boot/` | Limine bootloader configuration |
-| `arch/x86_64/` | Linker script, GDT, port I/O, CPU control |
+| `arch/x86_64/` | Linker script, GDT, TSS, port I/O, CPU control |
 | `kernel/` | Kernel entry point and version information |
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting) |
@@ -78,7 +82,7 @@ make test     # boot in QEMU and verify the expected serial output
 | Milestone | Scope | Status |
 |-----------|-------|--------|
 | 0.1 | First boot, serial output | **Done** |
-| 0.2 | GDT, IDT, exception handling | In progress (GDT done) |
+| 0.2 | GDT, IDT, exception handling | In progress (GDT, TSS done) |
 | 0.3 | Physical memory manager | Planned |
 | 0.4 | Virtual memory, paging | Planned |
 | 0.5 | Kernel heap | Planned |
