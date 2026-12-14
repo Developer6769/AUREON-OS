@@ -10,7 +10,7 @@ what is verified.
 | Memory map and HHDM from Limine | **Implemented** |
 | Page bitmap | **Implemented and unit-tested** |
 | Page allocator (`pmm_alloc_page` / `pmm_free_page`) | **Implemented and verified at boot** |
-| Reclaiming bootloader memory | Planned (needs the kernel's own page tables, Milestone 0.4) |
+| Reclaiming bootloader memory | **Implemented** (after the switch to the kernel's own page tables and stack) |
 | Multi-page (contiguous) allocations | Planned |
 
 ## Where the information comes from
@@ -44,7 +44,7 @@ the kernel panics.
 | Type (log name) | Meaning | PMM |
 |-----------------|---------|-----|
 | `usable` | Free RAM | Freed, handed out |
-| `bootloader-reclaimable` | Limine's page tables, the kernel stack, the request responses | In use for now; sets the end of the tracked range |
+| `bootloader-reclaimable` | Limine's page tables, its stack, the request responses | In use until reclaimed, then handed out; sets the end of the tracked range |
 | `kernel-and-modules` | The loaded kernel image | Always in use |
 | `acpi-reclaimable` | ACPI tables, free once parsed | Always in use (for now) |
 | `acpi-nvs`, `reserved`, `reserved-mapped`, `bad-memory` | Must never be touched | Always in use |
@@ -56,10 +56,12 @@ freed simply stay marked used. Regions above that end (in QEMU, the
 framebuffer and the PCI and firmware ranges above 2 GiB) are outside the
 bitmap altogether.
 
-Bootloader-reclaimable memory cannot be freed yet: the kernel still runs on
-Limine's page tables and stack and reads its responses from there. It
-becomes free once the kernel has its own page tables (Milestone 0.4); the
-bitmap already covers it so no resize is needed then.
+Bootloader-reclaimable memory stays in use while the kernel still runs on
+Limine's page tables and stack and reads its responses from there. Once the
+kernel has switched to its own page tables and stack,
+`pmm_reclaim_bootloader_memory()` frees it (42 MB in QEMU); the bitmap
+already covers it, so nothing needs resizing. See
+[VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md).
 
 ## The page bitmap (`mm/page_bitmap.c`)
 
@@ -107,6 +109,7 @@ The free total is the usable total minus the bitmap.
 |----------|-----------|
 | `pmm_alloc_page()` | Physical address of a free page, now marked used; `PMM_NO_PAGE` (0) when none is left. Contents are not cleared |
 | `pmm_free_page(p)` | Marks the page free. Panics if `p` is unaligned, page 0, past the tracked range, or already free |
+| `pmm_reclaim_bootloader_memory(map)` | Frees every bootloader-reclaimable region; only once nothing uses that memory (see [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)) |
 | `pmm_free_page_count()` | Pages currently free |
 | `pmm_physical_to_virtual(p)` | `p` + HHDM offset |
 
