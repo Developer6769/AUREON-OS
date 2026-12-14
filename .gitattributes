@@ -1,0 +1,9 @@
+# Normalize all text files to LF. The build runs under Linux (WSL2 and CI);
+# CRLF line endings break Makefiles, shell scripts and the Limine config.
+* text=auto eol=lf
+
+# Binary artifacts that may appear in the tree.
+*.iso binary
+*.bin binary
+*.fd  binary
+*.png binary
