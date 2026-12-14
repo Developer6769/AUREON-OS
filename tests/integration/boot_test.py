@@ -4,11 +4,17 @@
 The kernel writes its boot log to COM1. This test runs QEMU headless with
 COM1 attached to a pipe and checks that:
 
-  1. the expected boot lines appear, in order, within a timeout;
-  2. no line reports a fatal error;
+  1. the expected boot lines appear, in order, within a timeout (each is a
+     regular expression that must match the whole line);
+  2. no other line reports a fatal error;
   3. after the final line the virtual machine is still running, i.e. the
      kernel halted in place instead of faulting. With -no-reboot, a triple
      fault makes QEMU exit, which this check detects.
+
+--case selects what is expected. "normal" is a regular boot. The fault-*
+cases boot an image whose kernel command line contains selftest=<case>
+(see kernel/selftest.h): they expect the matching exception report followed
+by a kernel panic, and still require the VM to stay halted afterwards.
 
 Exit status: 0 on success, 1 on test failure, 2 on usage/setup errors.
 """
@@ -43,18 +49,69 @@ def read_define(header: Path, name: str) -> str:
     return match.group(1)
 
 
-def expected_lines() -> list[str]:
+def lit(text: str) -> str:
+    """A pattern matching `text` literally."""
+    return re.escape(text)
+
+
+HEX64 = "0x[0-9a-f]{16}"
+
+# Per-case lines expected after "[selftest] triggering <case>". Values that
+# identify the fault precisely (vector, error code, faulting address, the
+# unusable stack) are pinned; addresses that depend on the build are not.
+FAULT_CASES: dict[str, list[str]] = {
+    "fault-de": [
+        lit("[exception] #DE Divide Error (vector 0x00)"),
+        lit("[exception] error=0x0000000000000000"),
+    ],
+    "fault-ud": [
+        lit("[exception] #UD Invalid Opcode (vector 0x06)"),
+        lit("[exception] error=0x0000000000000000"),
+    ],
+    "fault-gp": [
+        lit("[exception] #GP General Protection Fault (vector 0x0d)"),
+        lit("[exception] error=0x0000000000000000"),
+    ],
+    "fault-pf": [
+        lit("[exception] #PF Page Fault (vector 0x0e)"),
+        # Error 0: page not present, read access, supervisor mode.
+        lit("[exception] error=0x0000000000000000 cr2=0x0000700000000000"),
+    ],
+    "fault-df": [
+        lit("[exception] #DF Double Fault (vector 0x08)"),
+        lit("[exception] error=0x0000000000000000"),
+        rf"\[exception\] rip={HEX64} cs=0x0000000000000008 rflags={HEX64}",
+        # The interrupted stack pointer is the unmapped address: the report
+        # exists only because the CPU switched to the IST1 stack.
+        lit("[exception] rsp=0x0000700000000000 ss=0x0000000000000010"),
+    ],
+}
+
+CASES = ("normal", *FAULT_CASES)
+
+
+def expected_lines(case: str) -> list[str]:
+    """Patterns, in order, that the serial output must match for `case`."""
     name = read_define(VERSION_HEADER, "AUREON_NAME")
     version = read_define(VERSION_HEADER, "AUREON_VERSION_STRING")
+    cmdline = "" if case == "normal" else f"selftest={case}"
+    common = [
+        lit(f"{name} {version}"),
+        lit("[boot] Limine base revision 6 accepted"),
+        lit(f'[boot] command line: "{cmdline}"'),
+        lit("[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10"),
+        lit("[tss] loaded: tr=0x28 type=busy"),
+        lit("[idt] loaded: 32 exception gates, limit=0x0fff"),
+        lit("[idt] self-test: int3 handled, execution resumed, registers preserved"),
+    ]
+    if case == "normal":
+        return [*common, lit("[boot] early initialization complete, halting")]
     return [
-        f"{name} {version}",
-        "[boot] Limine base revision 6 accepted",
-        '[boot] command line: ""',
-        "[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10",
-        "[tss] loaded: tr=0x28 type=busy",
-        "[idt] loaded: 32 exception gates, limit=0x0fff",
-        "[idt] self-test: int3 handled, execution resumed, registers preserved",
-        "[boot] early initialization complete, halting",
+        *common,
+        lit(f"[selftest] triggering {case}"),
+        *FAULT_CASES[case],
+        lit("[panic] KERNEL PANIC: unhandled CPU exception"),
+        lit("[panic] system halted"),
     ]
 
 
@@ -96,7 +153,7 @@ def run(args: argparse.Namespace) -> int:
             print(f"error: required file not found: {path}", file=sys.stderr)
             return 2
 
-    wanted = expected_lines()
+    wanted = [re.compile(pattern) for pattern in expected_lines(args.case)]
     command = build_command(args)
     print("boot_test: " + " ".join(shlex.quote(part) for part in command))
 
@@ -119,7 +176,8 @@ def run(args: argparse.Namespace) -> int:
         while next_index < len(wanted):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                failure = f"timed out after {args.timeout}s waiting for: {wanted[next_index]!r}"
+                failure = (f"timed out after {args.timeout}s waiting for: "
+                       f"{wanted[next_index].pattern!r}")
                 break
             try:
                 line = lines.get(timeout=remaining)
@@ -127,14 +185,15 @@ def run(args: argparse.Namespace) -> int:
                 continue
             if line is None:
                 failure = (f"QEMU exited (status {process.wait()}) before printing: "
-                           f"{wanted[next_index]!r}")
+                           f"{wanted[next_index].pattern!r}")
                 break
             captured.append(line)
-            if any(marker in line for marker in FATAL_MARKERS):
-                failure = f"kernel reported a fatal error: {line!r}"
-                break
-            if line.strip() == wanted[next_index]:
+            if wanted[next_index].fullmatch(line.strip()):
                 next_index += 1
+            elif any(marker in line for marker in FATAL_MARKERS):
+                # An expected panic was matched above; any other is a failure.
+                failure = f"kernel reported an unexpected fatal error: {line!r}"
+                break
 
         if failure is None:
             time.sleep(HALT_STABILITY_SECONDS)
@@ -164,9 +223,9 @@ def run(args: argparse.Namespace) -> int:
     print("-----------------------")
 
     if failure is not None:
-        print(f"FAIL: {failure}")
+        print(f"FAIL [{args.case}]: {failure}")
         return 1
-    print(f"PASS: all {len(wanted)} expected lines seen; kernel stayed halted")
+    print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; kernel stayed halted")
     return 0
 
 
@@ -174,15 +233,21 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--qemu", default="qemu-system-x86_64",
                         help="QEMU command (may include extra arguments)")
+    parser.add_argument("--case", choices=CASES, default="normal",
+                        help="what the boot is expected to do (default: normal)")
     parser.add_argument("--iso", required=True, type=Path, help="bootable ISO image")
     parser.add_argument("--ovmf-code", required=True, type=Path, help="OVMF code firmware")
     parser.add_argument("--ovmf-vars", required=True, type=Path,
                         help="writable copy of the OVMF variable store")
     parser.add_argument("--timeout", type=float, default=30.0,
                         help="seconds to wait for all expected lines (default: 30)")
-    parser.add_argument("--log", default="build/boot_test_serial.log",
-                        help="file to save the captured serial output to ('' to disable)")
-    return parser.parse_args(argv)
+    parser.add_argument("--log", default=None,
+                        help="file to save the captured serial output to "
+                             "(default: build/boot_test_<case>.log; '' to disable)")
+    args = parser.parse_args(argv)
+    if args.log is None:
+        args.log = f"build/boot_test_{args.case}.log"
+    return args
 
 
 if __name__ == "__main__":
