@@ -1,0 +1,113 @@
+# Building AUREON OS
+
+> **Status:** The build has not yet been executed end-to-end. The commands
+> below describe the intended workflow; this notice will be removed once a
+> build and QEMU boot have been verified.
+
+## Host requirements
+
+AUREON OS builds on Linux. On Windows, use **WSL2 with Ubuntu 24.04**; the
+same environment is used by CI, so local and CI builds behave identically.
+
+```bash
+sudo apt update
+sudo apt install -y build-essential clang lld nasm xorriso mtools \
+    qemu-system-x86 ovmf gdb git python3 clang-format clang-tools
+```
+
+| Tool | Purpose |
+|------|---------|
+| `clang` | C compiler, used as a cross-compiler via `--target=x86_64-unknown-none-elf` |
+| `ld.lld` (from `lld`) | Linker for the freestanding kernel ELF |
+| `make` (from `build-essential`) | Build orchestration (GNU Make 4.x) |
+| `xorriso` | Assembles the bootable ISO image |
+| `qemu-system-x86_64` | Virtual machine for running and testing |
+| `ovmf` | UEFI firmware for QEMU (`/usr/share/OVMF/OVMF_CODE_4M.fd`) |
+| `gdb` | Kernel debugging over QEMU's GDB stub |
+| `python3` | Test automation |
+| `clang-format` | Formatting checks |
+| `git` | Fetching pinned dependencies |
+
+`nasm` and `mtools` are not needed yet; they are listed so the environment
+is ready for later milestones (assembly stubs, FAT disk images).
+
+### Why Clang instead of a custom `x86_64-elf-gcc`?
+
+A GCC cross-compiler must be built from source for each target, which takes
+time and is easy to get subtly wrong. Clang includes every backend and
+switches target with a flag, and `ld.lld` understands the same linker
+scripts. A GCC cross-compiler will be added later as a second compiler for
+additional validation.
+
+### Clone outside synced folders, without spaces in the path
+
+GNU Make does not handle spaces in paths, and file-sync services (OneDrive,
+Dropbox) can lock files mid-build. Use a path such as `C:\dev\aureon-os`
+(`/mnt/c/dev/aureon-os` inside WSL) or a directory in the WSL filesystem.
+
+## Third-party dependencies
+
+`make` runs `tools/fetch-deps.sh` on the first build. It downloads pinned
+versions into `third_party/` (ignored by git):
+
+| Dependency | Version | Used for |
+|------------|---------|----------|
+| Limine (binary release) | `v11.2.1-binary` | `BOOTX64.EFI`, `limine-uefi-cd.bin` |
+| limine-protocol | commit `877c2d4` | `limine.h`, compiled into the kernel |
+
+## Build targets
+
+| Command | Result |
+|---------|--------|
+| `make` | Builds `build/aureon-os.iso` |
+| `make kernel` | Builds only `build/aureon-kernel.elf` |
+| `make run` | Boots in QEMU, headless, serial output in the terminal |
+| `make run-gui` | Boots in QEMU with a display window |
+| `make debug` | Boots QEMU paused, waiting for GDB on port 1234 |
+| `make test` | Boots in QEMU and verifies the serial output |
+| `make check-format` | Fails if any source file is not clang-formatted |
+| `make format` | Reformats sources in place |
+| `make clean` | Removes `build/` |
+| `make distclean` | Also removes `third_party/` |
+
+To quit `make run`, press **Ctrl-A**, then **X**.
+
+## Expected serial output
+
+```
+AUREON OS 0.1.0-dev
+[boot] Limine base revision 6 accepted
+[boot] early initialization complete, halting
+```
+
+Firmware and bootloader messages may appear before these lines.
+
+## Debugging with GDB
+
+In one terminal:
+
+```bash
+make debug
+```
+
+In another:
+
+```bash
+gdb build/aureon-kernel.elf \
+    -ex 'target remote localhost:1234' \
+    -ex 'hbreak kmain' \
+    -ex 'continue'
+```
+
+Use a hardware breakpoint (`hbreak`): the kernel is not in memory yet when
+QEMU starts, so a software breakpoint written into memory would be
+overwritten when Limine loads the kernel.
+
+## Overriding tool paths
+
+Every tool and firmware path is a Make variable:
+
+```bash
+make CC=clang-18 LD=ld.lld-18
+make run OVMF_CODE=/path/to/OVMF_CODE.fd OVMF_VARS=/path/to/OVMF_VARS.fd
+```
