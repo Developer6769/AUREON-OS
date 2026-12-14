@@ -44,6 +44,7 @@ that is pure computation, with no hardware access.
 | `test_page_bitmap` | `mm/page_bitmap.c` | Starts all used; lowest-first allocation until exhausted; free and reuse below the search hint; double free and out-of-range pages rejected; padding bits in a partial last word never allocated; ranges clipped without overflow and counted exactly; zero pages |
 | `test_paging` | `arch/x86_64/paging.h` | Table indexes per level (kernel and HHDM base addresses, one distinct index per level); entry encoding and decoding, with offset bits and bits above 51 masked; canonical address boundaries |
 | `test_page_table` | `mm/page_table.c` | Map and translate; tables shared between neighbouring pages; rejected arguments allocate nothing; unmap; running out of table memory halfway; user bit propagated to shared tables; translation through 2 MiB and 1 GiB pages (ignoring the PAT bit) and refusal to map inside them. Runs on simulated physical memory at 0x40000000, so a physical/virtual mix-up aborts under ASan |
+| `test_heap` | `mm/heap.c` | Alignment and block placement; merging in all 6 orders of freeing three neighbours; bad pointers, corrupted headers and double frees (also of a block merged into the one before it) changing nothing; growth, chunk release and a failing grow; overflowing sizes; a 20000-step random run with fill patterns verified before every free. `heap_check()` runs after every operation |
 | `test_va_range` | `mm/va_range.c` | Rejected areas; first-fit allocation to exhaustion; frees merging with the range before, after and both; reuse of freed space; double frees, overlaps and out-of-area frees changing nothing; a full free list refusing a new hole but allowing merges; a long mixed sequence. The free list's invariants are checked after every operation |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
 
@@ -82,6 +83,7 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
    [vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
    [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
+   [heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
    [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
    [pmm] reclaimed <n> KiB of bootloader memory from <n> regions, free <n> KiB
    [boot] early initialization complete, halting
@@ -138,8 +140,11 @@ Each image is booted with `boot_test.py --case <case>`.
 | `vmm-exec-data` | call the first byte of `.data` | `#PF Page Fault (vector 0x0e)`, error `0x11` (present, instruction fetch) |
 | `kernel-stack-overflow` | push until RSP reaches the kernel stack's guard page | `#DF Double Fault (vector 0x08)` on IST1, interrupted `rsp=0xffffe00000001000` |
 | `ist-stack-overflow` | on the IST1 stack, push until RSP reaches its guard page | `#DF Double Fault (vector 0x08)` on a fresh IST1 stack, interrupted `rsp=0xffffe00000021000` |
-| `vmm-alloc-guard` | write 8 bytes below a 1-page `vmm_alloc_pages()` allocation | `#PF Page Fault (vector 0x0e)`, error `0x2` (not present, write), `cr2=0xffffd00000000ff8` |
+| `vmm-alloc-guard` | write 8 bytes below a 1-page `vmm_alloc_pages()` allocation | `#PF Page Fault (vector 0x0e)`, error `0x2` (not present, write), `cr2=0xffffd00000011ff8` (the allocation is at `0xffffd00000012000`, after the heap's chunk) |
 | `vmm-bad-free` | free a 2-page allocation as 1 page | No exception; `[panic] KERNEL PANIC: vmm_free_pages: not an allocation from vmm_alloc_pages` |
+| `heap-double-free` | `kfree` the same block twice | No exception; `[panic] KERNEL PANIC: kfree: double free` |
+| `heap-bad-free` | `kfree` a stack address | No exception; `[panic] KERNEL PANIC: kfree: not a heap pointer` |
+| `heap-overflow` | write 40 bytes into a 32-byte block, then `kfree` the block after it | No exception; `[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)` |
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
 
 For every case the test expects the normal boot lines up to the bootloader

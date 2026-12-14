@@ -165,7 +165,8 @@ Each segment is page-aligned, so no page is both writable and executable.
    check that they map everything the kernel uses exactly as Limine's did,
    load them into CR3, and test them. Then replace the early IST stacks
    with mapped ones that have guard pages. See
-   [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md).
+   [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md). Set up the kernel heap and
+   test it ([HEAP.md](HEAP.md)).
 10. Map a 64 KiB kernel stack with an unmapped guard page below it, and
     continue on it in `kmain_on_kernel_stack()`.
 11. Free all bootloader-reclaimable memory. No Limine response is read
@@ -204,6 +205,7 @@ AUREON OS 0.1.0-dev
 [vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
 [vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
 [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
+[heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
 [pmm] reclaimed 42368 KiB of bootloader memory from 9 regions, free 254984 KiB
 [boot] early initialization complete, halting
