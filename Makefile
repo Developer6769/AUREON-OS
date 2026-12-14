@@ -227,7 +227,8 @@ $(ISO_IMAGE): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
 
 # Fault-injection images: the same kernel, booted with selftest=<case> (see
 # kernel/selftest.h). One image per case.
-SELFTEST_CASES := fault-de fault-ud fault-gp fault-pf fault-df pmm-double-free
+SELFTEST_CASES := fault-de fault-ud fault-gp fault-pf fault-df pmm-double-free \
+	vmm-write-text vmm-exec-data
 SELFTEST_ISOS  := $(SELFTEST_CASES:%=$(SELFTEST_DIR)/%.iso)
 
 $(SELFTEST_DIR)/%.iso: $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)

@@ -30,6 +30,9 @@
  */
 #define UNMAPPED_ADDRESS 0x0000700000000000ull
 
+/* Section boundaries from arch/x86_64/linker.ld. */
+extern char __text_start[], __data_start[];
+
 static void trigger_divide_error(void)
 {
     __asm__ volatile("xor %%ecx, %%ecx\n\t"
@@ -69,6 +72,19 @@ static void trigger_double_fault(void)
                      : "memory");
 }
 
+/* Text is mapped read+execute: the write must fault. */
+static void trigger_write_to_text(void)
+{
+    __asm__ volatile("movb $0xcc, (%0)" : : "r"(__text_start) : "memory");
+}
+
+/* Data is mapped no-execute: the instruction fetch must fault. Nothing is
+ * executed there, so the bytes at that address do not matter. */
+static void trigger_execute_data(void)
+{
+    __asm__ volatile("call *%0" : : "r"(__data_start) : "memory");
+}
+
 /* Allocate a page and free it twice; the second free must panic. */
 static void trigger_pmm_double_free(void)
 {
@@ -86,9 +102,10 @@ struct selftest_case {
 };
 
 static const struct selftest_case cases[] = {
-    {"fault-de", trigger_divide_error},       {"fault-ud", trigger_invalid_opcode},
-    {"fault-gp", trigger_general_protection}, {"fault-pf", trigger_page_fault},
-    {"fault-df", trigger_double_fault},       {"pmm-double-free", trigger_pmm_double_free},
+    {"fault-de", trigger_divide_error},        {"fault-ud", trigger_invalid_opcode},
+    {"fault-gp", trigger_general_protection},  {"fault-pf", trigger_page_fault},
+    {"fault-df", trigger_double_fault},        {"pmm-double-free", trigger_pmm_double_free},
+    {"vmm-write-text", trigger_write_to_text}, {"vmm-exec-data", trigger_execute_data},
 };
 
 void selftest_run_requested(const char *cmdline)

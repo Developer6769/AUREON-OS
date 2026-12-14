@@ -96,6 +96,20 @@ SELFTEST_CASES: dict[str, list[str]] = {
         lit("[exception] rsp=0x0000700000000000 ss=0x0000000000000010"),
         EXCEPTION_PANIC,
     ],
+    "vmm-write-text": [
+        lit("[exception] #PF Page Fault (vector 0x0e)"),
+        # Error 0x3: the page is present, and the access was a write. The
+        # text segment starts right after the one-page Limine request section.
+        lit("[exception] error=0x0000000000000003 cr2=0xffffffff80001000"),
+        EXCEPTION_PANIC,
+    ],
+    "vmm-exec-data": [
+        lit("[exception] #PF Page Fault (vector 0x0e)"),
+        # Error 0x11: the page is present, and the access was an instruction
+        # fetch. The address depends on the size of text and rodata.
+        r"\[exception\] error=0x0000000000000011 cr2=0xffffffff80[0-9a-f]{3}000",
+        EXCEPTION_PANIC,
+    ],
     "pmm-double-free": [
         lit("[panic] KERNEL PANIC: pmm_free_page: page is not in use "
             "(double free or untracked page)"),
