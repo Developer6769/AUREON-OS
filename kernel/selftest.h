@@ -20,6 +20,14 @@
  * Kernel check cases (each must end in a kernel panic with a specific reason):
  *
  *   pmm-double-free  free the same physical page twice -> pmm_free_page panics
+ *
+ * Page protection cases (each must end in a page fault: the CPU, not just
+ * the page table bits, enforces W^X on the kernel's own mappings):
+ *
+ *   vmm-write-text  write to the first byte of kernel code -> #PF, error 0x3
+ *                   (present, write), cr2 = the start of .text
+ *   vmm-exec-data   jump to the first byte of kernel data -> #PF, error 0x11
+ *                   (present, instruction fetch), cr2 = the start of .data
  */
 #ifndef AUREON_KERNEL_SELFTEST_H
 #define AUREON_KERNEL_SELFTEST_H
