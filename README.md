@@ -16,10 +16,16 @@ C kernel, which:
 - prints its name and version;
 - verifies that the bootloader accepted the Limine boot protocol revision it
   requested;
+- reads the kernel command line from Limine and logs it;
 - installs its own GDT (kernel and user segments) and verifies, by reading
   the CPU's segment registers back, that it is in effect;
 - installs a TSS with dedicated stacks for the double fault, NMI and machine
   check handlers, and confirms that the CPU accepted it;
+- installs an IDT with handlers for all 32 CPU exceptions, then tests the
+  whole exception path with a breakpoint that must return with every
+  register intact;
+- reports any other exception with its name, error code and full register
+  dump, then panics;
 - halts the CPU safely.
 
 Serial output from QEMU:
@@ -27,20 +33,27 @@ Serial output from QEMU:
 ```
 AUREON OS 0.1.0-dev
 [boot] Limine base revision 6 accepted
+[boot] command line: ""
 [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
 [tss] loaded: tr=0x28 type=busy
+[idt] loaded: 32 exception gates, limit=0x0fff
+[idt] self-test: int3 handled, execution resumed, registers preserved
 [boot] early initialization complete, halting
 ```
 
 This is verified automatically on every push: CI runs host-side unit tests,
-builds the kernel and boots it in QEMU (see [docs/TESTING.md](docs/TESTING.md)).
+builds the kernel and boots it in QEMU. It also boots it five more times with
+`selftest=<case>` on the command line, which makes the kernel deliberately
+trigger a divide error, invalid opcode, general protection fault, page fault
+or double fault, and checks each exception report (see
+[docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
 
 - Tested only in QEMU (q35 + OVMF). Not tested on real hardware.
 - UEFI boot only; legacy BIOS boot is not supported.
-- No IDT yet: any CPU exception triple-faults and resets the machine. (The
-  TSS stacks that the exception handlers will use are already in place.)
+- Every CPU exception except the breakpoint is fatal: it is reported and the
+  kernel panics. No hardware interrupts (timer, keyboard) are handled yet.
 - No guard pages around kernel stacks until virtual memory exists.
 - Serial output only (COM1, polled); no framebuffer output.
 
@@ -53,6 +66,7 @@ for the full setup.
 make          # build build/aureon-os.iso (fetches Limine on first run)
 make run      # boot in QEMU; serial output appears in the terminal (Ctrl-A X quits)
 make test     # boot in QEMU and verify the expected serial output
+make test-faults  # boot with each deliberate CPU fault, verify the reports
 ```
 
 ## Source layout
@@ -60,12 +74,12 @@ make test     # boot in QEMU and verify the expected serial output
 | Path | Contents |
 |------|----------|
 | `boot/` | Limine bootloader configuration |
-| `arch/x86_64/` | Linker script, GDT, TSS, port I/O, CPU control |
-| `kernel/` | Kernel entry point and version information |
+| `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception entry and reporting, port I/O, CPU control |
+| `kernel/` | Kernel entry point, version information, panic, command line parsing, fault-injection self-tests |
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting) |
 | `tests/unit/` | Host-side unit tests |
-| `tests/integration/` | QEMU boot test |
+| `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
 | `.github/workflows/` | CI pipeline |
 | `docs/` | Design and build documentation |
@@ -82,7 +96,7 @@ make test     # boot in QEMU and verify the expected serial output
 | Milestone | Scope | Status |
 |-----------|-------|--------|
 | 0.1 | First boot, serial output | **Done** |
-| 0.2 | GDT, IDT, exception handling | In progress (GDT, TSS done) |
+| 0.2 | GDT, IDT, exception handling | In progress (GDT, TSS, IDT, exception reporting done) |
 | 0.3 | Physical memory manager | Planned |
 | 0.4 | Virtual memory, paging | Planned |
 | 0.5 | Kernel heap | Planned |
