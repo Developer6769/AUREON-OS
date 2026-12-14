@@ -126,6 +126,12 @@ def expected_lines(case: str) -> list[str]:
         rf"\[pmm\] tracking [1-9][0-9]* pages, bitmap [1-9][0-9]* KiB at (?!0x0{{16}}){HEX64}, "
         r"free [1-9][0-9]* KiB",
         lit("[pmm] self-test: 2 pages allocated, written, verified and freed"),
+        rf"\[vmm\] switched to kernel page tables, cr3={HEX64}",
+        # QEMU's CPU model supports NX, so it must be in use.
+        r"\[vmm\] kernel image [1-9][0-9]* KiB mapped W\^X, HHDM [1-9][0-9]* pages, "
+        r"[1-9][0-9]* page tables, NX on",
+        lit("[vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and "
+            "unmapped"),
     ]
     if case == "normal":
         return [*common, lit("[boot] early initialization complete, halting")]
