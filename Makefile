@@ -31,6 +31,7 @@ TARGET_TRIPLE := x86_64-unknown-none-elf
 BUILD_DIR  := build
 OBJ_DIR    := $(BUILD_DIR)/obj
 ISO_ROOT   := $(BUILD_DIR)/iso_root
+SELFTEST_DIR := $(BUILD_DIR)/selftest
 DEPS_DIR   := third_party
 DEPS_STAMP := $(DEPS_DIR)/.fetched
 
@@ -164,7 +165,7 @@ QEMU_FLAGS := \
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug test unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug test test-faults unit-test check-format format clean distclean help
 
 all: iso
 
@@ -191,21 +192,39 @@ $(KERNEL_ELF): $(KERNEL_OBJS) $(LINKER_SCRIPT)
 	@mkdir -p $(dir $@)
 	$(LD) $(KERNEL_LDFLAGS) $(KERNEL_OBJS) -o $@
 
-# UEFI-only El Torito image. Limine's UEFI loader is placed both as the default
-# removable-media path (EFI/BOOT/BOOTX64.EFI) and inside the EFI system
-# partition image (limine-uefi-cd.bin) that xorriso embeds.
-$(ISO_IMAGE): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
-	rm -rf $(ISO_ROOT)
-	mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
-	cp $(KERNEL_ELF) $(ISO_ROOT)/boot/aureon-kernel.elf
-	cp $(LIMINE_CONF) $(DEPS_DIR)/limine/limine-uefi-cd.bin $(ISO_ROOT)/boot/limine/
-	cp $(DEPS_DIR)/limine/BOOTX64.EFI $(ISO_ROOT)/EFI/BOOT/
+# Recipe for a UEFI-only El Torito image. Limine's UEFI loader is placed both
+# as the default removable-media path (EFI/BOOT/BOOTX64.EFI) and inside the
+# EFI system partition image (limine-uefi-cd.bin) that xorriso embeds.
+#   $(1)  staging directory (deleted afterwards)
+#   $(2)  output ISO
+#   $(3)  kernel command line, or empty for none. Appended as a cmdline:
+#         option to the boot entry, which is the last entry in limine.conf.
+define build_iso
+	rm -rf $(1)
+	mkdir -p $(1)/boot/limine $(1)/EFI/BOOT
+	cp $(KERNEL_ELF) $(1)/boot/aureon-kernel.elf
+	cp $(LIMINE_CONF) $(DEPS_DIR)/limine/limine-uefi-cd.bin $(1)/boot/limine/
+	$(if $(3),printf '    cmdline: %s\n' '$(3)' >> $(1)/boot/limine/limine.conf)
+	cp $(DEPS_DIR)/limine/BOOTX64.EFI $(1)/EFI/BOOT/
 	$(XORRISO) -as mkisofs -R -r -J \
 		-hfsplus -apm-block-size 2048 \
 		--efi-boot boot/limine/limine-uefi-cd.bin \
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
-		$(ISO_ROOT) -o $@
-	rm -rf $(ISO_ROOT)
+		$(1) -o $(2)
+	rm -rf $(1)
+endef
+
+$(ISO_IMAGE): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
+	$(call build_iso,$(ISO_ROOT),$@,)
+
+# Fault-injection images: the same kernel, booted with selftest=<case> (see
+# kernel/selftest.h). One image per case.
+SELFTEST_CASES := fault-de fault-ud fault-gp fault-pf fault-df
+SELFTEST_ISOS  := $(SELFTEST_CASES:%=$(SELFTEST_DIR)/%.iso)
+
+$(SELFTEST_DIR)/%.iso: $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
+	@mkdir -p $(dir $@)
+	$(call build_iso,$(SELFTEST_DIR)/$*-root,$@,selftest=$*)
 
 $(OVMF_VARS_COPY): $(OVMF_VARS)
 	@mkdir -p $(dir $@)
@@ -223,12 +242,21 @@ run-gui: $(ISO_IMAGE) $(OVMF_VARS_COPY)
 debug: $(ISO_IMAGE) $(OVMF_VARS_COPY)
 	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio -s -S
 
+BOOT_TEST := $(PYTHON) tests/integration/boot_test.py \
+	--qemu $(QEMU) --ovmf-code $(OVMF_CODE) --ovmf-vars $(OVMF_VARS_COPY)
+
 test: $(ISO_IMAGE) $(OVMF_VARS_COPY)
-	$(PYTHON) tests/integration/boot_test.py \
-		--qemu $(QEMU) \
-		--iso $(ISO_IMAGE) \
-		--ovmf-code $(OVMF_CODE) \
-		--ovmf-vars $(OVMF_VARS_COPY)
+	$(BOOT_TEST) --case normal --iso $(ISO_IMAGE)
+
+# Boot every fault-injection image. All cases run even if one fails; the
+# target fails if any did.
+test-faults: $(SELFTEST_ISOS) $(OVMF_VARS_COPY)
+	@failed=""; \
+	for case in $(SELFTEST_CASES); do \
+		$(BOOT_TEST) --case $$case --iso $(SELFTEST_DIR)/$$case.iso || failed="$$failed $$case"; \
+	done; \
+	if [ -n "$$failed" ]; then echo "test-faults: FAILED:$$failed"; exit 1; fi; \
+	echo "test-faults: all $(words $(SELFTEST_CASES)) cases passed"
 
 # Host objects are only reached through the pattern rule below, so make would
 # treat them as intermediate files and delete them after each run, forcing a
@@ -269,6 +297,7 @@ help:
 	@echo "  run-gui        boot in QEMU with a display window"
 	@echo "  debug          boot in QEMU halted, waiting for GDB on :1234"
 	@echo "  test           boot in QEMU and verify the expected serial output"
+	@echo "  test-faults    boot with each deliberate CPU fault; verify the reports"
 	@echo "  unit-test      build and run host-side unit tests"
 	@echo "  check-format   verify clang-format compliance"
 	@echo "  format         apply clang-format in place"
