@@ -38,8 +38,11 @@ UEFI firmware replaces the legacy BIOS. In QEMU it is **OVMF**, an EDK II
 build for virtual machines, supplied as two flash images:
 
 - `OVMF_CODE_4M.fd`: the firmware itself, mapped read-only.
-- `OVMF_VARS_4M.fd`: NVRAM for boot variables. The Makefile copies it to
-  `build/ovmf_vars.fd` so runs never modify the system copy.
+- `OVMF_VARS_4M.fd`: NVRAM for boot variables, which the firmware writes to
+  on every boot. The system copy is never modified: `make run` and
+  `make debug` use `build/ovmf_vars.fd`, and the QEMU tests give each boot
+  its own temporary copy, so an interrupted run cannot leave a corrupt store
+  behind for the next one.
 
 With no boot entries configured, the firmware follows the *removable media*
 convention: it looks for `\EFI\BOOT\BOOTX64.EFI` on an EFI system partition
