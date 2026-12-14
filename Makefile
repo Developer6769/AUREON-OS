@@ -53,6 +53,8 @@ OVMF_VARS_COPY := $(BUILD_DIR)/ovmf_vars.fd
 KERNEL_SRCS := \
 	kernel/main.c \
 	kernel/panic.c \
+	kernel/cmdline.c \
+	kernel/selftest.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
 	arch/x86_64/idt.c \
