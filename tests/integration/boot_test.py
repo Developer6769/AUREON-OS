@@ -119,6 +119,15 @@ SELFTEST_CASES: dict[str, list[str]] = {
         lit("[exception] rsp=0xffffe00000001000 ss=0x0000000000000010"),
         EXCEPTION_PANIC,
     ],
+    "ist-stack-overflow": [
+        lit("[exception] #DF Double Fault (vector 0x08)"),
+        lit("[exception] error=0x0000000000000000"),
+        rf"\[exception\] rip={HEX64} cs=0x0000000000000008 rflags={HEX64}",
+        # The overflow stopped exactly at the bottom of the IST1 stack, right
+        # above its guard page.
+        lit("[exception] rsp=0xffffe00000021000 ss=0x0000000000000010"),
+        EXCEPTION_PANIC,
+    ],
     "pmm-double-free": [
         lit("[panic] KERNEL PANIC: pmm_free_page: page is not in use "
             "(double free or untracked page)"),
@@ -155,6 +164,9 @@ def expected_lines(case: str) -> list[str]:
         r"[1-9][0-9]* page tables, NX on",
         lit("[vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and "
             "unmapped"),
+        # Kernel stack slots 1-3, 16 KiB each above a guard page.
+        lit("[tss] IST stacks moved to guarded mappings: 0xffffe00000025000 "
+            "0xffffe00000045000 0xffffe00000065000"),
         lit("[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, "
             "guard page below"),
         # Limine always leaves some reclaimable memory (at least its page

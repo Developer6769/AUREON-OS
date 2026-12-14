@@ -33,6 +33,11 @@
  *                   page -> the #PF cannot be delivered on that stack, so it
  *                   becomes #DF, vector 0x08, reported on the IST1 stack with
  *                   rsp = the bottom of the kernel stack
+ *
+ *   ist-stack-overflow  push until the double fault (IST1) stack runs into
+ *                   its guard page -> #DF, reported on a fresh IST1 stack
+ *                   (the CPU always reloads it from the top), with rsp =
+ *                   the bottom of the IST1 stack, 0xffffe00000021000
  */
 #ifndef AUREON_KERNEL_SELFTEST_H
 #define AUREON_KERNEL_SELFTEST_H

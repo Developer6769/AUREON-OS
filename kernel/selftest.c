@@ -8,10 +8,12 @@
  */
 #include "kernel/selftest.h"
 
+#include "arch/x86_64/tss.h"
 #include "drivers/serial/uart16550.h"
 #include "kernel/cmdline.h"
 #include "kernel/panic.h"
 #include "mm/pmm.h"
+#include "mm/vmm.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -97,6 +99,24 @@ static void trigger_kernel_stack_overflow(void)
                      : "memory");
 }
 
+/*
+ * Run on the double fault stack itself, 64 bytes above its bottom, and push
+ * until RSP reaches its guard page. The page fault cannot be pushed there,
+ * so it becomes a double fault, which reloads RSP from the top of the same
+ * stack; the report then shows where the overflow stopped.
+ */
+static void trigger_ist_stack_overflow(void)
+{
+    const uint64_t start = VMM_STACK_BOTTOM(TSS_IST_DOUBLE_FAULT) + 64;
+    __asm__ volatile("mov %0, %%rsp\n\t"
+                     "1:\n\t"
+                     "pushq $0\n\t"
+                     "jmp 1b"
+                     :
+                     : "r"(start)
+                     : "memory");
+}
+
 /* Allocate a page and free it twice; the second free must panic. */
 static void trigger_pmm_double_free(void)
 {
@@ -123,6 +143,7 @@ static const struct selftest_case cases[] = {
     {"vmm-write-text", trigger_write_to_text},
     {"vmm-exec-data", trigger_execute_data},
     {"kernel-stack-overflow", trigger_kernel_stack_overflow},
+    {"ist-stack-overflow", trigger_ist_stack_overflow},
 };
 
 void selftest_run_requested(const char *cmdline)
