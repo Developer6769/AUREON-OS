@@ -42,6 +42,8 @@ that is pure computation, with no hardware access.
 | `test_format` | `lib/format.c` | Hex formatting, zero padding, exact-fit and too-small buffers, NULL/zero-size output |
 | `test_idt_descriptor` | `arch/x86_64/idt_descriptor.h` | Kernel interrupt gate with an IST stack and user trap gate against their known encodings; each offset byte in its own field; truncation of oversized IST, type and DPL fields |
 | `test_page_bitmap` | `mm/page_bitmap.c` | Starts all used; lowest-first allocation until exhausted; free and reuse below the search hint; double free and out-of-range pages rejected; padding bits in a partial last word never allocated; ranges clipped without overflow and counted exactly; zero pages |
+| `test_paging` | `arch/x86_64/paging.h` | Table indexes per level (kernel and HHDM base addresses, one distinct index per level); entry encoding and decoding, with offset bits and bits above 51 masked; canonical address boundaries |
+| `test_page_table` | `mm/page_table.c` | Map and translate; tables shared between neighbouring pages; rejected arguments allocate nothing; unmap; running out of table memory halfway; user bit propagated to shared tables; translation through 2 MiB and 1 GiB pages (ignoring the PAT bit) and refusal to map inside them. Runs on simulated physical memory at 0x40000000, so a physical/virtual mix-up aborts under ASan |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
 
 The framework was validated by introducing a wrong expectation and
@@ -74,6 +76,11 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [memmap] <n> regions, usable <n> KiB
    [pmm] tracking <n> pages, bitmap <n> KiB at 0x<not 0>, free <n> KiB
    [pmm] self-test: 2 pages allocated, written, verified and freed
+   [vmm] switched to kernel page tables, cr3=0x<16 hex digits>
+   [vmm] kernel image <n> KiB mapped W^X, HHDM <n> pages, <n> page tables, NX on
+   [vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
+   [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
+   [pmm] reclaimed <n> KiB of bootloader memory from <n> regions, free <n> KiB
    [boot] early initialization complete, halting
    ```
    The name and version are read from `kernel/version.h`, so the test never
@@ -124,10 +131,13 @@ Each image is booted with `boot_test.py --case <case>`.
 | `fault-gp` | read of a non-canonical address | `#GP General Protection Fault (vector 0x0d)`, error 0 |
 | `fault-pf` | read of an unmapped address | `#PF Page Fault (vector 0x0e)`, error 0, `cr2=0x0000700000000000` |
 | `fault-df` | `int3` with RSP pointing at unmapped memory | `#DF Double Fault (vector 0x08)`, error 0, interrupted `rsp=0x0000700000000000` |
+| `vmm-write-text` | write to the first byte of `.text` | `#PF Page Fault (vector 0x0e)`, error `0x3` (present, write), `cr2=0xffffffff80001000` |
+| `vmm-exec-data` | call the first byte of `.data` | `#PF Page Fault (vector 0x0e)`, error `0x11` (present, instruction fetch) |
+| `kernel-stack-overflow` | push until RSP reaches the kernel stack's guard page | `#DF Double Fault (vector 0x08)` on IST1, interrupted `rsp=0xffffe00000001000` |
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
 
-For every case the test expects the normal boot lines up to the PMM
-self-test, the command line echo `selftest=<case>`, the line
+For every case the test expects the normal boot lines up to the bootloader
+memory reclaim, the command line echo `selftest=<case>`, the line
 `[selftest] triggering <case>`, then the case's report and panic line
 (`[panic] KERNEL PANIC: unhandled CPU exception` for the CPU faults),
 `[panic] system halted`, and finally that the VM stays halted. The double fault case is reported only
@@ -142,7 +152,8 @@ The harness was checked against the wrong expectation: booting the
 `fault-ud` image as `--case fault-pf`, and the `fault-gp` image as
 `--case normal`, both fail with exit status 1. Disabling the double-free
 check in `pmm_free_page()` makes the `pmm-double-free` case fail with
-`self-test fault did not occur`.
+`self-test fault did not occur`. Mapping text writable and data
+executable makes `vmm-write-text` and `vmm-exec-data` fail.
 
 ## Continuous integration
 
