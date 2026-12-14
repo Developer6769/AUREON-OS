@@ -38,6 +38,13 @@
  *                   its guard page -> #DF, reported on a fresh IST1 stack
  *                   (the CPU always reloads it from the top), with rsp =
  *                   the bottom of the IST1 stack, 0xffffe00000021000
+ *
+ *   vmm-alloc-guard  write 8 bytes below a vmm_alloc_pages() allocation, into
+ *                   its guard page -> #PF, error 0x2 (not present, write),
+ *                   cr2 = 0xffffd00000000ff8 (the first allocation in the
+ *                   area, at 0xffffd00000001000)
+ *   vmm-bad-free    free a 2-page allocation as 1 page -> vmm_free_pages
+ *                   panics before changing anything
  */
 #ifndef AUREON_KERNEL_SELFTEST_H
 #define AUREON_KERNEL_SELFTEST_H

@@ -117,6 +117,26 @@ static void trigger_ist_stack_overflow(void)
                      : "memory");
 }
 
+/* Allocate one page and write just below it, into its guard page. */
+static void trigger_alloc_guard_write(void)
+{
+    const uint64_t address = vmm_alloc_pages(1);
+    if (address == 0) {
+        panic("self-test: vmm_alloc_pages failed");
+    }
+    __asm__ volatile("movq $0, (%0)" : : "r"(address - 8) : "memory");
+}
+
+/* Free an allocation with the wrong page count. */
+static void trigger_bad_free(void)
+{
+    const uint64_t address = vmm_alloc_pages(2);
+    if (address == 0) {
+        panic("self-test: vmm_alloc_pages failed");
+    }
+    vmm_free_pages(address, 1);
+}
+
 /* Allocate a page and free it twice; the second free must panic. */
 static void trigger_pmm_double_free(void)
 {
@@ -144,6 +164,8 @@ static const struct selftest_case cases[] = {
     {"vmm-exec-data", trigger_execute_data},
     {"kernel-stack-overflow", trigger_kernel_stack_overflow},
     {"ist-stack-overflow", trigger_ist_stack_overflow},
+    {"vmm-alloc-guard", trigger_alloc_guard_write},
+    {"vmm-bad-free", trigger_bad_free},
 };
 
 void selftest_run_requested(const char *cmdline)
