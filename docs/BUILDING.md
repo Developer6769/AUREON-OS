@@ -9,8 +9,8 @@ The workflow below has been verified end-to-end (build, QEMU boot,
 | Clang / LLD | 18.1.3 |
 | GNU Make | 4.3 |
 | xorriso | 1.5.6 |
-| QEMU | from Ubuntu 24.04 `qemu-system-x86` |
-| OVMF | from Ubuntu 24.04 `ovmf` (`OVMF_CODE_4M.fd`) |
+| QEMU | 8.2.2 (Ubuntu package 1:8.2.2+ds-0ubuntu1.20) |
+| OVMF | edk2 2024.02 (Ubuntu package 2024.02-2ubuntu0.10) |
 
 ## Host requirements
 
