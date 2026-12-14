@@ -45,6 +45,12 @@
  *                   0xffffd00000012000, after the heap's 64 KiB chunk)
  *   vmm-bad-free    free a 2-page allocation as 1 page -> vmm_free_pages
  *                   panics before changing anything
+ *
+ *   heap-double-free  kfree the same block twice -> kfree panics
+ *   heap-bad-free     kfree a stack address -> kfree panics
+ *   heap-overflow     write 40 bytes into a 32-byte block, over the header
+ *                     of the block after it, then kfree that block -> kfree
+ *                     panics on the corrupted header
  */
 #ifndef AUREON_KERNEL_SELFTEST_H
 #define AUREON_KERNEL_SELFTEST_H

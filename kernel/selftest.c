@@ -12,6 +12,7 @@
 #include "drivers/serial/uart16550.h"
 #include "kernel/cmdline.h"
 #include "kernel/panic.h"
+#include "mm/kheap.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
 
@@ -137,6 +138,40 @@ static void trigger_bad_free(void)
     vmm_free_pages(address, 1);
 }
 
+static void *checked_kmalloc(size_t size)
+{
+    void *memory = kmalloc(size);
+    if (memory == NULL) {
+        panic("self-test: kmalloc failed");
+    }
+    return memory;
+}
+
+static void trigger_heap_double_free(void)
+{
+    void *block = checked_kmalloc(64);
+    kfree(block);
+    kfree(block);
+}
+
+static void trigger_heap_bad_free(void)
+{
+    uint64_t on_stack[4] __attribute__((aligned(16))) = {0};
+    kfree(on_stack);
+}
+
+/* 32 bytes of payload fill a 48-byte block exactly, so the next 8 bytes are
+ * the next block's header. Volatile, so the compiler keeps the overflow. */
+static void trigger_heap_overflow(void)
+{
+    volatile unsigned char *first = checked_kmalloc(32);
+    void *second = checked_kmalloc(32);
+    for (int i = 0; i < 40; i++) {
+        first[i] = 0x41;
+    }
+    kfree(second);
+}
+
 /* Allocate a page and free it twice; the second free must panic. */
 static void trigger_pmm_double_free(void)
 {
@@ -166,6 +201,9 @@ static const struct selftest_case cases[] = {
     {"ist-stack-overflow", trigger_ist_stack_overflow},
     {"vmm-alloc-guard", trigger_alloc_guard_write},
     {"vmm-bad-free", trigger_bad_free},
+    {"heap-double-free", trigger_heap_double_free},
+    {"heap-bad-free", trigger_heap_bad_free},
+    {"heap-overflow", trigger_heap_overflow},
 };
 
 void selftest_run_requested(const char *cmdline)

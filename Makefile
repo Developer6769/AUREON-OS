@@ -234,7 +234,7 @@ $(ISO_IMAGE): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
 # kernel/selftest.h). One image per case.
 SELFTEST_CASES := fault-de fault-ud fault-gp fault-pf fault-df pmm-double-free \
 	vmm-write-text vmm-exec-data kernel-stack-overflow ist-stack-overflow \
-	vmm-alloc-guard vmm-bad-free
+	vmm-alloc-guard vmm-bad-free heap-double-free heap-bad-free heap-overflow
 SELFTEST_ISOS  := $(SELFTEST_CASES:%=$(SELFTEST_DIR)/%.iso)
 
 $(SELFTEST_DIR)/%.iso: $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
