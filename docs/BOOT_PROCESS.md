@@ -27,6 +27,7 @@ which component is responsible for each step.
     │  initialises COM1, prints the banner,
     │  checks the base revision was accepted, logs the command line,
     │  installs the kernel's own GDT, TSS and IDT and verifies each,
+    │  reads the memory map, sets up and tests the page allocator,
     │  runs a fault self-test if selftest=<case> was given
     ▼
  cpu_halt_forever()
@@ -71,10 +72,11 @@ Limine:
    permissions in its program header.
 3. Scans the kernel image between the **request markers** for **request**
    structures. Each request has a unique 64-bit ID; Limine fills in a
-   response pointer for every request it supports. The kernel makes one
-   request so far: the *executable command line*, which is the `cmdline:`
-   option of the boot entry (empty in `boot/limine.conf`; the
-   fault-injection test images set `selftest=<case>`).
+   response pointer for every request it supports. The kernel makes three:
+   the *executable command line*, which is the `cmdline:` option of the boot
+   entry (empty in `boot/limine.conf`; the fault-injection test images set
+   `selftest=<case>`), the *memory map*, and the *HHDM* offset (see
+   [MEMORY.md](MEMORY.md)).
 4. Builds page tables containing the kernel mapping and the *higher-half
    direct map* (HHDM) of physical memory, then calls `ExitBootServices`.
    From then on, UEFI services are no longer available.
@@ -149,10 +151,13 @@ Each segment is page-aligned, so no page is both writable and executable.
    confirm with `SIDT` that the CPU uses it. Then run `INT3` once and check
    that the handler ran and that registers survived the round trip. See
    [INTERRUPTS.md](INTERRUPTS.md).
-8. If the command line has `selftest=<case>`, trigger that fault on purpose
+8. Log the HHDM offset and the memory map, set up the physical memory
+   manager, then allocate, write, verify and free two pages. A missing memory
+   map or HHDM, or no usable memory, panics. See [MEMORY.md](MEMORY.md).
+9. If the command line has `selftest=<case>`, trigger that fault on purpose
    (`kernel/selftest.c`); it must end in an exception report and a panic.
    An unknown case also panics.
-9. Print the completion line and halt with `cli; hlt` in a loop.
+10. Print the completion line and halt with `cli; hlt` in a loop.
 
 A *panic* (`kernel/panic.c`) prints `[panic] KERNEL PANIC: <reason>` and
 `[panic] system halted`, then halts the CPU for good.
@@ -172,6 +177,12 @@ AUREON OS 0.1.0-dev
 [tss] loaded: tr=0x28 type=busy
 [idt] loaded: 32 exception gates, limit=0x0fff
 [idt] self-test: int3 handled, execution resumed, registers preserved
+[boot] HHDM offset 0xffff800000000000
+[memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
+...
+[memmap] 31 regions, usable 213380 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213372 KiB
+[pmm] self-test: 2 pages allocated, written, verified and freed
 [boot] early initialization complete, halting
 ```
 
@@ -188,5 +199,7 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `kernel/cmdline.c` | Kernel command line parsing |
 | `kernel/selftest.c` | Fault injection for `selftest=<case>` |
 | `kernel/panic.c` | `panic()` |
+| `mm/memmap.c` | Memory map logging |
+| `mm/pmm.c`, `mm/page_bitmap.c` | Physical page allocator |
 | `drivers/serial/uart16550.c` | COM1 output |
 | `Makefile` | Builds the ELF and the ISO |
