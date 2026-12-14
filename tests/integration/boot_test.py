@@ -139,6 +139,9 @@ SELFTEST_CASES: dict[str, list[str]] = {
     "vmm-bad-free": [
         lit("[panic] KERNEL PANIC: vmm_free_pages: not an allocation from vmm_alloc_pages"),
     ],
+    "heap-double-free": [lit("[panic] KERNEL PANIC: kfree: double free")],
+    "heap-bad-free": [lit("[panic] KERNEL PANIC: kfree: not a heap pointer")],
+    "heap-overflow": [lit("[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)")],
     "pmm-double-free": [
         lit("[panic] KERNEL PANIC: pmm_free_page: page is not in use "
             "(double free or untracked page)"),
