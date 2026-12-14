@@ -23,6 +23,7 @@
 #include "kernel/selftest.h"
 #include "kernel/version.h"
 #include "lib/format.h"
+#include "mm/kheap.h"
 #include "mm/memmap.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
@@ -357,6 +358,8 @@ static void init_virtual_memory(void)
     vmm_init(memmap_request.response, kernel->physical_base, kernel->virtual_base);
     vmm_self_test();
     init_guarded_ist_stacks();
+    kheap_init();
+    kheap_self_test();
 }
 
 /* The command line copy, for the code that runs on the kernel stack. */

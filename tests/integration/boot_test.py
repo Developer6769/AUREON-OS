@@ -179,6 +179,10 @@ def expected_lines(case: str) -> list[str]:
         # Kernel stack slots 1-3, 16 KiB each above a guard page.
         lit("[tss] IST stacks moved to guarded mappings: 0xffffe00000025000 "
             "0xffffe00000045000 0xffffe00000065000"),
+        # The 100000-byte block needs a second chunk, freed again; one 64 KiB
+        # chunk stays.
+        lit("[heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, "
+            "large chunk returned, 64 KiB kept"),
         lit("[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, "
             "guard page below"),
         # Limine always leaves some reclaimable memory (at least its page
