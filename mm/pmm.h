@@ -39,6 +39,15 @@ uint64_t pmm_alloc_page(void);
  */
 void pmm_free_page(uint64_t physical_address);
 
+/*
+ * Free the whole pages of every bootloader-reclaimable region. Call only
+ * once nothing uses that memory any more: the kernel runs on its own page
+ * tables and stack and has copied what it needs from Limine's responses.
+ * The memory map itself lives there, so the ranges are copied first; no
+ * Limine response may be read after this returns.
+ */
+void pmm_reclaim_bootloader_memory(const struct limine_memmap_response *map);
+
 /* Pages currently free. */
 uint64_t pmm_free_page_count(void);
 
