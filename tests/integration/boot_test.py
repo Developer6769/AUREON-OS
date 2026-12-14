@@ -157,6 +157,10 @@ def expected_lines(case: str) -> list[str]:
             "unmapped"),
         lit("[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, "
             "guard page below"),
+        # Limine always leaves some reclaimable memory (at least its page
+        # tables), so something must be reclaimed.
+        r"\[pmm\] reclaimed [1-9][0-9]* KiB of bootloader memory from [1-9][0-9]* regions, "
+        r"free [1-9][0-9]* KiB",
     ]
     if case == "normal":
         return [*common, lit("[boot] early initialization complete, halting")]
