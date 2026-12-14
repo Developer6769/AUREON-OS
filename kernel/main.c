@@ -19,6 +19,7 @@
 #include "arch/x86_64/tss.h"
 #include "drivers/serial/uart16550.h"
 #include "kernel/panic.h"
+#include "kernel/selftest.h"
 #include "kernel/version.h"
 #include "lib/format.h"
 
@@ -232,6 +233,9 @@ __attribute__((noreturn)) void kmain(void)
     init_tss();
     init_idt();
     idt_self_test();
+
+    /* Only with selftest=<case> on the command line; otherwise returns. */
+    selftest_run_requested(cmdline);
 
     uart16550_write("[boot] early initialization complete, halting\n");
     cpu_halt_forever();

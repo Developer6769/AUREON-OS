@@ -1,0 +1,30 @@
+/*
+ * kernel/selftest.h - Boot-time fault injection for testing.
+ *
+ * The exception handlers can only be tested by causing exceptions. Booting
+ * with `selftest=<case>` on the kernel command line makes the kernel trigger
+ * that fault on purpose after early initialization; the QEMU test suite
+ * (`make test-faults`) then checks that the fault is reported correctly.
+ * Without the option, nothing happens.
+ *
+ * Cases (each must end in an exception report and a kernel panic):
+ *
+ *   fault-de  divide by zero                       -> #DE, vector 0x00
+ *   fault-ud  undefined instruction (UD2)          -> #UD, vector 0x06
+ *   fault-gp  access to a non-canonical address    -> #GP, vector 0x0d
+ *   fault-pf  read of an unmapped address          -> #PF, vector 0x0e
+ *   fault-df  exception with an unusable stack     -> #DF, vector 0x08,
+ *             which can only be reported because the double fault gate
+ *             switches to its own IST stack
+ */
+#ifndef AUREON_KERNEL_SELFTEST_H
+#define AUREON_KERNEL_SELFTEST_H
+
+/*
+ * Run the fault named by the `selftest` command line option, if any. Returns
+ * only when no self-test was requested. An unknown case name panics, so a
+ * typo in a test configuration cannot silently pass as a normal boot.
+ */
+void selftest_run_requested(const char *cmdline);
+
+#endif /* AUREON_KERNEL_SELFTEST_H */
