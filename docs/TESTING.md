@@ -10,7 +10,7 @@ Test categories that do not exist yet are listed as planned.
 | Formatting | `make check-format` | Yes | Implemented |
 | Build (warnings are errors) | `make` | Yes | Implemented |
 | QEMU boot test | `make test` | Yes | Implemented |
-| Host-side unit tests | — | — | Planned (first target: `lib/string.c`) |
+| Host-side unit tests | `make unit-test` | Yes | Implemented |
 | Regression tests | — | — | Planned (added with the first fixed bug) |
 
 ## Formatting
@@ -18,6 +18,30 @@ Test categories that do not exist yet are listed as planned.
 `make check-format` runs `clang-format --dry-run --Werror` over every kernel
 source and header, using the style in `.clang-format`. `make format`
 applies the style in place.
+
+## Host-side unit tests
+
+`make unit-test` builds and runs every `tests/unit/test_*.c` as a separate
+program on the build machine (not in QEMU). This works for kernel code
+that is pure computation, with no hardware access.
+
+- Each test is linked with the kernel sources it tests, listed in the
+  `Makefile` as `UNIT_TEST_LINK_<test name>`.
+- They are compiled with the host compiler, the same warnings as the kernel
+  (`-Werror`), and **AddressSanitizer + UndefinedBehaviorSanitizer**, so
+  out-of-bounds accesses and undefined behaviour in the code under test
+  abort the run.
+- `tests/unit/unit_test.h` is a deliberately minimal framework: `CHECK_EQ`
+  records each failure (printing the expression, expected and actual values)
+  and keeps going; the exit status is non-zero if anything failed.
+
+| Test | Code under test | Checks |
+|------|-----------------|--------|
+| `test_gdt_descriptor` | `arch/x86_64/gdt_descriptor.h` | Flat 64-bit kernel/user descriptors against their known encodings; base/limit field splitting; truncation of oversized fields |
+| `test_format` | `lib/format.c` | Hex formatting, zero padding, exact-fit and too-small buffers, NULL/zero-size output |
+
+The framework was validated by introducing a wrong expectation and
+confirming that the run reported it and exited with status 1.
 
 ## Build
 
@@ -37,6 +61,7 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    ```
    AUREON OS <version>
    [boot] Limine base revision 6 accepted
+   [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
    [boot] early initialization complete, halting
    ```
    The name and version are read from `kernel/version.h`, so the test never
@@ -67,5 +92,5 @@ input file.
 
 `.github/workflows/ci.yml` runs on every push to `main`, on pull requests,
 and on manual dispatch. It uses `ubuntu-24.04`, the same distribution as the
-WSL2 development environment, and runs the formatting check, the build and
-the boot test, in that order.
+WSL2 development environment, and runs the formatting check, the unit
+tests, the build and the boot test, in that order.
