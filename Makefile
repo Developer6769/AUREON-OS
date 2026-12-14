@@ -65,6 +65,7 @@ KERNEL_SRCS := \
 	mm/page_bitmap.c \
 	mm/pmm.c \
 	mm/page_table.c \
+	mm/vmm.c \
 	lib/format.c \
 	lib/string.c
 

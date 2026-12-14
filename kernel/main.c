@@ -24,6 +24,7 @@
 #include "lib/format.h"
 #include "mm/memmap.h"
 #include "mm/pmm.h"
+#include "mm/vmm.h"
 
 #include <limine.h>
 #include <stdbool.h>
@@ -77,6 +78,13 @@ static volatile struct limine_memmap_request memmap_request = {
 LIMINE_REQUEST_IN(".limine_requests")
 static volatile struct limine_hhdm_request hhdm_request = {
     .id = LIMINE_HHDM_REQUEST_ID,
+    .revision = 0,
+};
+
+/* Where the kernel image was loaded, physically and virtually. */
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_executable_address_request executable_address_request = {
+    .id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID,
     .revision = 0,
 };
 
@@ -298,6 +306,17 @@ static void pmm_self_test(void)
     uart16550_write("[pmm] self-test: 2 pages allocated, written, verified and freed\n");
 }
 
+/* Replace Limine's page tables with the kernel's own. */
+static void init_virtual_memory(void)
+{
+    const struct limine_executable_address_response *kernel = executable_address_request.response;
+
+    if (kernel == NULL) {
+        panic("the bootloader did not report the kernel's load address");
+    }
+    vmm_init(memmap_request.response, kernel->physical_base, kernel->virtual_base);
+}
+
 /* Entry point. Must never return: the return address Limine pushed is 0. */
 __attribute__((noreturn)) void kmain(void);
 
@@ -326,6 +345,7 @@ __attribute__((noreturn)) void kmain(void)
     idt_self_test();
     init_memory_info();
     pmm_self_test();
+    init_virtual_memory();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(cmdline);
