@@ -51,6 +51,8 @@ def expected_lines() -> list[str]:
         "[boot] Limine base revision 6 accepted",
         "[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10",
         "[tss] loaded: tr=0x28 type=busy",
+        "[idt] loaded: 32 exception gates, limit=0x0fff",
+        "[idt] self-test: int3 handled, execution resumed, registers preserved",
         "[boot] early initialization complete, halting",
     ]
 

@@ -12,8 +12,10 @@
  * answers before entry.
  */
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/exceptions.h"
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/gdt_descriptor.h"
+#include "arch/x86_64/idt.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/serial/uart16550.h"
 #include "kernel/panic.h"
@@ -118,6 +120,51 @@ static void init_tss(void)
     }
 }
 
+/* Install the IDT and confirm with SIDT that the CPU now uses it. */
+static void init_idt(void)
+{
+    idt_init();
+    if (!idt_is_loaded()) {
+        panic("IDTR does not point at the kernel IDT");
+    }
+    uart16550_write("[idt] loaded: 32 exception gates, limit=0x0fff\n");
+}
+
+/*
+ * Exercise the whole exception path once, end to end: INT3 enters through the
+ * IDT gate and the assembly stub, reaches the C dispatcher, and must return
+ * with IRETQ to the next instruction with every register intact.
+ *
+ * R8 and R11 are caller-saved: the C handler may freely overwrite them, so
+ * only the stub's save/restore can preserve them. Each gets a different
+ * marker, so a restore that mixed up the two would be caught too.
+ */
+static void idt_self_test(void)
+{
+    const uint64_t r8_marker = 0x0123456789abcdefull;
+    const uint64_t r11_marker = 0xfedcba9876543210ull;
+    const uint64_t count_before = exceptions_breakpoint_count();
+    uint64_t r8_after;
+    uint64_t r11_after;
+
+    __asm__ volatile("mov %2, %%r8\n\t"
+                     "mov %3, %%r11\n\t"
+                     "int3\n\t"
+                     "mov %%r8, %0\n\t"
+                     "mov %%r11, %1"
+                     : "=&r"(r8_after), "=&r"(r11_after)
+                     : "r"(r8_marker), "r"(r11_marker)
+                     : "r8", "r11", "memory");
+
+    if (exceptions_breakpoint_count() != count_before + 1) {
+        panic("IDT self-test: breakpoint handler did not run exactly once");
+    }
+    if (r8_after != r8_marker || r11_after != r11_marker) {
+        panic("IDT self-test: registers were not preserved across the exception");
+    }
+    uart16550_write("[idt] self-test: int3 handled, execution resumed, registers preserved\n");
+}
+
 /* Entry point. Must never return: the return address Limine pushed is 0. */
 __attribute__((noreturn)) void kmain(void);
 
@@ -139,6 +186,8 @@ __attribute__((noreturn)) void kmain(void)
 
     init_gdt();
     init_tss();
+    init_idt();
+    idt_self_test();
 
     uart16550_write("[boot] early initialization complete, halting\n");
     cpu_halt_forever();
