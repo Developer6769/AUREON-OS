@@ -1,0 +1,149 @@
+/*
+ * mm/pmm.c - Physical memory manager. See pmm.h.
+ */
+#include "mm/pmm.h"
+
+#include "drivers/serial/uart16550.h"
+#include "kernel/panic.h"
+#include "lib/format.h"
+#include "mm/page_bitmap.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#define BYTES_PER_KIB 1024u
+
+static struct page_bitmap bitmap;
+static uint64_t hhdm_offset;
+
+static uint64_t align_down(uint64_t value)
+{
+    return value & ~(uint64_t)(PMM_PAGE_SIZE - 1);
+}
+
+/* Round up to a page boundary; UINT64_MAX if that would overflow. */
+static uint64_t align_up(uint64_t value)
+{
+    if (value > UINT64_MAX - (PMM_PAGE_SIZE - 1)) {
+        return UINT64_MAX;
+    }
+    return align_down(value + PMM_PAGE_SIZE - 1);
+}
+
+/* Regions the allocator tracks: free now, or (later) reclaimable. */
+static bool is_tracked(uint64_t type)
+{
+    return type == LIMINE_MEMMAP_USABLE || type == LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE;
+}
+
+/* Region end (exclusive), saturating instead of wrapping past 2^64. */
+static uint64_t region_end(const struct limine_memmap_entry *entry)
+{
+    return entry->length > UINT64_MAX - entry->base ? UINT64_MAX : entry->base + entry->length;
+}
+
+void *pmm_physical_to_virtual(uint64_t physical_address)
+{
+    return (void *)(uintptr_t)(hhdm_offset + physical_address);
+}
+
+static void write_dec(const char *label, uint64_t value)
+{
+    char text[FORMAT_DEC_U64_BUFFER_SIZE];
+
+    format_dec_u64(text, sizeof text, value);
+    uart16550_write(label);
+    uart16550_write(text);
+}
+
+void pmm_init(const struct limine_memmap_response *map, uint64_t hhdm)
+{
+    hhdm_offset = hhdm;
+
+    /* Track every page up to the end of the highest tracked region. */
+    uint64_t highest_end = 0;
+    for (uint64_t i = 0; i < map->entry_count; i++) {
+        const struct limine_memmap_entry *entry = map->entries[i];
+        if (entry != NULL && is_tracked(entry->type) && region_end(entry) > highest_end) {
+            highest_end = region_end(entry);
+        }
+    }
+    const uint64_t page_count = align_down(highest_end) / PMM_PAGE_SIZE;
+    const uint64_t bitmap_bytes = PAGE_BITMAP_WORDS(page_count) * sizeof(uint64_t);
+    const uint64_t bitmap_reserved = align_up(bitmap_bytes);
+
+    /* Place the bitmap at the start of the first usable region it fits in. */
+    uint64_t bitmap_physical = PMM_NO_PAGE;
+    for (uint64_t i = 0; i < map->entry_count; i++) {
+        const struct limine_memmap_entry *entry = map->entries[i];
+        if (entry == NULL || entry->type != LIMINE_MEMMAP_USABLE) {
+            continue;
+        }
+        /* Skip page 0: it is never handed out, and 0 means "no page". */
+        uint64_t start = align_up(entry->base);
+        if (start == 0) {
+            start = PMM_PAGE_SIZE;
+        }
+        const uint64_t end = align_down(region_end(entry));
+        if (start < end && end - start >= bitmap_reserved) {
+            bitmap_physical = start;
+            break;
+        }
+    }
+    if (bitmap_physical == PMM_NO_PAGE) {
+        panic("no usable region is large enough for the page bitmap");
+    }
+
+    page_bitmap_init(&bitmap, pmm_physical_to_virtual(bitmap_physical), page_count);
+
+    /* Free whole pages inside usable regions; partial pages stay used. */
+    for (uint64_t i = 0; i < map->entry_count; i++) {
+        const struct limine_memmap_entry *entry = map->entries[i];
+        if (entry == NULL || entry->type != LIMINE_MEMMAP_USABLE) {
+            continue;
+        }
+        const uint64_t start = align_up(entry->base);
+        const uint64_t end = align_down(region_end(entry));
+        if (start < end) {
+            page_bitmap_free_range(&bitmap, start / PMM_PAGE_SIZE, (end - start) / PMM_PAGE_SIZE);
+        }
+    }
+    page_bitmap_reserve_range(&bitmap, 0, 1);
+    page_bitmap_reserve_range(&bitmap, bitmap_physical / PMM_PAGE_SIZE,
+                              bitmap_reserved / PMM_PAGE_SIZE);
+
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+    format_hex_u64(hex, sizeof hex, bitmap_physical, 16);
+    write_dec("[pmm] tracking ", page_count);
+    write_dec(" pages, bitmap ", bitmap_reserved / BYTES_PER_KIB);
+    uart16550_write(" KiB at ");
+    uart16550_write(hex);
+    write_dec(", free ", bitmap.free_count * (PMM_PAGE_SIZE / BYTES_PER_KIB));
+    uart16550_write(" KiB\n");
+
+    if (bitmap.free_count == 0) {
+        panic("no free physical pages after setting up the allocator");
+    }
+}
+
+uint64_t pmm_alloc_page(void)
+{
+    const uint64_t page = page_bitmap_alloc(&bitmap);
+    return page == PAGE_BITMAP_NONE ? PMM_NO_PAGE : page * PMM_PAGE_SIZE;
+}
+
+void pmm_free_page(uint64_t physical_address)
+{
+    if (physical_address % PMM_PAGE_SIZE != 0) {
+        panic("pmm_free_page: address is not page-aligned");
+    }
+    if (physical_address == PMM_NO_PAGE ||
+        !page_bitmap_free(&bitmap, physical_address / PMM_PAGE_SIZE)) {
+        panic("pmm_free_page: page is not in use (double free or untracked page)");
+    }
+}
+
+uint64_t pmm_free_page_count(void)
+{
+    return bitmap.free_count;
+}
