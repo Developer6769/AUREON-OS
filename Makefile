@@ -62,9 +62,16 @@ KERNEL_ASM_SRCS :=
 KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o) $(KERNEL_ASM_SRCS:%.asm=$(OBJ_DIR)/%.asm.o)
 KERNEL_DEPS := $(KERNEL_OBJS:.o=.d)
 
-# Host-side unit tests: each tests/unit/test_*.c becomes its own executable.
+# Host-side unit tests: each tests/unit/test_*.c becomes its own executable,
+# linked with the kernel sources it tests, listed in UNIT_TEST_LINK_<name>.
 UNIT_TEST_SRCS := $(wildcard tests/unit/test_*.c)
 UNIT_TEST_BINS := $(UNIT_TEST_SRCS:tests/unit/%.c=$(BUILD_DIR)/unit/%)
+HOST_OBJ_DIR   := $(BUILD_DIR)/host-obj
+
+UNIT_TEST_LINK_test_format := lib/format.c
+
+# Host object paths for a list of C sources.
+host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
 
 FORMAT_FILES := $(KERNEL_SRCS) \
 	$(shell find kernel arch drivers lib tests/unit -name '*.h' 2>/dev/null) \
@@ -133,8 +140,7 @@ HOST_TEST_CFLAGS := \
 	-std=c17 -O1 -g \
 	$(WARNINGS) \
 	-fsanitize=address,undefined -fno-sanitize-recover=all \
-	-I. -Itests/unit \
-	-MMD -MP
+	-I. -Itests/unit
 
 QEMU_FLAGS := \
 	-machine q35 \
@@ -213,9 +219,20 @@ test: $(ISO_IMAGE) $(OVMF_VARS_COPY)
 		--ovmf-code $(OVMF_CODE) \
 		--ovmf-vars $(OVMF_VARS_COPY)
 
-$(BUILD_DIR)/unit/%: tests/unit/%.c
+# Host objects are only reached through the pattern rule below, so make would
+# treat them as intermediate files and delete them after each run, forcing a
+# full rebuild every time. .PRECIOUS keeps them.
+.PRECIOUS: $(HOST_OBJ_DIR)/%.o
+
+$(HOST_OBJ_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(HOST_TEST_CFLAGS) $< -o $@
+	$(HOST_CC) $(HOST_TEST_CFLAGS) -MMD -MP -c $< -o $@
+
+# Second expansion lets each test's prerequisites depend on its own name ($*).
+.SECONDEXPANSION:
+$(BUILD_DIR)/unit/%: $(HOST_OBJ_DIR)/tests/unit/%.o $$(call host_objs,$$(UNIT_TEST_LINK_$$*))
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_TEST_CFLAGS) $^ -o $@
 
 unit-test: $(UNIT_TEST_BINS)
 	@set -e; for test in $(UNIT_TEST_BINS); do ./$$test; done
@@ -247,4 +264,4 @@ help:
 	@echo "  clean          remove $(BUILD_DIR)/"
 	@echo "  distclean      also remove downloaded dependencies"
 
--include $(KERNEL_DEPS) $(UNIT_TEST_BINS:=.d)
+-include $(KERNEL_DEPS) $(shell find $(HOST_OBJ_DIR) -name '*.d' 2>/dev/null)
