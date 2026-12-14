@@ -11,6 +11,7 @@
 #include "drivers/serial/uart16550.h"
 #include "kernel/cmdline.h"
 #include "kernel/panic.h"
+#include "mm/pmm.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -68,6 +69,17 @@ static void trigger_double_fault(void)
                      : "memory");
 }
 
+/* Allocate a page and free it twice; the second free must panic. */
+static void trigger_pmm_double_free(void)
+{
+    const uint64_t page = pmm_alloc_page();
+    if (page == PMM_NO_PAGE) {
+        panic("self-test: no page to double-free");
+    }
+    pmm_free_page(page);
+    pmm_free_page(page);
+}
+
 struct selftest_case {
     const char *name;
     void (*trigger)(void);
@@ -76,7 +88,7 @@ struct selftest_case {
 static const struct selftest_case cases[] = {
     {"fault-de", trigger_divide_error},       {"fault-ud", trigger_invalid_opcode},
     {"fault-gp", trigger_general_protection}, {"fault-pf", trigger_page_fault},
-    {"fault-df", trigger_double_fault},
+    {"fault-df", trigger_double_fault},       {"pmm-double-free", trigger_pmm_double_free},
 };
 
 void selftest_run_requested(const char *cmdline)

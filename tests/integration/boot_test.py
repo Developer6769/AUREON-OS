@@ -12,9 +12,10 @@ COM1 attached to a pipe and checks that:
      fault makes QEMU exit, which this check detects.
 
 --case selects what is expected. "normal" is a regular boot. The fault-*
-cases boot an image whose kernel command line contains selftest=<case>
-(see kernel/selftest.h): they expect the matching exception report followed
-by a kernel panic, and still require the VM to stay halted afterwards.
+cases, and the other self-test cases, boot an image whose kernel command
+line contains selftest=<case> (see kernel/selftest.h): they expect the
+matching report and kernel panic, and still require the VM to stay halted
+afterwards.
 
 Exit status: 0 on success, 1 on test failure, 2 on usage/setup errors.
 """
@@ -58,26 +59,33 @@ def lit(text: str) -> str:
 
 HEX64 = "0x[0-9a-f]{16}"
 
-# Per-case lines expected after "[selftest] triggering <case>". Values that
-# identify the fault precisely (vector, error code, faulting address, the
-# unusable stack) are pinned; addresses that depend on the build are not.
-FAULT_CASES: dict[str, list[str]] = {
+# Per-case lines expected after "[selftest] triggering <case>", ending with
+# the panic line. Values that identify the fault precisely (vector, error
+# code, faulting address, the unusable stack) are pinned; addresses that
+# depend on the build are not.
+EXCEPTION_PANIC = lit("[panic] KERNEL PANIC: unhandled CPU exception")
+
+SELFTEST_CASES: dict[str, list[str]] = {
     "fault-de": [
         lit("[exception] #DE Divide Error (vector 0x00)"),
         lit("[exception] error=0x0000000000000000"),
+        EXCEPTION_PANIC,
     ],
     "fault-ud": [
         lit("[exception] #UD Invalid Opcode (vector 0x06)"),
         lit("[exception] error=0x0000000000000000"),
+        EXCEPTION_PANIC,
     ],
     "fault-gp": [
         lit("[exception] #GP General Protection Fault (vector 0x0d)"),
         lit("[exception] error=0x0000000000000000"),
+        EXCEPTION_PANIC,
     ],
     "fault-pf": [
         lit("[exception] #PF Page Fault (vector 0x0e)"),
         # Error 0: page not present, read access, supervisor mode.
         lit("[exception] error=0x0000000000000000 cr2=0x0000700000000000"),
+        EXCEPTION_PANIC,
     ],
     "fault-df": [
         lit("[exception] #DF Double Fault (vector 0x08)"),
@@ -86,10 +94,15 @@ FAULT_CASES: dict[str, list[str]] = {
         # The interrupted stack pointer is the unmapped address: the report
         # exists only because the CPU switched to the IST1 stack.
         lit("[exception] rsp=0x0000700000000000 ss=0x0000000000000010"),
+        EXCEPTION_PANIC,
+    ],
+    "pmm-double-free": [
+        lit("[panic] KERNEL PANIC: pmm_free_page: page is not in use "
+            "(double free or untracked page)"),
     ],
 }
 
-CASES = ("normal", *FAULT_CASES)
+CASES = ("normal", *SELFTEST_CASES)
 
 
 def expected_lines(case: str) -> list[str]:
@@ -119,8 +132,7 @@ def expected_lines(case: str) -> list[str]:
     return [
         *common,
         lit(f"[selftest] triggering {case}"),
-        *FAULT_CASES[case],
-        lit("[panic] KERNEL PANIC: unhandled CPU exception"),
+        *SELFTEST_CASES[case],
         lit("[panic] system halted"),
     ]
 
