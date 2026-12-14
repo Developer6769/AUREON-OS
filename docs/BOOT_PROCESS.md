@@ -196,15 +196,15 @@ AUREON OS 0.1.0-dev
 [boot] HHDM offset 0xffff800000000000
 [memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
 ...
-[memmap] 31 regions, usable 213332 KiB
-[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213324 KiB
+[memmap] 29 regions, usable 213328 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213320 KiB
 [pmm] self-test: 2 pages allocated, written, verified and freed
 [vmm] switched to kernel page tables, cr3=0x0000000000003000
 [vmm] kernel image 88 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
 [vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and unmapped
 [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
-[pmm] reclaimed 42352 KiB of bootloader memory from 8 regions, free 255052 KiB
+[pmm] reclaimed 42356 KiB of bootloader memory from 7 regions, free 255004 KiB
 [boot] early initialization complete, halting
 ```
 
