@@ -1,0 +1,209 @@
+# AUREON OS top-level Makefile.
+#
+# Builds the kernel ELF, assembles a UEFI-bootable ISO with Limine, and runs or
+# tests it under QEMU with OVMF (UEFI firmware). Requires GNU Make 4.x and the
+# tools listed in docs/BUILDING.md. Run `make help` for the available targets.
+
+.DEFAULT_GOAL := all
+.DELETE_ON_ERROR:
+.SUFFIXES:
+
+# ---------------------------------------------------------------------------
+# Toolchain
+# ---------------------------------------------------------------------------
+# Clang is a cross-compiler out of the box: --target selects a bare-metal ELF
+# target with no host OS or C library assumptions, so no custom-built
+# x86_64-elf-gcc is required to get started.
+CC           := clang
+LD           := ld.lld
+CLANG_FORMAT := clang-format
+XORRISO      := xorriso
+QEMU         := qemu-system-x86_64
+PYTHON       := python3
+
+TARGET_TRIPLE := x86_64-unknown-none-elf
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+BUILD_DIR  := build
+OBJ_DIR    := $(BUILD_DIR)/obj
+ISO_ROOT   := $(BUILD_DIR)/iso_root
+DEPS_DIR   := third_party
+DEPS_STAMP := $(DEPS_DIR)/.fetched
+
+KERNEL_ELF := $(BUILD_DIR)/aureon-kernel.elf
+ISO_IMAGE  := $(BUILD_DIR)/aureon-os.iso
+LINKER_SCRIPT := arch/x86_64/linker.ld
+LIMINE_CONF   := boot/limine.conf
+
+# UEFI firmware for QEMU (Ubuntu/Debian `ovmf` package paths). CODE is
+# read-only; VARS is the writable NVRAM store, so each run uses a copy.
+OVMF_CODE ?= /usr/share/OVMF/OVMF_CODE_4M.fd
+OVMF_VARS ?= /usr/share/OVMF/OVMF_VARS_4M.fd
+OVMF_VARS_COPY := $(BUILD_DIR)/ovmf_vars.fd
+
+# ---------------------------------------------------------------------------
+# Sources
+# ---------------------------------------------------------------------------
+# Listed explicitly (not globbed) so adding a file to the build is a deliberate,
+# reviewable change.
+KERNEL_SRCS := \
+	kernel/main.c \
+	drivers/serial/uart16550.c \
+	lib/string.c
+
+KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o)
+KERNEL_DEPS := $(KERNEL_OBJS:.o=.d)
+
+FORMAT_FILES := $(KERNEL_SRCS) $(shell find kernel arch drivers lib -name '*.h' 2>/dev/null)
+
+# ---------------------------------------------------------------------------
+# Flags
+# ---------------------------------------------------------------------------
+# Warnings: errors for all project-owned code.
+WARNINGS := \
+	-Wall -Wextra -Werror \
+	-Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wmissing-declarations \
+	-Wpointer-arith -Wcast-align -Wwrite-strings -Wundef -Wvla \
+	-Wimplicit-fallthrough
+
+# Freestanding kernel code generation for x86_64:
+#   -ffreestanding / -fno-builtin  no hosted C library; don't assume libc semantics
+#   -fno-stack-protector           no __stack_chk_* runtime exists (yet)
+#   -fno-PIC                       absolute addressing; kernel is not relocatable
+#   -mcmodel=kernel                code lives in the top 2 GiB (see linker script)
+#   -mno-red-zone                  interrupts would clobber the 128-byte red zone
+#   -mno-80387/-mno-mmx/-mno-sse*  no FPU/SIMD state is saved on context switch
+#                                  or interrupt, so the kernel must not touch it
+#   -fno-omit-frame-pointer        keeps stack traces possible for panics later
+KERNEL_CFLAGS := \
+	--target=$(TARGET_TRIPLE) \
+	-std=c17 -O2 -g -pipe \
+	$(WARNINGS) \
+	-ffreestanding -fno-builtin \
+	-fno-stack-protector -fno-stack-check \
+	-fno-PIC -fno-pie \
+	-fno-common -fno-strict-aliasing \
+	-fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-fno-omit-frame-pointer \
+	-ffunction-sections -fdata-sections \
+	-m64 -march=x86-64 \
+	-mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+	-mno-red-zone -mcmodel=kernel
+
+# -isystem: warnings inside the third-party Limine header are not ours to fix.
+KERNEL_CPPFLAGS := \
+	-I. \
+	-isystem $(DEPS_DIR)/limine-protocol/include \
+	-MMD -MP
+
+KERNEL_LDFLAGS := \
+	-m elf_x86_64 \
+	-nostdlib -static \
+	-z max-page-size=0x1000 \
+	-z noexecstack \
+	--gc-sections \
+	--build-id=sha1 \
+	-T $(LINKER_SCRIPT)
+
+QEMU_FLAGS := \
+	-machine q35 \
+	-m 256M \
+	-no-reboot \
+	-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
+	-drive if=pflash,format=raw,file=$(OVMF_VARS_COPY) \
+	-cdrom $(ISO_IMAGE)
+
+# ---------------------------------------------------------------------------
+# Targets
+# ---------------------------------------------------------------------------
+.PHONY: all kernel iso deps run run-gui debug test check-format format clean distclean help
+
+all: iso
+
+kernel: $(KERNEL_ELF)
+
+iso: $(ISO_IMAGE)
+
+deps: $(DEPS_STAMP)
+
+$(DEPS_STAMP): tools/fetch-deps.sh
+	./tools/fetch-deps.sh $(DEPS_DIR)
+	touch $@
+
+# Objects need limine.h, which only exists after the fetch (order-only prereq).
+$(OBJ_DIR)/%.o: %.c | $(DEPS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) $(KERNEL_CPPFLAGS) -c $< -o $@
+
+$(KERNEL_ELF): $(KERNEL_OBJS) $(LINKER_SCRIPT)
+	@mkdir -p $(dir $@)
+	$(LD) $(KERNEL_LDFLAGS) $(KERNEL_OBJS) -o $@
+
+# UEFI-only El Torito image. Limine's UEFI loader is placed both as the default
+# removable-media path (EFI/BOOT/BOOTX64.EFI) and inside the EFI system
+# partition image (limine-uefi-cd.bin) that xorriso embeds.
+$(ISO_IMAGE): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
+	rm -rf $(ISO_ROOT)
+	mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
+	cp $(KERNEL_ELF) $(ISO_ROOT)/boot/aureon-kernel.elf
+	cp $(LIMINE_CONF) $(DEPS_DIR)/limine/limine-uefi-cd.bin $(ISO_ROOT)/boot/limine/
+	cp $(DEPS_DIR)/limine/BOOTX64.EFI $(ISO_ROOT)/EFI/BOOT/
+	$(XORRISO) -as mkisofs -R -r -J \
+		-hfsplus -apm-block-size 2048 \
+		--efi-boot boot/limine/limine-uefi-cd.bin \
+		-efi-boot-part --efi-boot-image --protective-msdos-label \
+		$(ISO_ROOT) -o $@
+	rm -rf $(ISO_ROOT)
+
+$(OVMF_VARS_COPY): $(OVMF_VARS)
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+# Headless: serial console on this terminal. Quit QEMU with Ctrl-A then X.
+run: $(ISO_IMAGE) $(OVMF_VARS_COPY)
+	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio
+
+# With a display window (framebuffer), serial still on this terminal.
+run-gui: $(ISO_IMAGE) $(OVMF_VARS_COPY)
+	$(QEMU) $(QEMU_FLAGS) -serial mon:stdio
+
+# Freeze at startup and wait for GDB on localhost:1234. See docs/BUILDING.md.
+debug: $(ISO_IMAGE) $(OVMF_VARS_COPY)
+	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio -s -S
+
+test: $(ISO_IMAGE) $(OVMF_VARS_COPY)
+	$(PYTHON) tests/integration/boot_test.py \
+		--qemu $(QEMU) \
+		--iso $(ISO_IMAGE) \
+		--ovmf-code $(OVMF_CODE) \
+		--ovmf-vars $(OVMF_VARS_COPY)
+
+check-format:
+	$(CLANG_FORMAT) --dry-run --Werror $(FORMAT_FILES)
+
+format:
+	$(CLANG_FORMAT) -i $(FORMAT_FILES)
+
+clean:
+	rm -rf $(BUILD_DIR)
+
+distclean: clean
+	rm -rf $(DEPS_DIR)
+
+help:
+	@echo "AUREON OS build targets:"
+	@echo "  all (default)  build the bootable ISO ($(ISO_IMAGE))"
+	@echo "  kernel         build only the kernel ELF ($(KERNEL_ELF))"
+	@echo "  deps           fetch pinned Limine dependencies into $(DEPS_DIR)/"
+	@echo "  run            boot in QEMU, headless, serial on this terminal"
+	@echo "  run-gui        boot in QEMU with a display window"
+	@echo "  debug          boot in QEMU halted, waiting for GDB on :1234"
+	@echo "  test           boot in QEMU and verify the expected serial output"
+	@echo "  check-format   verify clang-format compliance"
+	@echo "  format         apply clang-format in place"
+	@echo "  clean          remove $(BUILD_DIR)/"
+	@echo "  distclean      also remove downloaded dependencies"
+
+-include $(KERNEL_DEPS)
