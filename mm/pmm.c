@@ -126,6 +126,55 @@ void pmm_init(const struct limine_memmap_response *map, uint64_t hhdm)
     }
 }
 
+/* Bootloader-reclaimable regions handled at most; QEMU reports 9. Any more
+ * are left in use and reported, which wastes memory but is safe. */
+#define PMM_MAX_RECLAIM_RANGES 64u
+
+void pmm_reclaim_bootloader_memory(const struct limine_memmap_response *map)
+{
+    struct {
+        uint64_t start;
+        uint64_t end;
+    } ranges[PMM_MAX_RECLAIM_RANGES];
+    uint64_t count = 0;
+    uint64_t skipped = 0;
+
+    /* Copy first: the entries are themselves in reclaimable memory. */
+    for (uint64_t i = 0; i < map->entry_count; i++) {
+        const struct limine_memmap_entry *entry = map->entries[i];
+        if (entry == NULL || entry->type != LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE) {
+            continue;
+        }
+        if (count == PMM_MAX_RECLAIM_RANGES) {
+            skipped++;
+            continue;
+        }
+        ranges[count].start = align_up(entry->base);
+        ranges[count].end = align_down(region_end(entry));
+        count++;
+    }
+
+    const uint64_t free_before = bitmap.free_count;
+    for (uint64_t i = 0; i < count; i++) {
+        if (ranges[i].start < ranges[i].end) {
+            page_bitmap_free_range(&bitmap, ranges[i].start / PMM_PAGE_SIZE,
+                                   (ranges[i].end - ranges[i].start) / PMM_PAGE_SIZE);
+        }
+    }
+    /* Page 0 can be bootloader-reclaimable, but must never be handed out. */
+    page_bitmap_reserve_range(&bitmap, 0, 1);
+
+    write_dec("[pmm] reclaimed ",
+              (bitmap.free_count - free_before) * (PMM_PAGE_SIZE / BYTES_PER_KIB));
+    write_dec(" KiB of bootloader memory from ", count);
+    write_dec(" regions, free ", bitmap.free_count * (PMM_PAGE_SIZE / BYTES_PER_KIB));
+    uart16550_write(" KiB\n");
+    if (skipped != 0) {
+        write_dec("[pmm] warning: ", skipped);
+        uart16550_write(" reclaimable regions not reclaimed (too many)\n");
+    }
+}
+
 uint64_t pmm_alloc_page(void)
 {
     const uint64_t page = page_bitmap_alloc(&bitmap);

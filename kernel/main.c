@@ -354,6 +354,9 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     uart16550_write(hex);
     uart16550_write(", guard page below\n");
 
+    /* Nothing uses Limine's memory any more: no response is read past here. */
+    pmm_reclaim_bootloader_memory(memmap_request.response);
+
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);
 
