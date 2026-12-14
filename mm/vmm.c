@@ -9,6 +9,7 @@
 #include "kernel/panic.h"
 #include "lib/format.h"
 #include "mm/pmm.h"
+#include "mm/va_range.h"
 
 #include <stddef.h>
 
@@ -19,6 +20,12 @@ extern char __kernel_start[], __text_start[], __text_end[], __rodata_start[], __
 static struct page_table_context kernel_space;
 static uint64_t no_execute;  /* PTE_NO_EXECUTE if EFER.NXE is set, else 0 */
 static uint64_t tables_used; /* page table pages allocated, root included */
+
+/* Free list storage for the allocation area. Each separate hole in the
+ * area's free space takes one entry. */
+#define VMM_ALLOC_RANGES 256u
+static struct va_free_range alloc_ranges[VMM_ALLOC_RANGES];
+static struct va_range_allocator alloc_area;
 
 static uint64_t alloc_table(void *opaque)
 {
@@ -150,6 +157,11 @@ void vmm_init(const struct limine_memmap_response *map, uint64_t kernel_physical
     for (unsigned int i = 0; i < PAGING_ENTRIES_PER_TABLE; i++) {
         root_table[i] = 0;
     }
+    if (!va_range_init(&alloc_area, alloc_ranges, VMM_ALLOC_RANGES, VMM_ALLOC_AREA,
+                       VMM_ALLOC_AREA_SIZE)) {
+        panic("vmm: could not set up the kernel address allocator");
+    }
+
     kernel_space = (struct page_table_context){
         .root = root,
         .alloc_table = alloc_table,
@@ -278,6 +290,81 @@ uint64_t vmm_map_stack(unsigned int slot, unsigned int pages)
     return top;
 }
 
+/* Unmap `count` pages from `address` and return them to the PMM. */
+static void unmap_and_free(uint64_t address, unsigned int count)
+{
+    for (unsigned int i = 0; i < count; i++) {
+        uint64_t physical = 0;
+        if (vmm_unmap_page(address + (uint64_t)i * PAGING_PAGE_SIZE, &physical) != PAGE_TABLE_OK) {
+            panic("vmm_free_pages: a page of the allocation is not mapped");
+        }
+        pmm_free_page(physical);
+    }
+}
+
+uint64_t vmm_alloc_pages(unsigned int pages)
+{
+    if (pages == 0 || pages >= VMM_ALLOC_AREA_SIZE / PAGING_PAGE_SIZE) {
+        return 0;
+    }
+    const uint64_t range_size = ((uint64_t)pages + 1) * PAGING_PAGE_SIZE;
+    const uint64_t range = va_range_alloc(&alloc_area, range_size);
+    if (range == VA_RANGE_NONE) {
+        return 0;
+    }
+    const uint64_t address = range + PAGING_PAGE_SIZE; /* above the guard page */
+
+    for (unsigned int i = 0; i < pages; i++) {
+        const uint64_t page = pmm_alloc_page();
+        if (page == PMM_NO_PAGE) {
+            /* Give back everything taken so far. */
+            unmap_and_free(address, i);
+            va_range_free(&alloc_area, range, range_size);
+            return 0;
+        }
+        uint64_t *contents = pmm_physical_to_virtual(page);
+        for (size_t w = 0; w < PAGING_PAGE_SIZE / sizeof(uint64_t); w++) {
+            contents[w] = 0;
+        }
+        if (vmm_map_page(address + (uint64_t)i * PAGING_PAGE_SIZE, page,
+                         PTE_WRITABLE | PTE_NO_EXECUTE) != PAGE_TABLE_OK) {
+            panic("vmm_alloc_pages: a fresh address range was already mapped");
+        }
+    }
+    return address;
+}
+
+void vmm_free_pages(uint64_t address, unsigned int pages)
+{
+    if (pages == 0 || address % PAGING_PAGE_SIZE != 0 ||
+        address < VMM_ALLOC_AREA + PAGING_PAGE_SIZE) {
+        panic("vmm_free_pages: not an allocation from vmm_alloc_pages");
+    }
+    /*
+     * Validate before changing anything. Allocations sit back to back as
+     * [guard][pages][guard][pages]..., and free space is unmapped, so a live
+     * allocation is exactly: an unmapped page, `pages` mapped pages, and an
+     * unmapped page after them. A wrong address or count fails one of these.
+     */
+    const uint64_t range = address - PAGING_PAGE_SIZE;
+    const uint64_t end = address + (uint64_t)pages * PAGING_PAGE_SIZE;
+    if (end > VMM_ALLOC_AREA + VMM_ALLOC_AREA_SIZE ||
+        page_table_translate(&kernel_space, range, NULL, NULL) ||
+        (end < VMM_ALLOC_AREA + VMM_ALLOC_AREA_SIZE &&
+         page_table_translate(&kernel_space, end, NULL, NULL))) {
+        panic("vmm_free_pages: not an allocation from vmm_alloc_pages");
+    }
+    for (uint64_t va = address; va < end; va += PAGING_PAGE_SIZE) {
+        if (!page_table_translate(&kernel_space, va, NULL, NULL)) {
+            panic("vmm_free_pages: not an allocation from vmm_alloc_pages");
+        }
+    }
+    unmap_and_free(address, pages);
+    if (!va_range_free(&alloc_area, range, ((uint64_t)pages + 1) * PAGING_PAGE_SIZE)) {
+        panic("vmm_free_pages: the address range was not allocated");
+    }
+}
+
 /* An unused kernel address: 64 TiB above the HHDM base, far past any RAM it
  * maps, and below the kernel image. */
 #define VMM_TEST_ADDRESS 0xffffc00000000000ull
@@ -296,6 +383,66 @@ static void check_permissions(uint64_t address, uint64_t expected, const char *w
         uart16550_write("\n");
         panic("VMM self-test: a kernel section has the wrong permissions");
     }
+}
+
+/*
+ * Exercise vmm_alloc_pages(): a 3-page allocation is zeroed, writable, has an
+ * unmapped guard page below it and nothing mapped right above it; freeing it
+ * restores the PMM's free count and the address range, which the next
+ * allocation of the same size reuses. Page tables created for the area
+ * also come from the PMM and are never freed, so they are counted apart.
+ */
+static void alloc_self_test(void)
+{
+    const uint64_t pmm_free_before = pmm_free_page_count();
+    const uint64_t tables_before = tables_used;
+    const uint64_t area_free_before = alloc_area.free_bytes;
+    const unsigned int pages = 3;
+    const uint64_t first = vmm_alloc_pages(pages);
+
+    if (first == 0) {
+        panic("VMM allocator self-test: allocation failed");
+    }
+    const uint64_t end = first + pages * PAGING_PAGE_SIZE;
+    if (page_table_translate(&kernel_space, first - PAGING_PAGE_SIZE, NULL, NULL) ||
+        page_table_translate(&kernel_space, end, NULL, NULL)) {
+        panic("VMM allocator self-test: memory around the allocation is mapped");
+    }
+    volatile uint64_t *const words = (volatile uint64_t *)(uintptr_t)first;
+    const size_t count = pages * PAGING_PAGE_SIZE / sizeof(uint64_t);
+    for (size_t i = 0; i < count; i++) {
+        if (words[i] != 0) {
+            panic("VMM allocator self-test: memory was not zeroed");
+        }
+        words[i] = 0xa110c00000000000ull | i;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (words[i] != (0xa110c00000000000ull | i)) {
+            panic("VMM allocator self-test: memory did not keep its contents");
+        }
+    }
+    const uint64_t new_tables = tables_used - tables_before;
+    if (pmm_free_page_count() != pmm_free_before - pages - new_tables) {
+        panic("VMM allocator self-test: wrong number of physical pages used");
+    }
+
+    vmm_free_pages(first, pages);
+    if (pmm_free_page_count() != pmm_free_before - new_tables ||
+        alloc_area.free_bytes != area_free_before ||
+        page_table_translate(&kernel_space, first, NULL, NULL)) {
+        panic("VMM allocator self-test: freeing did not give everything back");
+    }
+    const uint64_t second = vmm_alloc_pages(pages);
+    if (second != first) {
+        panic("VMM allocator self-test: the freed range was not reused");
+    }
+    vmm_free_pages(second, pages);
+
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+    format_hex_u64(hex, sizeof hex, first, 16);
+    uart16550_write("[vmm] allocator self-test: 3 pages at ");
+    uart16550_write(hex);
+    uart16550_write(" zeroed, guarded, written, freed and reused\n");
 }
 
 void vmm_self_test(void)
@@ -343,4 +490,6 @@ void vmm_self_test(void)
 
     uart16550_write("[vmm] self-test: CR3 in use, sections W^X, page mapped, written, "
                     "read back and unmapped\n");
+
+    alloc_self_test();
 }
