@@ -16,9 +16,14 @@ on:
 permissions:
   contents: read
 
+# Pull requests: one group per branch, and a new push cancels the older,
+# now redundant run. Pushes and manual runs: one group per commit, so every
+# commit pushed to main gets a complete run of its own and a failure points
+# at the commit that caused it. (A shared group would still drop runs: it
+# keeps only one pending run and cancels the rest.)
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-boot:
