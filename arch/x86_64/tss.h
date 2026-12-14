@@ -47,4 +47,15 @@ enum tss_ist {
  */
 void tss_init(void);
 
+/*
+ * Point IST slot `slot` (1-TSS_IST_STACK_COUNT) at a new stack whose top is
+ * `stack_top`. The CPU reads the TSS on every exception that uses the slot,
+ * so this takes effect at once; the task register need not be reloaded.
+ * Panics on a slot out of range or a top that is not 16-byte aligned.
+ */
+void tss_set_ist_stack(unsigned int slot, uint64_t stack_top);
+
+/* The current top of IST slot `slot`, or 0 for a slot out of range. */
+uint64_t tss_ist_stack(unsigned int slot);
+
 #endif /* AUREON_ARCH_X86_64_TSS_H */

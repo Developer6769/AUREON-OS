@@ -320,6 +320,32 @@ static void pmm_self_test(void)
     uart16550_write("[pmm] self-test: 2 pages allocated, written, verified and freed\n");
 }
 
+/* Pages per guarded IST stack: the same 16 KiB as the early-boot stacks. */
+#define IST_STACK_PAGES (TSS_IST_STACK_SIZE / PMM_PAGE_SIZE)
+
+/*
+ * Replace the early-boot IST stacks, which have no guard pages, with mapped
+ * stacks that do. IST slot n uses kernel stack slot n (slot 0 is the boot
+ * stack), so every one has its own guard page directly below it.
+ */
+static void init_guarded_ist_stacks(void)
+{
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+
+    uart16550_write("[tss] IST stacks moved to guarded mappings:");
+    for (unsigned int slot = 1; slot <= TSS_IST_STACK_COUNT; slot++) {
+        const uint64_t top = vmm_map_stack(slot, IST_STACK_PAGES);
+        tss_set_ist_stack(slot, top);
+        if (tss_ist_stack(slot) != top) {
+            panic("the TSS did not take the new IST stack");
+        }
+        format_hex_u64(hex, sizeof hex, top, 16);
+        uart16550_write(" ");
+        uart16550_write(hex);
+    }
+    uart16550_write("\n");
+}
+
 /* Replace Limine's page tables with the kernel's own. */
 static void init_virtual_memory(void)
 {
@@ -330,6 +356,7 @@ static void init_virtual_memory(void)
     }
     vmm_init(memmap_request.response, kernel->physical_base, kernel->virtual_base);
     vmm_self_test();
+    init_guarded_ist_stacks();
 }
 
 /* The command line copy, for the code that runs on the kernel stack. */

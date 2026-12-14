@@ -5,6 +5,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/gdt.h"
+#include "kernel/panic.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -35,9 +36,10 @@ _Static_assert(TSS_IST_MACHINE_CHECK == TSS_IST_STACK_COUNT, "one stack per IST 
 static struct tss tss __attribute__((aligned(16)));
 
 /*
- * Statically allocated: there is no memory allocator yet. Without virtual
- * memory management there are also no guard pages, so an overflow of one of
- * these stacks is not detected (see docs/INTERRUPTS.md).
+ * Early-boot IST stacks, statically allocated because tss_init() runs before
+ * any memory allocator exists. They have no guard pages; once the kernel has
+ * its own page tables, tss_set_ist_stack() replaces them with guarded
+ * stacks (see docs/VIRTUAL_MEMORY.md).
  */
 static uint8_t ist_stacks[TSS_IST_STACK_COUNT][TSS_IST_STACK_SIZE]
     __attribute__((aligned(STACK_ALIGNMENT)));
@@ -57,4 +59,20 @@ void tss_init(void)
 
     gdt_install_tss((uint64_t)(uintptr_t)&tss, (uint32_t)(sizeof tss - 1));
     cpu_load_task_register(GDT_TSS_SELECTOR);
+}
+
+void tss_set_ist_stack(unsigned int slot, uint64_t stack_top)
+{
+    if (slot < 1 || slot > TSS_IST_STACK_COUNT || stack_top % STACK_ALIGNMENT != 0) {
+        panic("tss_set_ist_stack: invalid IST slot or unaligned stack");
+    }
+    tss.ist[slot - 1] = stack_top;
+}
+
+uint64_t tss_ist_stack(unsigned int slot)
+{
+    if (slot < 1 || slot > TSS_IST_STACK_COUNT) {
+        return 0;
+    }
+    return tss.ist[slot - 1];
 }
