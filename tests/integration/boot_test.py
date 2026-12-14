@@ -128,6 +128,15 @@ SELFTEST_CASES: dict[str, list[str]] = {
         lit("[exception] rsp=0xffffe00000021000 ss=0x0000000000000010"),
         EXCEPTION_PANIC,
     ],
+    "vmm-alloc-guard": [
+        lit("[exception] #PF Page Fault (vector 0x0e)"),
+        # Error 0x2: the page is not present, and the access was a write.
+        lit("[exception] error=0x0000000000000002 cr2=0xffffd00000000ff8"),
+        EXCEPTION_PANIC,
+    ],
+    "vmm-bad-free": [
+        lit("[panic] KERNEL PANIC: vmm_free_pages: not an allocation from vmm_alloc_pages"),
+    ],
     "pmm-double-free": [
         lit("[panic] KERNEL PANIC: pmm_free_page: page is not in use "
             "(double free or untracked page)"),
@@ -164,6 +173,9 @@ def expected_lines(case: str) -> list[str]:
         r"[1-9][0-9]* page tables, NX on",
         lit("[vmm] self-test: CR3 in use, sections W^X, page mapped, written, read back and "
             "unmapped"),
+        # The first allocation in the area sits right above one guard page.
+        lit("[vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, "
+            "written, freed and reused"),
         # Kernel stack slots 1-3, 16 KiB each above a guard page.
         lit("[tss] IST stacks moved to guarded mappings: 0xffffe00000025000 "
             "0xffffe00000045000 0xffffe00000065000"),
