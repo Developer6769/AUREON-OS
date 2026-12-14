@@ -1,8 +1,8 @@
 ; arch/x86_64/gdt_load.asm - Install a GDT and reload all segment registers.
 ;
-; void gdt_load(const struct gdt_pointer *pointer,   ; rdi
-;               uint16_t code_selector,               ; si
-;               uint16_t data_selector);              ; dx
+; void gdt_load(const struct cpu_descriptor_table_pointer *pointer,  ; rdi
+;               uint16_t code_selector,                              ; si
+;               uint16_t data_selector);                             ; dx
 ;
 ; Loading GDTR alone changes nothing visible: each segment register keeps the
 ; descriptor the CPU cached when it was last loaded, which still comes from the

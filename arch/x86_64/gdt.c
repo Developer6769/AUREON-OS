@@ -3,6 +3,7 @@
  */
 #include "arch/x86_64/gdt.h"
 
+#include "arch/x86_64/cpu.h"
 #include "arch/x86_64/gdt_descriptor.h"
 
 #include <stdint.h>
@@ -35,16 +36,9 @@ _Static_assert(SELECTOR_MATCHES_INDEX(GDT_USER_CODE_SELECTOR, GDT_INDEX_USER_COD
 _Static_assert(SELECTOR_MATCHES_INDEX(GDT_TSS_SELECTOR, GDT_INDEX_TSS_LOW),
                "TSS selector does not match its GDT index");
 
-/* The operand of LGDT: table size minus one, then its linear address. */
-struct gdt_pointer {
-    uint16_t limit;
-    uint64_t base;
-} __attribute__((packed));
-
-_Static_assert(sizeof(struct gdt_pointer) == 10, "LGDT operand must be 10 bytes");
-
 /* Implemented in gdt_load.asm. */
-void gdt_load(const struct gdt_pointer *pointer, uint16_t code_selector, uint16_t data_selector);
+void gdt_load(const struct cpu_descriptor_table_pointer *pointer, uint16_t code_selector,
+              uint16_t data_selector);
 
 /*
  * The table lives in writable memory (.bss), not read-only data: the CPU sets
@@ -80,7 +74,7 @@ void gdt_init(void)
     gdt[GDT_INDEX_TSS_LOW] = 0;
     gdt[GDT_INDEX_TSS_HIGH] = 0;
 
-    const struct gdt_pointer pointer = {
+    const struct cpu_descriptor_table_pointer pointer = {
         .limit = (uint16_t)(sizeof gdt - 1),
         .base = (uint64_t)(uintptr_t)gdt,
     };
