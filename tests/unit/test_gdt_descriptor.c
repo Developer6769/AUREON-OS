@@ -64,6 +64,38 @@ static void test_oversized_fields_are_truncated(void)
     CHECK_EQ(gdt_make_segment_descriptor(0, 0, 0, 0xFF), 0x00F0000000000000ull);
 }
 
+static void test_tss_descriptor_higher_half(void)
+{
+    /* A TSS at 0xffffffff80004000 with the 104-byte (limit 0x67) layout:
+     * low half: base[31:24]=0x80, flags=0, limit[19:16]=0, access=0x89,
+     *           base[23:0]=0x004000, limit[15:0]=0x0067;
+     * high half: base[63:32]. */
+    const struct gdt_system_descriptor descriptor =
+        gdt_make_tss_descriptor(0xffffffff80004000ull, 0x67);
+
+    CHECK_EQ(descriptor.low, 0x8000890040000067ull);
+    CHECK_EQ(descriptor.high, 0x00000000ffffffffull);
+}
+
+static void test_tss_descriptor_every_base_byte(void)
+{
+    /* Distinct bytes show each part of the base lands in the right place. */
+    const struct gdt_system_descriptor descriptor =
+        gdt_make_tss_descriptor(0x1122334455667788ull, 0x67);
+
+    CHECK_EQ(descriptor.low, 0x5500896677880067ull);
+    CHECK_EQ(descriptor.high, 0x0000000011223344ull);
+}
+
+static void test_tss_descriptor_type(void)
+{
+    const struct gdt_system_descriptor descriptor = gdt_make_tss_descriptor(0, 0x67);
+
+    CHECK_EQ(gdt_descriptor_system_type(descriptor.low), GDT_SYSTEM_TYPE_TSS_AVAILABLE);
+    /* What the CPU writes back after LTR: busy type, everything else equal. */
+    CHECK_EQ(gdt_descriptor_system_type(descriptor.low | (0x2ull << 40)), GDT_SYSTEM_TYPE_TSS_BUSY);
+}
+
 int main(void)
 {
     test_access_byte_values();
@@ -71,5 +103,8 @@ int main(void)
     test_null_descriptor();
     test_base_and_limit_are_split_correctly();
     test_oversized_fields_are_truncated();
+    test_tss_descriptor_higher_half();
+    test_tss_descriptor_every_base_byte();
+    test_tss_descriptor_type();
     UNIT_TEST_MAIN_END("gdt_descriptor");
 }

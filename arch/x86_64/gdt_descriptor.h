@@ -60,4 +60,45 @@ static inline uint64_t gdt_make_segment_descriptor(uint32_t base, uint32_t limit
     return descriptor;
 }
 
+/*
+ * System descriptor types (access byte bits 0-3 when the "S" bit is clear).
+ * LTR requires an *available* TSS and the CPU then changes the type to *busy*
+ * in the GDT itself; loading a busy TSS raises #GP.
+ */
+#define GDT_SYSTEM_TYPE_TSS_AVAILABLE 0x9
+#define GDT_SYSTEM_TYPE_TSS_BUSY      0xB
+#define GDT_SYSTEM_TYPE_MASK          0xF
+
+/*
+ * A 64-bit system descriptor (TSS or LDT) is 16 bytes and occupies two GDT
+ * slots: the low half has the code/data layout, and the high half holds bits
+ * 32-63 of the base address (its upper 32 bits are reserved and must be 0).
+ */
+struct gdt_system_descriptor {
+    uint64_t low;
+    uint64_t high;
+};
+
+/*
+ * Build a present, ring-0, available 64-bit TSS descriptor for a TSS at
+ * `base` whose size in bytes is `limit` + 1. Byte granularity is used, so the
+ * limit must fit in 20 bits (a TSS is far smaller).
+ */
+static inline struct gdt_system_descriptor gdt_make_tss_descriptor(uint64_t base, uint32_t limit)
+{
+    const uint8_t access =
+        GDT_ACCESS_PRESENT | GDT_ACCESS_DPL_KERNEL | GDT_SYSTEM_TYPE_TSS_AVAILABLE;
+    const struct gdt_system_descriptor descriptor = {
+        .low = gdt_make_segment_descriptor((uint32_t)(base & 0xFFFFFFFFu), limit, access, 0),
+        .high = base >> 32,
+    };
+    return descriptor;
+}
+
+/* Extract the system type (e.g. GDT_SYSTEM_TYPE_TSS_BUSY) from a descriptor's low half. */
+static inline uint8_t gdt_descriptor_system_type(uint64_t low)
+{
+    return (uint8_t)((low >> 40) & GDT_SYSTEM_TYPE_MASK);
+}
+
 #endif /* AUREON_ARCH_X86_64_GDT_DESCRIPTOR_H */
