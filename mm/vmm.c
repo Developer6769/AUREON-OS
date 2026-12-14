@@ -246,6 +246,28 @@ uint64_t vmm_kernel_root(void)
     return kernel_space.root;
 }
 
+uint64_t vmm_map_boot_stack(void)
+{
+    for (uint64_t va = VMM_BOOT_STACK_BOTTOM; va < VMM_BOOT_STACK_TOP; va += PAGING_PAGE_SIZE) {
+        const uint64_t page = pmm_alloc_page();
+        if (page == PMM_NO_PAGE) {
+            panic("vmm: no memory for the kernel stack");
+        }
+        uint64_t *contents = pmm_physical_to_virtual(page);
+        for (size_t i = 0; i < PAGING_PAGE_SIZE / sizeof(uint64_t); i++) {
+            contents[i] = 0;
+        }
+        if (vmm_map_page(va, page, PTE_WRITABLE | PTE_NO_EXECUTE) != PAGE_TABLE_OK) {
+            panic("vmm: could not map the kernel stack");
+        }
+    }
+    /* The guard page must stay unmapped: that is the whole point. */
+    if (page_table_translate(&kernel_space, VMM_BOOT_STACK_GUARD, NULL, NULL)) {
+        panic("vmm: the kernel stack guard page is mapped");
+    }
+    return VMM_BOOT_STACK_TOP;
+}
+
 /* An unused kernel address: 64 TiB above the HHDM base, far past any RAM it
  * maps, and below the kernel image. */
 #define VMM_TEST_ADDRESS 0xffffc00000000000ull

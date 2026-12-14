@@ -96,6 +96,32 @@ static inline void cpu_invlpg(uint64_t virtual_address)
     __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
 }
 
+/*
+ * Continue execution on another stack: load `stack_top` into RSP and call
+ * `entry`, which must never return. RBP is cleared so stack traces end
+ * there. `stack_top` must be 16-byte aligned (the System V ABI wants RSP
+ * aligned at the CALL).
+ */
+__attribute__((noreturn)) static inline void cpu_switch_stack(uint64_t stack_top,
+                                                              void (*entry)(void))
+{
+    __asm__ volatile("mov %0, %%rsp\n\t"
+                     "xor %%ebp, %%ebp\n\t"
+                     "call *%1\n\t"
+                     "ud2"
+                     :
+                     : "r"(stack_top), "r"(entry)
+                     : "memory");
+    __builtin_unreachable();
+}
+
+static inline uint64_t cpu_read_rsp(void)
+{
+    uint64_t value;
+    __asm__ volatile("mov %%rsp, %0" : "=r"(value));
+    return value;
+}
+
 /* Model-specific register numbers. */
 #define CPU_MSR_EFER 0xc0000080u
 #define CPU_EFER_NXE (1ull << 11) /* no-execute page protection enabled */
