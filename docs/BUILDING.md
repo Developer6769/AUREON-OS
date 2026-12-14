@@ -1,8 +1,16 @@
 # Building AUREON OS
 
-> **Status:** The build has not yet been executed end-to-end. The commands
-> below describe the intended workflow; this notice will be removed once a
-> build and QEMU boot have been verified.
+The workflow below has been verified end-to-end (build, QEMU boot,
+`make test`) with:
+
+| Component | Version |
+|-----------|---------|
+| Host | Windows 11 + WSL2, Ubuntu 24.04 |
+| Clang / LLD | 18.1.3 |
+| GNU Make | 4.3 |
+| xorriso | 1.5.6 |
+| QEMU | from Ubuntu 24.04 `qemu-system-x86` |
+| OVMF | from Ubuntu 24.04 `ovmf` (`OVMF_CODE_4M.fd`) |
 
 ## Host requirements
 
@@ -38,6 +46,14 @@ time and is easy to get subtly wrong. Clang includes every backend and
 switches target with a flag, and `ld.lld` understands the same linker
 scripts. A GCC cross-compiler will be added later as a second compiler for
 additional validation.
+
+### Native Windows toolchains are not supported
+
+Building with MSYS2 directly on Windows is not supported. On Windows 11
+machines with **Smart App Control** enabled, MSYS2's unsigned `clang`,
+`ld.lld` and `qemu-system-x86_64` binaries are blocked from running
+(error `0xC0E90002`, a code-integrity policy violation). WSL2 is not
+affected, because its tools are Linux binaries running inside a VM.
 
 ### Clone outside synced folders, without spaces in the path
 
