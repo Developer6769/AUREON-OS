@@ -415,6 +415,7 @@ static void init_framebuffer(void)
         console_write("[fb] not available: too small for a text console\n");
         return;
     }
+    fb_console_set_title(AUREON_NAME " " AUREON_VERSION_STRING, NULL);
     const struct framebuffer_info *fb = framebuffer_get();
     console_write("[fb] ");
     format_dec_u64(number, sizeof number, fb->width);
@@ -434,7 +435,13 @@ static void init_framebuffer(void)
     console_write("x");
     format_dec_u64(number, sizeof number, fb_console_cell_height());
     console_write(number);
-    console_write(" pixels each\n");
+    console_write(" pixels each, at (");
+    format_dec_u64(number, sizeof number, fb_console_origin_x());
+    console_write(number);
+    console_write(", ");
+    format_dec_u64(number, sizeof number, fb_console_origin_y());
+    console_write(number);
+    console_write(")\n");
 }
 
 /*

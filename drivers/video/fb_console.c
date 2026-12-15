@@ -15,9 +15,21 @@
 #define CELL_WIDTH  ((FONT_GLYPH_WIDTH + 1) * FB_CONSOLE_SCALE)
 #define CELL_HEIGHT ((FONT_GLYPH_HEIGHT + 2) * FB_CONSOLE_SCALE)
 
+/* Where the text grid starts on screen: below the title bar, inside the
+ * margins. */
+#define ORIGIN_X FB_CONSOLE_MARGIN
+#define ORIGIN_Y (FB_CONSOLE_TITLE_HEIGHT + FB_CONSOLE_GAP)
+/* The accent line along the bottom of the title bar. */
+#define ACCENT_HEIGHT 2
+
 static struct text_grid grid;
 static bool ready = false;
 static uint32_t background;
+static uint32_t title_background, title_text, title_accent, title_clock;
+static uint32_t screen_width;
+#define TITLE_TEXT_MAX 64
+static char title_left[TITLE_TEXT_MAX];
+static char title_right[TITLE_TEXT_MAX];
 /* Text color for each enum fb_console_color, used as the cells' attribute. */
 static uint32_t palette[FB_CONSOLE_COLOR_COUNT];
 
@@ -25,14 +37,11 @@ static uint32_t palette[FB_CONSOLE_COLOR_COUNT];
 static bool cursor_shown = false;
 static uint32_t cursor_x, cursor_y;
 
-static void draw_cell(void *context, uint32_t x, uint32_t y, char c, uint8_t attribute)
+/* One character cell at pixel (left, top): the glyph in `foreground` on
+ * `fill`. */
+static void draw_glyph(uint32_t left, uint32_t top, char c, uint32_t foreground, uint32_t fill)
 {
-    (void)context;
-    const uint32_t foreground =
-        palette[attribute < FB_CONSOLE_COLOR_COUNT ? attribute : FB_CONSOLE_NORMAL];
-    const uint32_t left = x * CELL_WIDTH;
-    const uint32_t top = y * CELL_HEIGHT;
-    framebuffer_fill_rect(left, top, CELL_WIDTH, CELL_HEIGHT, background);
+    framebuffer_fill_rect(left, top, CELL_WIDTH, CELL_HEIGHT, fill);
     for (unsigned int row = 0; row < FONT_GLYPH_HEIGHT; row++) {
         const uint8_t bits = font_glyph_row(c, row);
         if (bits == 0) {
@@ -44,6 +53,41 @@ static void draw_cell(void *context, uint32_t x, uint32_t y, char c, uint8_t att
                                       top + (row + 1) * FB_CONSOLE_SCALE, FB_CONSOLE_SCALE,
                                       FB_CONSOLE_SCALE, foreground);
             }
+        }
+    }
+}
+
+static void draw_cell(void *context, uint32_t x, uint32_t y, char c, uint8_t attribute)
+{
+    (void)context;
+    const uint32_t foreground =
+        palette[attribute < FB_CONSOLE_COLOR_COUNT ? attribute : FB_CONSOLE_NORMAL];
+    draw_glyph(ORIGIN_X + x * CELL_WIDTH, ORIGIN_Y + y * CELL_HEIGHT, c, foreground, background);
+}
+
+/* The title bar: its background, the accent line, the left text from the
+ * first cell and the right text ending at the last. Cells line up with the
+ * grid's columns. */
+static void draw_title(void)
+{
+    framebuffer_fill_rect(0, 0, screen_width, FB_CONSOLE_TITLE_HEIGHT - ACCENT_HEIGHT,
+                          title_background);
+    framebuffer_fill_rect(0, FB_CONSOLE_TITLE_HEIGHT - ACCENT_HEIGHT, screen_width, ACCENT_HEIGHT,
+                          title_accent);
+    const uint32_t top = (FB_CONSOLE_TITLE_HEIGHT - ACCENT_HEIGHT - CELL_HEIGHT) / 2;
+    const uint32_t cells = (screen_width - 2 * FB_CONSOLE_MARGIN) / CELL_WIDTH;
+    uint32_t x = 0;
+    for (const char *p = title_left; *p != '\0' && x < cells; p++, x++) {
+        draw_glyph(ORIGIN_X + x * CELL_WIDTH, top, *p, title_text, title_background);
+    }
+    uint32_t length = 0;
+    while (title_right[length] != '\0') {
+        length++;
+    }
+    if (length <= cells) {
+        for (uint32_t i = 0; i < length; i++) {
+            draw_glyph(ORIGIN_X + (cells - length + i) * CELL_WIDTH, top, title_right[i],
+                       title_clock, title_background);
         }
     }
 }
@@ -64,7 +108,8 @@ static void redraw_all(void *context)
 
 static void draw_cursor_bar(uint32_t x, uint32_t y, uint32_t color)
 {
-    framebuffer_fill_rect(x * CELL_WIDTH, y * CELL_HEIGHT + CELL_HEIGHT - FB_CONSOLE_SCALE,
+    framebuffer_fill_rect(ORIGIN_X + x * CELL_WIDTH,
+                          ORIGIN_Y + y * CELL_HEIGHT + CELL_HEIGHT - FB_CONSOLE_SCALE,
                           CELL_WIDTH - FB_CONSOLE_SCALE, FB_CONSOLE_SCALE, color);
 }
 
@@ -92,8 +137,11 @@ bool fb_console_init(void)
     if (fb == NULL) {
         return false;
     }
-    const uint32_t columns = fb->width / CELL_WIDTH;
-    const uint32_t rows = fb->height / CELL_HEIGHT;
+    if (fb->width <= 2 * FB_CONSOLE_MARGIN || fb->height <= ORIGIN_Y + FB_CONSOLE_MARGIN) {
+        return false;
+    }
+    const uint32_t columns = (fb->width - 2 * FB_CONSOLE_MARGIN) / CELL_WIDTH;
+    const uint32_t rows = (fb->height - ORIGIN_Y - FB_CONSOLE_MARGIN) / CELL_HEIGHT;
     if (columns == 0 || rows == 0) {
         return false;
     }
@@ -108,7 +156,14 @@ bool fb_console_init(void)
     palette[FB_CONSOLE_ALERT] = framebuffer_color(0xff, 0x50, 0x50);
     palette[FB_CONSOLE_TAG] = framebuffer_color(0x60, 0xb0, 0xff);
     palette[FB_CONSOLE_PROMPT] = framebuffer_color(0x60, 0xe0, 0x80);
-    background = framebuffer_color(0, 0, 0);
+    background = framebuffer_color(0x14, 0x18, 0x22);
+    title_background = framebuffer_color(0x22, 0x2e, 0x44);
+    title_accent = framebuffer_color(0x60, 0xb0, 0xff);
+    title_text = framebuffer_color(0xf0, 0xf0, 0xf0);
+    title_clock = framebuffer_color(0xa0, 0xc8, 0xff);
+    screen_width = fb->width;
+    framebuffer_fill_rect(0, 0, fb->width, fb->height, background);
+    draw_title();
     text_grid_init(&grid, cells, attributes, columns, rows, draw_cell, redraw_all, NULL);
     /* Scrollback is a nicety: without the memory for it, go on without. */
     char *back_cells = kmalloc((size_t)columns * FB_CONSOLE_SCROLLBACK_ROWS);
@@ -219,4 +274,43 @@ void fb_console_scroll_view(int32_t delta)
     text_grid_scroll_view(&grid, delta);
     update_cursor();
     depth--;
+}
+
+/* Copy `text` (if not NULL) into `title`, truncated to fit. */
+static void set_title_text(char title[TITLE_TEXT_MAX], const char *text)
+{
+    if (text == NULL) {
+        return;
+    }
+    size_t i = 0;
+    for (; text[i] != '\0' && i + 1 < TITLE_TEXT_MAX; i++) {
+        title[i] = text[i];
+    }
+    title[i] = '\0';
+}
+
+void fb_console_set_title(const char *left, const char *right)
+{
+    if (!ready) {
+        return;
+    }
+    if (depth >= 2) {
+        ready = false;
+        return;
+    }
+    depth++;
+    set_title_text(title_left, left);
+    set_title_text(title_right, right);
+    draw_title();
+    depth--;
+}
+
+uint32_t fb_console_origin_x(void)
+{
+    return ORIGIN_X;
+}
+
+uint32_t fb_console_origin_y(void)
+{
+    return ORIGIN_Y;
 }

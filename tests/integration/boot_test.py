@@ -356,7 +356,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  kernel   C17 and NASM, booted by Limine through UEFI"),
         r"  cpu      \S.*",
         r"  memory   [1-9][0-9]* MiB tracked, [1-9][0-9]* MiB free",
-        lit("  screen   1280x800, text console of 106x44 cells"),
+        lit("  screen   1280x800, text console of 104x41 cells"),
         lit("  devices  6 PCI functions"),
         r"  uptime   [0-9]+ s",
     ]),
@@ -457,8 +457,15 @@ def monitor_command(monitor: Path, command: str) -> None:
         read_until_prompt(connection)
 
 
-FB_LINE = re.compile(r"\[fb\] [0-9]+x[0-9]+, 32 bpp: text console of ([0-9]+)x([0-9]+) cells, "
-                     r"12x18 pixels each")
+FB_LINE = re.compile(r"\[fb\] ([0-9]+)x[0-9]+, 32 bpp: text console of ([0-9]+)x([0-9]+) cells, "
+                     r"12x18 pixels each, at \(([0-9]+), ([0-9]+)\)")
+# The title bar (drivers/video/fb_console.c): its text cells start at the
+# grid's left edge, centered in the bar above its 2-pixel accent line.
+TITLE_HEIGHT = 28
+TITLE_TOP = (TITLE_HEIGHT - 2 - 18) // 2
+TITLE_LEFT = "AUREON OS 0.1.0-dev"
+# Right of the title, once the shell runs: the CMOS clock's date and time.
+TITLE_CLOCK = re.compile(r"(?:" + "|".join(HOST_DATES) + r") [0-2][0-9]:[0-5][0-9]:[0-5][0-9]")
 # The console's text colors (drivers/video/fb_console.c).
 # Rows the console keeps after they scroll off (FB_CONSOLE_SCROLLBACK_ROWS).
 SCROLLBACK_ROWS = 500
@@ -503,12 +510,27 @@ def check_screen(monitor: Path, captured: list[str], pending: str,
     if start is None:
         return "the boot log has no [fb] line, so the screen cannot be read", []
     geometry = FB_LINE.fullmatch(captured[start])
-    columns, rows = int(geometry.group(1)), int(geometry.group(2))
+    width = int(geometry.group(1))
+    columns, rows = int(geometry.group(2)), int(geometry.group(3))
+    origin_x, origin_y = int(geometry.group(4)), int(geometry.group(5))
 
     dump = monitor.parent / "screen.ppm"
     monitor_command(monitor, f"screendump {dump}")
-    screen = screen_text.read_screen(screen_text.read_ppm(dump), columns, rows,
-                                     REPO_ROOT / "drivers" / "video" / "font.c")
+    image = screen_text.read_ppm(dump)
+    font_c = REPO_ROOT / "drivers" / "video" / "font.c"
+    screen = screen_text.read_screen(image, columns, rows, font_c, origin_x, origin_y)
+    # The title bar: the OS's name at the left; the clock at the right once
+    # the shell has started, nothing before.
+    title_cells = (width - 2 * origin_x) // screen_text.CELL_WIDTH
+    title = screen_text.read_cells(image, origin_x, TITLE_TOP, title_cells, font_c)
+    clock = title[len(TITLE_LEFT):].strip()
+    if not title.startswith(TITLE_LEFT + " "):
+        return f"the title bar reads {title.rstrip()!r}, expected it to start {TITLE_LEFT!r}", []
+    if any("[shell]" in line for line in captured):
+        if not TITLE_CLOCK.fullmatch(clock):
+            return f"the title bar's clock reads {clock!r}", []
+    elif clock:
+        return f"the title bar shows {clock!r} before the shell started", []
     shown = [row.rstrip() for row in screen.rows]
     if screen.problems:
         return "the screen does not look like console text: " + "; ".join(
@@ -599,7 +621,7 @@ def expected_lines(case: str) -> list[str]:
             "large chunk returned, 64 KiB kept"),
         # The firmware picks the resolution; the cells are 12x18 pixels.
         r"\[fb\] [1-9][0-9]*x[1-9][0-9]*, 32 bpp: text console of [1-9][0-9]*x[1-9][0-9]* "
-        r"cells, 12x18 pixels each",
+        r"cells, 12x18 pixels each, at \(12, 36\)",
         lit("[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, "
             "guard page below"),
         # Limine always leaves some reclaimable memory (at least its page

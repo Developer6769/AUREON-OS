@@ -373,9 +373,27 @@ void shell_execute(char *line)
 }
 
 /* Wait for the next typed character, sleeping with interrupts enabled. */
+/* Show the date and time at the right of the title bar, once a second. */
+static void update_clock(void)
+{
+    static uint64_t shown_second = UINT64_MAX;
+    const uint64_t second = pit_ticks() * pit_tick_length_ns() / 1000000000u;
+    if (second == shown_second) {
+        return;
+    }
+    shown_second = second;
+    struct rtc_date date;
+    if (rtc_read(&date) == 0) {
+        char text[RTC_DATE_TEXT_SIZE];
+        rtc_format(&date, text);
+        fb_console_set_title(NULL, text);
+    }
+}
+
 static char wait_for_char(void)
 {
     for (;;) {
+        update_clock();
         char c;
         /* Check with interrupts off, so a key cannot arrive between the
          * check and the HLT and be left waiting. */

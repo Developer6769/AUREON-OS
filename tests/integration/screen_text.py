@@ -125,12 +125,29 @@ def cell_color(image: Image, left: int, top: int, problems: list[str], column: i
     return next(iter(colors)) if colors else None
 
 
-def read_screen(image: Image, columns: int, rows: int, font_c: Path) -> Screen:
+def read_cells(image: Image, left: int, top: int, count: int, font_c: Path) -> str:
+    """The characters in a row of `count` cells from pixel (left, top), as
+    read_screen recognizes them; UNRECOGNIZED for any cell that matches no
+    glyph. For text outside the grid, such as the title bar."""
+    glyphs, _fallback = parse_font(font_c)
+    by_pixels = {render_cell(glyph): c for c, glyph in glyphs.items()}
+    text = []
+    for column in range(count):
+        x0 = left + column * CELL_WIDTH
+        pixels = tuple(image.lit(x0 + x, top + y)
+                       for y in range(CURSOR_TOP) for x in range(CELL_WIDTH))
+        text.append(by_pixels.get(pixels, UNRECOGNIZED))
+    return "".join(text)
+
+
+def read_screen(image: Image, columns: int, rows: int, font_c: Path, origin_x: int = 0,
+                origin_y: int = 0) -> Screen:
     glyphs, fallback = parse_font(font_c)
     by_pixels = {render_cell(glyph): c for c, glyph in glyphs.items()}
     fallback_pixels = render_cell(fallback)
     problems = []
-    if image.width < columns * CELL_WIDTH or image.height < rows * CELL_HEIGHT:
+    if (image.width < origin_x + columns * CELL_WIDTH
+            or image.height < origin_y + rows * CELL_HEIGHT):
         problems.append(f"screenshot is {image.width}x{image.height}, too small for "
                         f"{columns}x{rows} cells")
         return Screen([], [], None, problems)
@@ -142,7 +159,7 @@ def read_screen(image: Image, columns: int, rows: int, font_c: Path) -> Screen:
         text = []
         colors = []
         for column in range(columns):
-            left, top = column * CELL_WIDTH, row * CELL_HEIGHT
+            left, top = origin_x + column * CELL_WIDTH, origin_y + row * CELL_HEIGHT
             pixels = tuple(image.lit(left + x, top + y)
                            for y in range(CURSOR_TOP) for x in range(CELL_WIDTH))
             c = by_pixels.get(pixels)

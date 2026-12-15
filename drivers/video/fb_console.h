@@ -21,6 +21,14 @@
 
 #define FB_CONSOLE_SCALE 2
 
+/*
+ * Screen layout: a title bar across the top (its last 2 pixel rows an accent
+ * line), a gap, then the text grid, with margins left, right and below.
+ */
+#define FB_CONSOLE_TITLE_HEIGHT 28
+#define FB_CONSOLE_GAP          8
+#define FB_CONSOLE_MARGIN       12
+
 /* Rows kept after they scroll off the top, for PageUp. */
 #define FB_CONSOLE_SCROLLBACK_ROWS 500
 
@@ -38,6 +46,14 @@ void fb_console_clear(void);
  * forward (negative). The next character written returns it to the
  * bottom. */
 void fb_console_scroll_view(int32_t delta);
+
+/* Set the title bar's text: `left` from its left edge, `right` ending at
+ * its right edge. NULL keeps that side as it is. At most 63 characters. */
+void fb_console_set_title(const char *left, const char *right);
+
+/* Where the text grid's top left pixel is. */
+uint32_t fb_console_origin_x(void);
+uint32_t fb_console_origin_y(void);
 
 /* Whether fb_console_init() succeeded. */
 bool fb_console_ready(void);
