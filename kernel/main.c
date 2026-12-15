@@ -21,6 +21,7 @@
 #include "arch/x86_64/tss.h"
 #include "drivers/input/i8042.h"
 #include "drivers/input/keyboard.h"
+#include "drivers/pci/pci.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
@@ -534,6 +535,28 @@ static bool init_keyboard(void)
     return true;
 }
 
+/* Find the PCI devices and list them in the boot log. */
+static void init_pci(void)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    char line[PCI_DESCRIPTION_SIZE];
+
+    const size_t found = pci_scan();
+    console_write("[pci] ");
+    format_dec_u64(number, sizeof number, found);
+    console_write(number);
+    console_write(found == 1 ? " function found\n" : " functions found\n");
+    for (size_t i = 0; i < pci_function_count(); i++) {
+        pci_describe(pci_function_at(i), line, sizeof line);
+        console_write("[pci]   ");
+        console_write(line);
+        console_write("\n");
+    }
+    if (found > pci_function_count()) {
+        console_write("[pci]   (only the first 64 are listed)\n");
+    }
+}
+
 /* Sleep forever, waking only for interrupts (the timer keeps ticking). */
 __attribute__((noreturn)) static void idle_forever(void)
 {
@@ -572,6 +595,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     init_timer();
     timer_self_test();
     const bool have_keyboard = init_keyboard();
+    init_pci();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);

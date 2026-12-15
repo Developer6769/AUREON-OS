@@ -18,6 +18,7 @@
 #ifndef AUREON_DRIVERS_PCI_PCI_CONFIG_H
 #define AUREON_DRIVERS_PCI_PCI_CONFIG_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define PCI_CONFIG_ADDRESS 0xcf8
@@ -44,6 +45,24 @@ static inline uint32_t pci_config_address(uint8_t bus, uint8_t device, uint8_t f
     return 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)(device & 0x1f) << 11) |
            ((uint32_t)(function & 0x07) << 8) | (offset & 0xfcu);
 }
+
+struct pci_function {
+    uint8_t bus, device, function;
+    uint16_t vendor_id, device_id;
+    uint8_t class_code, subclass, prog_if, revision;
+    uint8_t header_type; /* without the multifunction bit */
+};
+
+/* Bytes pci_describe() needs at most: "bb:dd.f vvvv:dddd " plus the longest
+ * class name and the NUL. */
+#define PCI_DESCRIPTION_SIZE 48
+
+/*
+ * Describe a function in one line, as "00:1f.2 8086:2922 SATA controller":
+ * bus:device.function, vendor:device ID, class name. Writes at most
+ * `size` bytes, NUL included; truncates if `size` is too small.
+ */
+void pci_describe(const struct pci_function *function, char *out, size_t size);
 
 /* A short name for a PCI class and subclass, such as "SATA controller", or
  * for an unknown subclass the class's name, or "unknown device". */
