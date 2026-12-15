@@ -1,8 +1,8 @@
 # Descriptor Tables and Interrupts
 
 Milestone 0.2 sets up the CPU structures the kernel needs before it can
-safely handle exceptions and interrupts. This document covers what is
-implemented so far.
+safely handle exceptions and interrupts; Milestone 0.6 adds hardware
+interrupts. This document covers what is implemented so far.
 
 | Component | Status |
 |-----------|--------|
@@ -10,7 +10,10 @@ implemented so far.
 | TSS (Task State Segment) | **Implemented and verified** |
 | IDT (Interrupt Descriptor Table) | **Implemented and verified** |
 | CPU exception handlers | **Implemented and verified** (report and panic) |
-| Hardware interrupts (PIC/APIC, timer) | Planned |
+| Legacy PICs, remapped to vectors 0x20-0x2f | **Implemented and verified** |
+| Local APIC in virtual wire mode | **Implemented and verified** |
+| IRQ dispatch, spurious IRQs, EOI | **Implemented and verified** |
+| I/O APIC, LAPIC timer, MSI | Planned |
 
 ## The GDT
 
@@ -209,15 +212,16 @@ IST index, the gate type and the privilege level allowed to raise the
 vector with `INT n`. `idt_make_gate()` (`arch/x86_64/idt_descriptor.h`)
 builds one and is unit-tested (`tests/unit/test_idt_descriptor.c`).
 
-`idt_init()` (`arch/x86_64/idt.c`) fills the 32 CPU exception vectors; the
-other 224 stay zero, which the CPU treats as *not present*. Every exception
-gate is:
+`idt_init()` (`arch/x86_64/idt.c`) fills the 32 CPU exception vectors and
+the 16 IRQ vectors `0x20`–`0x2f` (see [Hardware
+interrupts](#hardware-interrupts)); the other 208 stay zero, which the CPU
+treats as *not present*. Every gate is:
 
 | Field | Value | Why |
 |-------|-------|-----|
 | Selector | `0x08` | Kernel code segment |
-| Type | Interrupt gate | Clears `IF` on entry, so no maskable interrupt can run on top of a half-handled fault |
-| DPL | 0 | User code (later) cannot raise exceptions with `INT n` |
+| Type | Interrupt gate | Clears `IF` on entry, so no maskable interrupt can run on top of a half-handled fault or interrupt |
+| DPL | 0 | User code (later) cannot raise exceptions or IRQs with `INT n` |
 | IST | 1 for `#DF`, 2 for `NMI`, 3 for `#MC`, 0 (no switch) otherwise | See [Why the IST matters](#why-the-ist-matters) |
 
 The table lives in `.bss` (zeroed by Limine) and is loaded with `LIDT`
@@ -226,8 +230,8 @@ The table lives in `.bss` (zeroed by Limine) and is loaded with `LIDT`
 ### Entry stubs (`arch/x86_64/isr_stubs.asm`)
 
 Each vector has its own small assembly stub. The CPU pushes an error code
-for only some exceptions (8, 10–14, 17, 21, 29, 30), so stubs for the others
-push a placeholder 0 first; every stub then pushes its vector number. All of
+for only some exceptions (8, 10–14, 17, 21, 29, 30), so stubs for the others,
+and for the IRQs, push a placeholder 0 first; every stub then pushes its vector number. All of
 them jump to `isr_common`, which:
 
 1. pushes all 15 general-purpose registers;
@@ -273,7 +277,7 @@ At boot, `kmain()` checks with `SIDT` that the CPU's IDTR holds the kernel
 IDT's base and limit, then runs a self-test of the whole path:
 
 ```
-[idt] loaded: 32 exception gates, limit=0x0fff
+[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff
 [idt] self-test: int3 handled, execution resumed, registers preserved
 ```
 
@@ -305,7 +309,105 @@ the `#PF` frame that follows, and only the switch to the IST1 stack lets the
 
 ### Known limitations
 
-- **Every exception except `#BP` panics.** Page faults will become
-  recoverable with virtual memory (Milestone 0.4).
-- **No hardware interrupts.** Vectors 32–255 are not present and interrupts
-  stay disabled; the timer and other devices come with Milestone 0.6.
+- **Every exception except `#BP` panics.** Page faults are not recoverable
+  yet; that needs processes and demand paging.
+
+## Hardware interrupts
+
+Devices signal the CPU with *interrupt requests* (IRQs). On QEMU's q35
+machine, as on any PC, an IRQ from a legacy device takes this path:
+
+```
+PIT ──IRQ 0──▶ 8259 PIC ──INTR──▶ LAPIC LINT0 (ExtINT) ──▶ CPU ──▶ IDT vector 0x20
+```
+
+### The 8259 PICs (`arch/x86_64/pic.c`)
+
+Two cascaded 8259 PICs take IRQ 0–7 (master) and 8–15 (slave, on the
+master's IRQ 2). At reset the master delivers on vectors 0x08–0x0f, which
+belong to CPU exceptions: IRQ 0 would look like a double fault. `pic_init()`
+sends both chips the four initialization words, moving IRQ 0–15 to vectors
+`0x20`–`0x2f`, and masks every line. Reading the two mask registers back
+must give `0xffff`, or boot panics:
+
+```
+[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked
+```
+
+### The local APIC in virtual wire mode (`arch/x86_64/lapic.c`)
+
+Every interrupt reaches the core through its local APIC. The master PIC's
+output is wired to the LAPIC's `LINT0` pin, which UEFI firmware leaves
+**masked**: with the PIC and the PIT correctly programmed, the first boot
+of the timer code received no ticks at all. QEMU's monitor showed why: the
+PIC had IRQ 0 pending (`irr=01`) and QEMU had counted 943 timer interrupts,
+but `LVT0` read `0x00010700`, ExtINT with the mask bit set.
+
+`lapic_init()` reads the LAPIC's physical base from the `IA32_APIC_BASE`
+MSR, maps the register page uncached with `vmm_map_mmio()` (see
+[VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)), and sets *virtual wire mode*
+(MultiProcessor Specification, 3.6.2.2):
+
+| Register | Value | Meaning |
+|----------|-------|---------|
+| `LVT LINT0` | `0x700` | ExtINT, unmasked: the CPU takes the vector from the PIC |
+| `LVT LINT1` | `0x400` | NMI, unmasked |
+| `LVT Timer`, `LVT Error` | masked | The LAPIC's own sources stay off |
+| `TPR` | 0 | Accept every priority |
+| Spurious vector register | `0x1ff` | APIC software-enabled, spurious vector `0xff` |
+
+Then it reads `LINT0`, `LINT1` and the enable bit back, and panics if the
+LAPIC did not take them:
+
+```
+[lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
+```
+
+### Dispatch (`arch/x86_64/irq.c`)
+
+`interrupt_dispatch()` passes vectors `0x20`–`0x2f` to `irq_dispatch()`,
+which:
+
+1. **drops spurious interrupts.** If a line is deasserted before the CPU
+   acknowledges it, the PIC reports its lowest-priority line (IRQ 7, or 15
+   on the slave) without marking it in service. `pic_handle_spurious()`
+   reads the in-service register to tell; a spurious interrupt is counted
+   and not acknowledged, except that a spurious IRQ 15 still gets an end of
+   interrupt on the master, which did see its cascade line;
+2. **panics on an IRQ with no handler**, after reporting it. That is a bug:
+   a line unmasked without a handler, or the vector raised in software;
+3. **calls the handler**, which drivers install with `irq_register()`.
+   Registering unmasks the line, and a second handler for the same line
+   panics;
+4. **sends the end of interrupt** to the PIC, to the slave too for IRQ
+   8–15. Until it does, the PIC delivers nothing of the same or lower
+   priority.
+
+IRQs use interrupt gates without an IST, so a handler runs with interrupts
+disabled, on the stack of the code it interrupted. Handlers must be short.
+
+### Verification
+
+- **The whole path, with real interrupts.** Boot enables interrupts and
+  waits for 10 timer ticks (see [TIMER.md](TIMER.md)). Each one goes
+  through the PIT, the PIC, the LAPIC, the IDT gate, the stub and the
+  dispatcher. Without the end of interrupt the PIC delivers only the first
+  tick; removing it on purpose made the self-test panic.
+- **The unhandled path.** The `irq-unhandled` self-test case raises vector
+  `0x21` (IRQ 1, which has no handler) with `INT`, and must end in:
+
+  ```
+  [irq] unexpected IRQ 0x01 (vector 0x21) at rip=0x...
+  [panic] KERNEL PANIC: unhandled IRQ
+  ```
+
+### Known limitations
+
+- **Legacy PICs only.** Devices beyond the 16 ISA IRQs (PCI devices, MSI)
+  need the I/O APIC, which is not used yet; with it, the PICs will be
+  masked for good.
+- **No gate for the LAPIC's spurious vector `0xff`.** The LAPIC raises it
+  only when an interrupt is withdrawn while the task priority is being
+  raised, which the kernel never does; it would arrive as a `#GP`.
+- **Nesting is not possible.** Interrupt gates keep `IF` clear for the
+  whole handler.
