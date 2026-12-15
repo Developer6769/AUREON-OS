@@ -76,6 +76,7 @@ KERNEL_SRCS := \
 	mm/va_range.c \
 	mm/heap.c \
 	mm/kheap.c \
+	lib/args.c \
 	lib/format.c \
 	lib/string.c
 
@@ -104,6 +105,7 @@ UNIT_TEST_LINK_test_heap := mm/heap.c
 UNIT_TEST_LINK_test_pit_divisor :=
 UNIT_TEST_LINK_test_scancode := drivers/input/scancode.c
 UNIT_TEST_LINK_test_ring_buffer :=
+UNIT_TEST_LINK_test_args := lib/args.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
