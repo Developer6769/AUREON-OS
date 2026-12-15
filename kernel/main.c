@@ -212,7 +212,7 @@ static void init_idt(void)
     if (!idt_is_loaded()) {
         panic("IDTR does not point at the kernel IDT");
     }
-    uart16550_write("[idt] loaded: 32 exception gates, limit=0x0fff\n");
+    uart16550_write("[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff\n");
 }
 
 /*

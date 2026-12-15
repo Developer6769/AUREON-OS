@@ -1,4 +1,5 @@
-; arch/x86_64/isr_stubs.asm - Entry points for CPU exceptions (vectors 0-31).
+; arch/x86_64/isr_stubs.asm - Entry points for CPU exceptions (vectors 0-31)
+; and hardware interrupts IRQ 0-15 (vectors 32-47).
 ;
 ; The IDT points each exception vector at its own small stub. The CPU pushes
 ; an error code for only some exceptions, so each stub first makes the stack
@@ -24,7 +25,7 @@ section .text
 
 ; Vector whose exception does not push an error code: push a 0 placeholder.
 %macro ISR_NO_ERROR_CODE 1
-isr_stub_%1:
+isr_stub_ %+ %1:
     push qword 0
     push qword %1
     jmp isr_common
@@ -32,7 +33,7 @@ isr_stub_%1:
 
 ; Vector whose exception pushes an error code: only the vector is added.
 %macro ISR_WITH_ERROR_CODE 1
-isr_stub_%1:
+isr_stub_ %+ %1:
     push qword %1
     jmp isr_common
 %endmacro
@@ -69,6 +70,14 @@ ISR_NO_ERROR_CODE    28  ; #HV hypervisor injection
 ISR_WITH_ERROR_CODE  29  ; #VC VMM communication
 ISR_WITH_ERROR_CODE  30  ; #SX security exception
 ISR_NO_ERROR_CODE    31  ; reserved
+
+; Hardware interrupts IRQ 0-15 from the 8259 PICs (see pic.h), on vectors
+; 0x20-0x2f. The CPU never pushes an error code for them.
+%assign vector 32
+%rep 16
+ISR_NO_ERROR_CODE    vector
+%assign vector vector + 1
+%endrep
 
 ; Save all general-purpose registers, call interrupt_dispatch(frame), restore
 ; them (including any changes the handler made in the frame), drop the vector
@@ -119,7 +128,7 @@ align 8
 global isr_stub_table
 isr_stub_table:
 %assign vector 0
-%rep 32
+%rep 48
     dq isr_stub_ %+ vector
 %assign vector vector + 1
 %endrep
