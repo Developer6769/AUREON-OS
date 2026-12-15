@@ -44,8 +44,9 @@ firmware and Limine into its own C kernel, which:
 - moves the legacy PICs' interrupts off the exception vectors, puts the local
   APIC in virtual wire mode, starts a 100 Hz timer and checks, with
   interrupts enabled, that it ticks;
-- sets up the PS/2 keyboard on IRQ 1 and, once boot is done, echoes each
-  line typed on it, sleeping between keys.
+- sets up the PS/2 keyboard on IRQ 1 and, once boot is done, starts a small
+  shell (`help`, `echo`, `version`, `uptime`, `mem`, `stats`), sleeping
+  between keys.
 
 Serial output from QEMU:
 
@@ -78,21 +79,22 @@ AUREON OS 0.1.0-dev
 [pit] self-test: 10 ticks received with interrupts enabled
 [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
 [boot] early initialization complete
-[kbd] echoing typed lines; Enter ends a line
-[kbd] line: Hello, World!
+[shell] AUREON OS shell; type 'help' for commands
+aureon> uptime
+up 8.61 s (861 timer ticks)
 ```
 
 This is verified automatically on every push: CI runs host-side unit tests,
-builds the kernel and boots it in QEMU, typing a line on its virtual keyboard
-and checking it is echoed. It also boots it sixteen more times with
-`selftest=<case>` on the command line, which makes the kernel deliberately
-trigger a divide error, invalid opcode, general protection fault, page fault,
-double fault, a double free of a physical page, a write to its own code, a
-jump into its data, an overflow of the kernel stack or the double fault
-stack, a write into an allocation's guard page, a bad free of kernel
-memory, a heap double free, bad free or overflow, or an interrupt with no
-handler, and checks each report and panic (see
-[docs/TESTING.md](docs/TESTING.md)).
+builds the kernel and boots it in QEMU, typing a session of shell commands on
+its virtual keyboard and checking their output. It also boots it sixteen
+more times with `selftest=<case>` on the command line, which makes the
+kernel deliberately trigger a divide error, invalid opcode, general
+protection fault, page fault, double fault, a double free of a physical
+page, a write to its own code, a jump into its data, an overflow of the
+kernel stack or the double fault stack, a write into an allocation's guard
+page, a bad free of kernel memory, a heap double free, bad free or
+overflow, or an interrupt with no handler, and checks each report and panic
+(see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
 
@@ -114,7 +116,7 @@ for the full setup.
 ```bash
 make          # build build/aureon-os.iso (fetches Limine on first run)
 make run      # boot in QEMU; serial output appears in the terminal (Ctrl-A X quits)
-make run-gui  # the same, with a window: type there to talk to the keyboard driver
+make run-gui  # the same, with a window: type there to use the shell
 make test     # boot in QEMU and verify the expected serial output
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 ```
@@ -125,12 +127,12 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 |------|----------|
 | `boot/` | Limine bootloader configuration |
 | `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception and IRQ entry and dispatch, PICs, local APIC, port I/O, CPU control |
-| `kernel/` | Kernel entry point, version information, panic, command line parsing, fault-injection self-tests |
+| `kernel/` | Kernel entry point, version information, panic, command line parsing, fault-injection self-tests, shell |
 | `mm/` | Memory map, page bitmap, physical memory manager, page tables, virtual memory manager, kernel heap |
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `drivers/timer/` | 8254 PIT driver |
 | `drivers/input/` | i8042 PS/2 controller, keyboard driver, scancode decoder |
-| `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting, a ring buffer) |
+| `lib/` | Freestanding runtime support (`memcpy`, `strlen` and friends, number formatting, a ring buffer, argument splitting) |
 | `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
@@ -147,6 +149,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 - [Kernel heap](docs/HEAP.md)
 - [Timer](docs/TIMER.md)
 - [Keyboard](docs/KEYBOARD.md)
+- [Shell](docs/SHELL.md)
 - [Testing](docs/TESTING.md)
 
 ## Roadmap
@@ -158,11 +161,11 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.3 | Physical memory manager | **Done** (multi-page allocations deferred until needed) |
 | 0.4 | Virtual memory, paging | **Done** (kernel page tables, W^X, guarded stacks, kernel address allocator, MMIO mappings) |
 | 0.5 | Kernel heap | **Done** (`kmalloc`/`kzalloc`/`kfree` with corruption checks) |
-| 0.6 | Timer, framebuffer, keyboard, PCI | In progress (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard) |
+| 0.6 | Timer, framebuffer, keyboard, PCI | In progress (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard, kernel shell) |
 | 0.7 | Threads, scheduler, synchronization | Planned |
 | 0.8 | User mode, system calls | Planned |
 | 0.9 | VFS, initramfs | Planned |
-| 0.10 | Init, shell, utilities | Planned |
+| 0.10 | Init, shell, utilities | Planned (a kernel shell exists; this is the user-mode one) |
 | 0.11 | Networking, hardening | Planned |
 | 1.0 | Experimental release | Planned |
 
