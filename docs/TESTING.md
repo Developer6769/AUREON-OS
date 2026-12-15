@@ -151,7 +151,7 @@ Each image is booted with `boot_test.py --case <case>`.
 | `heap-bad-free` | `kfree` a stack address | No exception; `[panic] KERNEL PANIC: kfree: not a heap pointer` |
 | `heap-overflow` | write 40 bytes into a 32-byte block, then `kfree` the block after it | No exception; `[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)` |
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
-| `irq-unhandled` | `int $0x21`, the vector of IRQ 1, which has no handler | No exception; `[irq] unexpected IRQ 0x01 (vector 0x21) at rip=...`, then `[panic] KERNEL PANIC: unhandled IRQ` |
+| `irq-unhandled` | `int $0x23`, the vector of IRQ 3, which has no handler | No exception; `[irq] unexpected IRQ 0x03 (vector 0x23) at rip=...`, then `[panic] KERNEL PANIC: unhandled IRQ` |
 
 For every case the test expects the normal boot lines up to the timer
 self-test, the command line echo `selftest=<case>`, the line

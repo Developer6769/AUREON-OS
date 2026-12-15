@@ -143,7 +143,7 @@ SELFTEST_CASES: dict[str, list[str]] = {
     "heap-bad-free": [lit("[panic] KERNEL PANIC: kfree: not a heap pointer")],
     "heap-overflow": [lit("[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)")],
     "irq-unhandled": [
-        rf"\[irq\] unexpected IRQ 0x01 \(vector 0x21\) at rip={HEX64}",
+        rf"\[irq\] unexpected IRQ 0x03 \(vector 0x23\) at rip={HEX64}",
         lit("[panic] KERNEL PANIC: unhandled IRQ"),
     ],
     "pmm-double-free": [

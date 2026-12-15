@@ -185,13 +185,14 @@ static void trigger_pmm_double_free(void)
 }
 
 /*
- * Raise the vector of IRQ 1 in software. No handler is registered for it,
- * so irq_dispatch() must report it and panic. The PIC is not involved, so
- * nothing needs an end of interrupt.
+ * Raise the vector of IRQ 3 (COM2, unused) in software. No handler is
+ * registered for it, so irq_dispatch() must report it and panic. The PIC is
+ * not involved, so nothing needs an end of interrupt. (IRQ 1 was used
+ * until the keyboard driver took it.)
  */
 static void trigger_unhandled_irq(void)
 {
-    __asm__ volatile("int $0x21" : : : "memory");
+    __asm__ volatile("int $0x23" : : : "memory");
 }
 
 struct selftest_case {
