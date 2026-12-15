@@ -12,7 +12,6 @@ an environment for programs. The user-mode shell comes with Milestone 0.10.
 | Argument splitting with quotes (`lib/args.c`) | **Implemented and unit-tested** |
 | Line editing and history (`lib/line_editor.c`) | **Implemented and unit-tested** |
 | Command table (`kernel/shell.c`) | **Implemented and verified by a typed session in QEMU** |
-| Tab completion | Planned |
 
 ## Using it
 
@@ -67,10 +66,26 @@ an unknown name gives `unknown command: <name> (type 'help' for a list)`.
 | Up, Down | Step through the 16 most recent lines, newest first; Down past the newest returns to the line being typed |
 | Enter | Runs the whole line, wherever the cursor is; an empty line runs nothing |
 | Ctrl+C | Abandons the line, printing `^C` |
+| Tab | Completes the command name: see below |
 
 Lines are at most 120 characters; more are ignored, as are other control
 characters. A line joins the history when Enter runs it, unless it is empty
 or the same as the newest entry; an abandoned line does not.
+
+Tab completes the first word, the command name, when the cursor is at its
+end. With one matching command it completes the name and adds a space. With
+several it extends the word to what they all start with, and if that adds
+nothing it lists them on a line of their own, then draws the prompt and the
+line again. On an empty line it lists every command:
+
+```
+aureon>
+help  echo  version  uptime  mem  stats
+aureon> upt
+```
+
+The built-in names all start with different letters, so one letter is
+enough for each.
 
 The keyboard driver queues the editing keys as one-byte codes from 0x80 up
 (`lib/key_codes.h`), next to the ASCII characters (see
@@ -84,9 +99,12 @@ screen and on a serial terminal.
 terminal with those rules. After every key it checks that the terminal row
 is exactly the line, with only blanks after it, and that the cursors match.
 It covers each key, the length limit, history order, the 16-entry limit,
-skipped repeats and the kept draft, and 200000 random keys under the
-sanitizers. Not redrawing after an insertion caused 43367 failures; not
-blanking leftover characters caused 187620.
+skipped repeats and the kept draft, completion (one match, several, a word
+that starts another, no match, the cursor mid-word, the length limit), and
+200000 random keys under the sanitizers. Not redrawing after an insertion
+caused 43367 failures; not blanking leftover characters caused 187620; not
+adding the space after a completion caused 11; not drawing the prompt again
+after a listing caused 55250.
 
 Between keys the CPU sleeps with `sti; hlt`, checking the keyboard queue
 with interrupts disabled first, so no key can be missed.
@@ -126,6 +144,8 @@ and checks every line of output:
 | Up, Enter | The last line runs again |
 | `echo wrld`, Left three times, `o`, End, `!` | Insertion in the middle: `echo world!` |
 | Up twice, Home, Delete four times, `echo all` | A recalled line rewritten at its start: `echo all done` |
+| Tab on an empty line, `upt`, Tab | All six commands listed, then `uptime` completed |
+| `v`, Tab | `version` completed |
 | `help`, Enter, `echo scrolled` | More output, so the screen has scrolled well past the boot log |
 
 The test matches each line as a terminal shows it: a backspace moves the
@@ -140,7 +160,7 @@ prompt (see [FRAMEBUFFER.md](FRAMEBUFFER.md)).
 
 ## Known limitations
 
-- **No Tab completion.** Tab is ignored.
+- **Completion for command names only.** Tab does nothing in arguments.
 - **Wrapped lines on serial.** On screen, Left and Backspace work back across
   a line longer than the screen is wide. On a serial terminal `\b` usually
   stops at the left edge, so editing a wrapped line there can look wrong.
