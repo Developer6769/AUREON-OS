@@ -272,6 +272,18 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}echo all done"),
         lit("all done"),
     ]),
+    # Tab on an empty line lists every command, then draws the prompt
+    # again; Tab after "upt" completes it, with a space.
+    (("tab",) + keys_for("upt") + ("tab", "ret"), [
+        lit(PROMPT.rstrip()),
+        lit("help  echo  version  uptime  mem  stats"),
+        lit(f"{PROMPT}uptime"),
+        r"up [0-9]+\.[0-9]{2} s \([1-9][0-9]* timer ticks\)",
+    ]),
+    (("v", "tab", "ret"), [
+        lit(f"{PROMPT}version"),
+        rf"AUREON OS {re.escape('0.1.0-dev')}",
+    ]),
     # More output, so the screen (44 rows at QEMU's default 1280x800) has
     # scrolled well past the boot log: the screen check expects its start
     # gone off the top.
