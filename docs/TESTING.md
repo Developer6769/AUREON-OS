@@ -51,6 +51,7 @@ that is pure computation, with no hardware access.
 | `test_font` | `drivers/video/font.c` | Every glyph row 5 characters of `#` and `.`; only the space blank; no two glyphs alike; bit order; the box drawn for characters outside printable ASCII; rows out of range |
 | `test_text_grid` | `drivers/video/text_grid.c` | Newlines and carriage returns; deferred wrap (a full-width line then a newline leaves no blank line); scrolling, also from a wrap on the last row; Backspace, also across a wrapped line; tabs, also at the edge; clearing; attributes kept by each cell, moved when scrolling, default in blank cells; 20000 random characters with the attribute changing now and then. A screen built only from the draw and redraw requests must match the grid, attributes included, after every character |
 | `test_line_editor` | `lib/line_editor.c` | Typing, Backspace and Delete; Left, Right, Home, End, Ctrl+A and Ctrl+E; Enter and Ctrl+C with the cursor mid-line; the 120-character limit; history order, the 16-entry limit, skipped empty and repeated lines, the kept draft, editing a recalled line; Tab completion with one match, several, a word that starts another, no match, the cursor mid-word, and the line full; 200000 random keys, Tab included. The output goes to a simulated terminal, which must show exactly the line, cursor included, after every key |
+| `test_pci` | `drivers/pci/pci_config.h`, `pci_class.c` | Configuration addresses for each field, their limits and the dropped low offset bits, every bus/device/function combination decoded back; class names for q35's devices, the fallbacks, a name for every class and subclass; descriptions, truncation into a small buffer, and the longest fitting `PCI_DESCRIPTION_SIZE` |
 | `test_args` | `lib/args.c` | Blank lines; spaces and tabs; quotes at the start, middle and end of arguments, adjacent, empty and holding a tab; unterminated quotes and too many arguments leaving no arguments; zero room. Each input is an exact-size heap copy, so reading past its end aborts |
 | `test_ring_buffer` | `lib/ring_buffer.h` | Empty queue; first-in first-out order; a full queue dropping and counting new bytes, keeping the old ones; counters wrapping past 2^32; interleaved puts and gets |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
@@ -99,6 +100,8 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
    [pit] self-test: 10 ticks received with interrupts enabled
    [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
+   [pci] 6 functions found
+   [pci]   00:00.0 8086:29c0 host bridge             (and the other five q35 functions)
    [boot] early initialization complete
    [shell] AUREON OS shell; type 'help' for commands
    aureon> help
@@ -115,8 +118,8 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    temporary directory) and sends the step's keys with `sendkey`, 150 ms
    apart. It covers every command, quoting, a Backspace correction, an
    unknown command, too many arguments, an unterminated quote, Ctrl+C, an
-   empty line, history with Up, editing in the middle of a line, and Tab
-   completion, and prints enough to scroll the screen; [SHELL.md](SHELL.md) lists the
+   empty line, history with Up, editing in the middle of a line, Tab
+   completion and the `pci` command, and prints enough to scroll the screen; [SHELL.md](SHELL.md) lists the
    steps. Lines are matched as a terminal shows them: a backspace moves the
    cursor left and characters overwrite. Typing the session takes about 18
    seconds, which is why the limit is 60.
@@ -185,8 +188,8 @@ Each image is booted with `boot_test.py --case <case>`.
 | `irq-unhandled` | `int $0x23`, the vector of IRQ 3, which has no handler | No exception; `[irq] unexpected IRQ 0x03 (vector 0x23) at rip=...`, then `[panic] KERNEL PANIC: unhandled IRQ` |
 | `fb-fault` | point the framebuffer at an unmapped address, then print | `#PF Page Fault (vector 0x0e)`, error `0x2`, raised while drawing; the report faults again while drawing, and the report of that fault goes to serial only (see [FRAMEBUFFER.md](FRAMEBUFFER.md)). The screen must show the log up to `[selftest] triggering fb-fault` and nothing after |
 
-For every case the test expects the normal boot lines up to the keyboard
-setup, the command line echo `selftest=<case>`, the line
+For every case the test expects the normal boot lines up to the PCI
+list, the command line echo `selftest=<case>`, the line
 `[selftest] triggering <case>`, then the case's report and panic line
 (`[panic] KERNEL PANIC: unhandled CPU exception` for the CPU faults),
 `[panic] system halted`, and finally that the VM stays halted and the
