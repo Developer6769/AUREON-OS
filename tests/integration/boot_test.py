@@ -318,20 +318,28 @@ def monitor_command(monitor: Path, command: str) -> None:
 
 FB_LINE = re.compile(r"\[fb\] [0-9]+x[0-9]+, 32 bpp: text console of ([0-9]+)x([0-9]+) cells, "
                      r"12x18 pixels each")
-SHELL_BANNER = "[shell] AUREON OS shell; type 'help' for commands"
+# The console's text colors (drivers/video/fb_console.c).
+NORMAL_COLOR = (0xd0, 0xd0, 0xd0)
+ALERT_COLOR = (0xff, 0x50, 0x50)
 
 
-def check_screen(monitor: Path, captured: list[str]) -> tuple[str | None, list[str]]:
-    """Check that the screen shows what the shell wrote to serial.
+def check_screen(monitor: Path, captured: list[str],
+                 pending: str) -> tuple[str | None, list[str]]:
+    """Check that the screen shows what the kernel wrote to serial.
 
-    Takes a screenshot through the monitor, reads its text with screen_text,
-    and compares it with the serial output from the shell's banner on, plus
-    the prompt the shell is waiting at (not yet a whole serial line), as the
-    console would lay it out. Returns a failure message or None, and the
-    screen's rows for the log."""
-    geometry = next((m for m in map(FB_LINE.fullmatch, captured) if m), None)
-    if geometry is None:
+    Takes a screenshot through the monitor and reads its text with
+    screen_text. Everything written after the framebuffer console started,
+    from the [fb] line on, also went to the screen, so the screen must show
+    the end of that serial output, laid out as the console wraps and scrolls
+    it, followed by `pending`: the start of a line not yet ended on serial
+    (the shell's prompt, or nothing after a panic). The cursor must be right
+    after it. Exception reports and panic lines must be red, everything else
+    light gray. Returns a failure message or None, and the screen's rows for
+    the log."""
+    start = next((i for i, line in enumerate(captured) if FB_LINE.fullmatch(line)), None)
+    if start is None:
         return "the boot log has no [fb] line, so the screen cannot be read", []
+    geometry = FB_LINE.fullmatch(captured[start])
     columns, rows = int(geometry.group(1)), int(geometry.group(2))
 
     dump = monitor.parent / "screen.ppm"
@@ -343,21 +351,33 @@ def check_screen(monitor: Path, captured: list[str]) -> tuple[str | None, list[s
         return "the screen does not look like console text: " + "; ".join(
             screen.problems[:5]), shown
 
-    shell_output = [apply_backspaces(line).rstrip()
-                    for line in captured[captured.index(SHELL_BANNER):]]
-    expected = screen_text.wrap_lines(shell_output, columns) + [PROMPT.rstrip()]
+    # (text, drawn in red) for each screen row the serial output takes up.
+    expected: list[tuple[str, bool]] = []
+    for line in captured[start:] + [pending]:
+        text = apply_backspaces(line).rstrip()
+        red = text.startswith(("[exception]", "[panic]"))
+        expected.extend((row, red) for row in screen_text.wrap_lines([text], columns))
     visible = expected[-rows:]
+    cursor = (len(pending), len(visible) - 1)
+    wanted = [text for text, _red in visible]
+    while wanted and wanted[-1] == "":
+        wanted.pop()
     while shown and shown[-1] == "":
         shown.pop()
-    if shown != visible:
-        for index, (got, wanted) in enumerate(zip(shown, visible)):
-            if got != wanted:
-                return (f"screen row {index} is {got!r}, serial says {wanted!r}"), shown
-        return (f"the screen has {len(shown)} rows of text, serial says "
-                f"{len(visible)}"), shown
-    if screen.cursor != (len(PROMPT), len(visible) - 1):
-        return (f"the cursor is at {screen.cursor}, expected after the prompt at "
-                f"{(len(PROMPT), len(visible) - 1)}"), shown
+    if shown != wanted:
+        for index, (got, want) in enumerate(zip(shown, wanted)):
+            if got != want:
+                return f"screen row {index} is {got!r}, serial says {want!r}", shown
+        return f"the screen has {len(shown)} rows of text, serial says {len(wanted)}", shown
+    if screen.cursor != cursor:
+        return f"the cursor is at {screen.cursor}, expected at {cursor}", shown
+
+    for index, (text, red) in enumerate(visible):
+        color = ALERT_COLOR if red else NORMAL_COLOR
+        wrong = {c for c in screen.colors[index] if c is not None and c != color}
+        if wrong:
+            return (f"screen row {index} ({text!r}) is drawn in {sorted(wrong)}, "
+                    f"expected {color}"), shown
     return None, shown
 
 
@@ -539,8 +559,14 @@ def run(args: argparse.Namespace) -> int:
             if process.poll() is not None:
                 failure = (f"QEMU exited (status {process.returncode}) after the final line; "
                            "the kernel did not keep running (possible triple fault)")
-            if failure is None and args.case == "normal":
-                failure, screen_rows = check_screen(args.monitor, captured)
+            if failure is None:
+                # Lines printed while waiting are on screen too.
+                while not lines.empty():
+                    line = lines.get_nowait()
+                    if line is not None:
+                        captured.append(line)
+                pending = PROMPT if args.case == "normal" else ""
+                failure, screen_rows = check_screen(args.monitor, captured, pending)
     finally:
         stop(process)
 
@@ -571,8 +597,8 @@ def run(args: argparse.Namespace) -> int:
     if failure is not None:
         print(f"FAIL [{args.case}]: {failure}")
         return 1
-    screen = "; screen matches serial" if args.case == "normal" else ""
-    print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; VM kept running{screen}")
+    print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; VM kept running; "
+          "screen matches serial")
     return 0
 
 
