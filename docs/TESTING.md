@@ -47,6 +47,8 @@ that is pure computation, with no hardware access.
 | `test_heap` | `mm/heap.c` | Alignment and block placement; merging in all 6 orders of freeing three neighbours; bad pointers, corrupted headers and double frees (also of a block merged into the one before it) changing nothing; growth, chunk release and a failing grow; overflowing sizes; a 20000-step random run with fill patterns verified before every free. `heap_check()` runs after every operation |
 | `test_va_range` | `mm/va_range.c` | Rejected areas; first-fit allocation to exhaustion; frees merging with the range before, after and both; reuse of freed space; double frees, overlaps and out-of-area frees changing nothing; a full free list refusing a new hole but allowing merges; a long mixed sequence. The free list's invariants are checked after every operation |
 | `test_pit_divisor` | `drivers/timer/pit_divisor.h` | Divisors for 100 Hz, 1 kHz and the fastest rates; refusal of 0 Hz, of rates too slow for 16 bits and faster than the input clock; round-to-nearest for every rate from 19 Hz to 20 kHz; tick lengths in nanoseconds; 65536 written as 0 |
+| `test_scancode` | `drivers/input/scancode.c` | Make and break codes; every printable key with and without Shift; both Shifts; Caps Lock for letters only, inverted by Shift, toggled once while held; Ctrl+letter control characters and Alt; `0xe0` keys and their releases; Print Screen's fake Shift; the Pause sequence; controller replies ignored; every byte in every state under the sanitizers |
+| `test_ring_buffer` | `lib/ring_buffer.h` | Empty queue; first-in first-out order; a full queue dropping and counting new bytes, keeping the old ones; counters wrapping past 2^32; interleaved puts and gets |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
 
 The framework was validated by introducing a wrong expectation and
@@ -91,16 +93,26 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
    [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
    [pit] self-test: 10 ticks received with interrupts enabled
-   [boot] early initialization complete, halting
+   [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
+   [boot] early initialization complete
+   [kbd] echoing typed lines; Enter ends a line
+   [kbd] line: Hello, World!
    ```
    The name and version are read from `kernel/version.h`, so the test never
    falls out of sync with the kernel. Each expected line is a regular
    expression that must match the whole line; most are literal text. Sizes
    that depend on the firmware's memory map are matched by pattern; the
    individual memory map lines in between are not checked.
+
+   The last line is typed: when the echo line appears, the test connects
+   to the QEMU monitor (on a Unix socket in the run's temporary directory)
+   and sends `shift-h e l l p backspace o comma spc shift-w o r l d
+   shift-1 ret`, 150 ms apart. That covers Shift, a shifted digit,
+   punctuation, Space and a correction with Backspace (see
+   [KEYBOARD.md](KEYBOARD.md)).
 2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
    that is not itself the next expected line fails the test immediately.
-3. **The kernel stays halted:** after the last line, the VM must still be
+3. **The kernel keeps running:** after the last line, the VM must still be
    running 2 seconds later. QEMU runs with `-no-reboot`, so a CPU reset,
    such as a triple fault, makes QEMU exit and the test fail.
 
@@ -153,8 +165,8 @@ Each image is booted with `boot_test.py --case <case>`.
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
 | `irq-unhandled` | `int $0x23`, the vector of IRQ 3, which has no handler | No exception; `[irq] unexpected IRQ 0x03 (vector 0x23) at rip=...`, then `[panic] KERNEL PANIC: unhandled IRQ` |
 
-For every case the test expects the normal boot lines up to the timer
-self-test, the command line echo `selftest=<case>`, the line
+For every case the test expects the normal boot lines up to the keyboard
+setup, the command line echo `selftest=<case>`, the line
 `[selftest] triggering <case>`, then the case's report and panic line
 (`[panic] KERNEL PANIC: unhandled CPU exception` for the CPU faults),
 `[panic] system halted`, and finally that the VM stays halted. The double fault case is reported only
