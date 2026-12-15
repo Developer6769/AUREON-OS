@@ -1,0 +1,241 @@
+/*
+ * tests/unit/test_text_grid.c - Host tests for drivers/video/text_grid.c.
+ *
+ * The recorder below plays the owner of the grid: it keeps its own "screen"
+ * built only from the draw_cell and redraw_all calls. After every write the
+ * screen must equal the grid's cells, so a change the grid forgot to report
+ * would show up as a difference.
+ */
+#include "drivers/video/text_grid.h"
+#include "unit_test.h"
+
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define COLS 10
+#define ROWS 3
+
+struct recorder {
+    struct text_grid *grid;
+    char screen[COLS * ROWS];
+    unsigned int cell_draws;
+    unsigned int redraws;
+};
+
+static void record_cell(void *context, uint32_t x, uint32_t y, char c)
+{
+    struct recorder *r = context;
+    CHECK_EQ(x < COLS && y < ROWS, true);
+    if (x < COLS && y < ROWS) {
+        r->screen[y * COLS + x] = c;
+    }
+    r->cell_draws++;
+}
+
+static void record_redraw(void *context)
+{
+    struct recorder *r = context;
+    memcpy(r->screen, r->grid->cells, sizeof r->screen);
+    r->redraws++;
+}
+
+struct fixture {
+    char cells[COLS * ROWS];
+    struct text_grid grid;
+    struct recorder recorder;
+};
+
+static void setup(struct fixture *f)
+{
+    memset(f, 0, sizeof *f);
+    f->recorder.grid = &f->grid;
+    CHECK_EQ(
+        text_grid_init(&f->grid, f->cells, COLS, ROWS, record_cell, record_redraw, &f->recorder),
+        true);
+}
+
+static void write_text(struct fixture *f, const char *text)
+{
+    for (const char *p = text; *p != '\0'; p++) {
+        text_grid_putc(&f->grid, *p);
+        /* The owner's screen always matches the grid. */
+        CHECK_EQ(memcmp(f->recorder.screen, f->cells, sizeof f->cells), 0);
+        CHECK_EQ(f->grid.cursor_x <= COLS && f->grid.cursor_y < ROWS, true);
+    }
+}
+
+/* Row `y` of the grid, with trailing spaces trimmed, must equal `expected`. */
+static void check_row(const struct fixture *f, uint32_t y, const char *expected)
+{
+    char row[COLS + 1];
+    memcpy(row, &f->cells[y * COLS], COLS);
+    row[COLS] = '\0';
+    for (int i = COLS - 1; i >= 0 && row[i] == ' '; i--) {
+        row[i] = '\0';
+    }
+    if (strcmp(row, expected) != 0) {
+        fprintf(stderr, "    row %u is \"%s\", expected \"%s\"\n", y, row, expected);
+    }
+    CHECK_EQ(strcmp(row, expected), 0);
+}
+
+static void check_cursor(const struct fixture *f, uint32_t x, uint32_t y)
+{
+    CHECK_EQ(f->grid.cursor_x, x);
+    CHECK_EQ(f->grid.cursor_y, y);
+}
+
+static void test_init(void)
+{
+    struct fixture f;
+    setup(&f);
+    for (uint32_t y = 0; y < ROWS; y++) {
+        check_row(&f, y, "");
+    }
+    check_cursor(&f, 0, 0);
+    CHECK_EQ(f.recorder.redraws, 1);
+
+    struct text_grid grid;
+    char cells[1];
+    CHECK_EQ(text_grid_init(&grid, cells, 0, 1, record_cell, record_redraw, NULL), false);
+    CHECK_EQ(text_grid_init(&grid, cells, 1, 0, record_cell, record_redraw, NULL), false);
+}
+
+static void test_text_and_newlines(void)
+{
+    struct fixture f;
+    setup(&f);
+    write_text(&f, "abc\nde");
+    check_row(&f, 0, "abc");
+    check_row(&f, 1, "de");
+    check_cursor(&f, 2, 1);
+    CHECK_EQ(f.recorder.cell_draws, 5);
+    CHECK_EQ(f.recorder.redraws, 1); /* only the one from init */
+
+    write_text(&f, "\rX");
+    check_row(&f, 1, "Xe");
+}
+
+static void test_deferred_wrap(void)
+{
+    struct fixture f;
+    setup(&f);
+    /* Exactly one row wide, then a newline: no blank line in between. */
+    write_text(&f, "0123456789");
+    check_cursor(&f, COLS, 0);
+    write_text(&f, "\nx");
+    check_row(&f, 0, "0123456789");
+    check_row(&f, 1, "x");
+
+    /* Without the newline the next character wraps. */
+    setup(&f);
+    write_text(&f, "0123456789ab");
+    check_row(&f, 0, "0123456789");
+    check_row(&f, 1, "ab");
+    check_cursor(&f, 2, 1);
+}
+
+static void test_scrolling(void)
+{
+    struct fixture f;
+    setup(&f);
+    write_text(&f, "one\ntwo\nthree");
+    CHECK_EQ(f.recorder.redraws, 1);
+    write_text(&f, "\nfour");
+    CHECK_EQ(f.recorder.redraws, 2);
+    check_row(&f, 0, "two");
+    check_row(&f, 1, "three");
+    check_row(&f, 2, "four");
+    check_cursor(&f, 4, 2);
+
+    /* Wrapping on the last row scrolls too. */
+    write_text(&f, "567890xy");
+    check_row(&f, 0, "three");
+    check_row(&f, 1, "four567890");
+    check_row(&f, 2, "xy");
+}
+
+static void test_backspace(void)
+{
+    struct fixture f;
+    setup(&f);
+    write_text(&f, "abc\b \b");
+    check_row(&f, 0, "ab");
+    check_cursor(&f, 2, 0);
+
+    /* At the start of the grid it stays put. */
+    write_text(&f, "\r\b");
+    check_cursor(&f, 0, 0);
+
+    /* Erasing the last column while the wrap is pending. */
+    setup(&f);
+    write_text(&f, "0123456789\b \b");
+    check_row(&f, 0, "012345678");
+    check_cursor(&f, 9, 0);
+
+    /* Back across a wrapped line. */
+    setup(&f);
+    write_text(&f, "0123456789a\b \b\b \b");
+    check_row(&f, 0, "012345678");
+    check_row(&f, 1, "");
+    check_cursor(&f, 9, 0);
+}
+
+static void test_tabs(void)
+{
+    struct fixture f;
+    setup(&f);
+    write_text(&f, "a\tb");
+    CHECK_EQ(f.cells[8], 'b');
+    check_cursor(&f, 9, 0);
+    /* A tab near the edge stops at the edge. */
+    write_text(&f, "\t");
+    check_cursor(&f, COLS, 0);
+    write_text(&f, "c");
+    check_row(&f, 1, "c");
+}
+
+static void test_clear_and_cell(void)
+{
+    struct fixture f;
+    setup(&f);
+    write_text(&f, "hello\nworld");
+    CHECK_EQ(text_grid_cell(&f.grid, 0, 1), 'w');
+    CHECK_EQ(text_grid_cell(&f.grid, COLS, 0), '\0');
+    CHECK_EQ(text_grid_cell(&f.grid, 0, ROWS), '\0');
+    text_grid_clear(&f.grid);
+    check_row(&f, 0, "");
+    check_row(&f, 1, "");
+    check_cursor(&f, 0, 0);
+    CHECK_EQ(memcmp(f.recorder.screen, f.cells, sizeof f.cells), 0);
+}
+
+static void test_random_text(void)
+{
+    /* Random characters, including every control character handled, keep the
+     * owner's screen and the cursor consistent (checked in write_text). */
+    struct fixture f;
+    setup(&f);
+    srand(1);
+    const char choices[] = "abcXYZ 019\n\r\t\b";
+    char text[2];
+    text[1] = '\0';
+    for (int i = 0; i < 20000; i++) {
+        text[0] = choices[rand() % (int)(sizeof choices - 1)];
+        write_text(&f, text);
+    }
+}
+
+int main(void)
+{
+    test_init();
+    test_text_and_newlines();
+    test_deferred_wrap();
+    test_scrolling();
+    test_backspace();
+    test_tabs();
+    test_clear_and_cell();
+    test_random_text();
+    UNIT_TEST_MAIN_END("text_grid");
+}
