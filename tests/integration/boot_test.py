@@ -11,12 +11,13 @@ COM1 attached to a pipe and checks that:
      kernel is idling or halted instead of faulting. With -no-reboot, a
      triple fault makes QEMU exit, which this check detects.
 
---case selects what is expected. "normal" is a regular boot, which ends by
-echoing lines typed on the keyboard: the test types one through the QEMU
-monitor (a Unix socket) and expects it back. The fault-* cases, and the
-other self-test cases, boot an image whose kernel command line contains
-selftest=<case> (see kernel/selftest.h): they expect the matching report
-and kernel panic, and still require the VM to keep running afterwards.
+--case selects what is expected. "normal" is a regular boot, which ends in
+the kernel shell: the test types a session of commands (SHELL_SESSION)
+through the QEMU monitor (a Unix socket) and checks each output. The
+fault-* cases, and the other self-test cases, boot an image whose kernel
+command line contains selftest=<case> (see kernel/selftest.h): they expect
+the matching report and kernel panic, and still require the VM to keep
+running afterwards.
 
 Exit status: 0 on success, 1 on test failure, 2 on usage/setup errors.
 """
