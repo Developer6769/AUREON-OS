@@ -48,6 +48,7 @@ that is pure computation, with no hardware access.
 | `test_va_range` | `mm/va_range.c` | Rejected areas; first-fit allocation to exhaustion; frees merging with the range before, after and both; reuse of freed space; double frees, overlaps and out-of-area frees changing nothing; a full free list refusing a new hole but allowing merges; a long mixed sequence. The free list's invariants are checked after every operation |
 | `test_pit_divisor` | `drivers/timer/pit_divisor.h` | Divisors for 100 Hz, 1 kHz and the fastest rates; refusal of 0 Hz, of rates too slow for 16 bits and faster than the input clock; round-to-nearest for every rate from 19 Hz to 20 kHz; tick lengths in nanoseconds; 65536 written as 0 |
 | `test_scancode` | `drivers/input/scancode.c` | Make and break codes; every printable key with and without Shift; both Shifts; Caps Lock for letters only, inverted by Shift, toggled once while held; Ctrl+letter control characters and Alt; `0xe0` keys and their releases; Print Screen's fake Shift; the Pause sequence; controller replies ignored; every byte in every state under the sanitizers |
+| `test_args` | `lib/args.c` | Blank lines; spaces and tabs; quotes at the start, middle and end of arguments, adjacent, empty and holding a tab; unterminated quotes and too many arguments leaving no arguments; zero room. Each input is an exact-size heap copy, so reading past its end aborts |
 | `test_ring_buffer` | `lib/ring_buffer.h` | Empty queue; first-in first-out order; a full queue dropping and counting new bytes, keeping the old ones; counters wrapping past 2^32; interleaved puts and gets |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
 
@@ -68,7 +69,7 @@ project-owned code fails the build. Third-party headers are included with
 The test boots `build/aureon-os.iso` in QEMU (q35 machine, 256 MiB, OVMF
 UEFI firmware) with no display and COM1 connected to a pipe, then checks:
 
-1. **Expected output, in order, within 30 seconds:**
+1. **Expected output, in order, within 60 seconds:**
    ```
    AUREON OS <version>
    [boot] Limine base revision 6 accepted
@@ -95,8 +96,9 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [pit] self-test: 10 ticks received with interrupts enabled
    [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
    [boot] early initialization complete
-   [kbd] echoing typed lines; Enter ends a line
-   [kbd] line: Hello, World!
+   [shell] AUREON OS shell; type 'help' for commands
+   aureon> help
+   ...                                   (a typed shell session, below)
    ```
    The name and version are read from `kernel/version.h`, so the test never
    falls out of sync with the kernel. Each expected line is a regular
@@ -104,12 +106,14 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    that depend on the firmware's memory map are matched by pattern; the
    individual memory map lines in between are not checked.
 
-   The last line is typed: when the echo line appears, the test connects
-   to the QEMU monitor (on a Unix socket in the run's temporary directory)
-   and sends `shift-h e l l p backspace o comma spc shift-w o r l d
-   shift-1 ret`, 150 ms apart. That covers Shift, a shifted digit,
-   punctuation, Space and a correction with Backspace (see
-   [KEYBOARD.md](KEYBOARD.md)).
+   The shell session is typed: before waiting for each step's output, the
+   test connects to the QEMU monitor (on a Unix socket in the run's
+   temporary directory) and sends the step's keys with `sendkey`, 150 ms
+   apart. It covers every command, quoting, a Backspace correction, an
+   unknown command, too many arguments, an unterminated quote, Ctrl+C and
+   an empty line; [SHELL.md](SHELL.md) lists the steps. Lines are matched
+   as a terminal shows them, with backspaces applied. The whole test may
+   take 60 seconds, most of it typing.
 2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
    that is not itself the next expected line fails the test immediately.
 3. **The kernel keeps running:** after the last line, the VM must still be
