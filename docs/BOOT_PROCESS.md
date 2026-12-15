@@ -176,10 +176,14 @@ Each segment is page-aligned, so no page is both writable and executable.
 12. Put the local APIC in virtual wire mode, so PIC interrupts reach the
     CPU; start the PIT at 100 Hz on IRQ 0; enable interrupts and wait for
     10 ticks, panicking if they do not come. See [TIMER.md](TIMER.md).
+    Then set up the PS/2 controller and keyboard on IRQ 1; without one,
+    boot logs why and goes on. See [KEYBOARD.md](KEYBOARD.md).
 13. If the command line has `selftest=<case>`, disable interrupts and
     trigger that failure on purpose (`kernel/selftest.c`); it must end in
     the case's report and a panic. An unknown case also panics.
-14. Print the completion line and halt with `cli; hlt` in a loop.
+14. Print the completion line. With a keyboard, echo each line typed;
+    without one, idle. Either way the CPU sleeps with `sti; hlt` between
+    interrupts, and the timer keeps ticking.
 
 A *panic* (`kernel/panic.c`) prints `[panic] KERNEL PANIC: <reason>` and
 `[panic] system halted`, then halts the CPU for good.
@@ -217,10 +221,14 @@ AUREON OS 0.1.0-dev
 [lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
 [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
 [pit] self-test: 10 ticks received with interrupts enabled
-[boot] early initialization complete, halting
+[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
+[boot] early initialization complete
+[kbd] echoing typed lines; Enter ends a line
+[kbd] line: Hello, World!
 ```
 
-The `BdsDxe` lines come from OVMF's boot manager selecting the virtual DVD.
+The last line is the one the test types on the virtual keyboard. The
+`BdsDxe` lines come from OVMF's boot manager selecting the virtual DVD.
 Limine prints nothing because `timeout: 0` skips its menu.
 
 ## Files
@@ -238,5 +246,6 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `mm/vmm.c`, `mm/page_table.c` | Kernel page tables and kernel stack |
 | `arch/x86_64/pic.c`, `lapic.c`, `irq.c` | Legacy PICs, local APIC virtual wire mode, IRQ dispatch |
 | `drivers/timer/pit.c` | 100 Hz timer tick |
+| `drivers/input/i8042.c`, `keyboard.c`, `scancode.c` | PS/2 controller, keyboard driver, scancode decoding |
 | `drivers/serial/uart16550.c` | COM1 output |
 | `Makefile` | Builds the ELF and the ISO |
