@@ -70,9 +70,12 @@ class Image:
     height: int
     rgb: bytes
 
-    def lit(self, x: int, y: int) -> bool:
+    def color(self, x: int, y: int) -> tuple[int, int, int]:
         offset = (y * self.width + x) * 3
-        return max(self.rgb[offset:offset + 3]) > LIT_THRESHOLD
+        return tuple(self.rgb[offset:offset + 3])
+
+    def lit(self, x: int, y: int) -> bool:
+        return max(self.color(x, y)) > LIT_THRESHOLD
 
 
 def read_ppm(path: Path) -> Image:
@@ -104,8 +107,22 @@ def read_ppm(path: Path) -> Image:
 @dataclass
 class Screen:
     rows: list[str]  # each exactly `columns` characters
+    # The color of each cell's lit pixels, row by row; None for a blank cell.
+    colors: list[list[tuple[int, int, int] | None]]
     cursor: tuple[int, int] | None  # (column, row) of the cursor bar
     problems: list[str]  # anything that does not look like the console
+
+
+def cell_color(image: Image, left: int, top: int, problems: list[str], column: int,
+               row: int) -> tuple[int, int, int] | None:
+    """The one color of the lit pixels in a cell's glyph area, or None if
+    none are lit. Text of one cell is drawn in a single color."""
+    colors = {image.color(left + x, top + y)
+              for y in range(CURSOR_TOP) for x in range(CELL_WIDTH)
+              if image.lit(left + x, top + y)}
+    if len(colors) > 1:
+        problems.append(f"cell ({column}, {row}) mixes colors {sorted(colors)}")
+    return next(iter(colors)) if colors else None
 
 
 def read_screen(image: Image, columns: int, rows: int, font_c: Path) -> Screen:
@@ -116,12 +133,14 @@ def read_screen(image: Image, columns: int, rows: int, font_c: Path) -> Screen:
     if image.width < columns * CELL_WIDTH or image.height < rows * CELL_HEIGHT:
         problems.append(f"screenshot is {image.width}x{image.height}, too small for "
                         f"{columns}x{rows} cells")
-        return Screen([], None, problems)
+        return Screen([], [], None, problems)
 
     text_rows = []
+    color_rows = []
     cursors = []
     for row in range(rows):
         text = []
+        colors = []
         for column in range(columns):
             left, top = column * CELL_WIDTH, row * CELL_HEIGHT
             pixels = tuple(image.lit(left + x, top + y)
@@ -132,6 +151,7 @@ def read_screen(image: Image, columns: int, rows: int, font_c: Path) -> Screen:
                 kind = "the fallback box" if pixels == fallback_pixels else "no glyph"
                 problems.append(f"cell ({column}, {row}) matches {kind}")
             text.append(c)
+            colors.append(cell_color(image, left, top, problems, column, row))
             bar = [image.lit(left + x, top + y)
                    for y in range(CURSOR_TOP, CELL_HEIGHT) for x in range(CELL_WIDTH)]
             expected_bar = [x < CURSOR_WIDTH
@@ -141,9 +161,10 @@ def read_screen(image: Image, columns: int, rows: int, font_c: Path) -> Screen:
             elif any(bar):
                 problems.append(f"cell ({column}, {row}) has stray pixels in its cursor row")
         text_rows.append("".join(text))
+        color_rows.append(colors)
     if len(cursors) > 1:
         problems.append(f"{len(cursors)} cursor bars drawn: {cursors}")
-    return Screen(text_rows, cursors[0] if len(cursors) == 1 else None, problems)
+    return Screen(text_rows, color_rows, cursors[0] if len(cursors) == 1 else None, problems)
 
 
 def wrap_lines(lines: list[str], columns: int) -> list[str]:
