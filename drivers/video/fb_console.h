@@ -1,0 +1,43 @@
+/*
+ * drivers/video/fb_console.h - Text on the framebuffer.
+ *
+ * A text grid (text_grid.h) drawn with the kernel font (font.h). Each
+ * 5x7 glyph is drawn at FB_CONSOLE_SCALE times its size in a cell with one
+ * blank column on the right and one blank row above and below:
+ *
+ *   cell width  = (FONT_GLYPH_WIDTH + 1) * FB_CONSOLE_SCALE   = 12 pixels
+ *   cell height = (FONT_GLYPH_HEIGHT + 2) * FB_CONSOLE_SCALE  = 18 pixels
+ *
+ * The glyph's top left pixel is FB_CONSOLE_SCALE pixels below the cell's.
+ * The cursor is a bar in the blank row under the glyph, so it never
+ * touches a character's pixels. Text is light gray on black.
+ */
+#ifndef AUREON_DRIVERS_VIDEO_FB_CONSOLE_H
+#define AUREON_DRIVERS_VIDEO_FB_CONSOLE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define FB_CONSOLE_SCALE 2
+
+/*
+ * Set up the console on the framebuffer from framebuffer_init(), with as
+ * many cells as fit. Needs the kernel heap. Returns false if there is no
+ * framebuffer or it is too small for one cell.
+ */
+bool fb_console_init(void);
+
+/* Whether fb_console_init() succeeded. */
+bool fb_console_ready(void);
+
+/* Write a character, with text_grid_putc()'s handling of control
+ * characters. Does nothing before fb_console_init() succeeds. */
+void fb_console_putc(char c);
+
+/* Grid and cell size, for the boot log. 0 before initialization. */
+uint32_t fb_console_columns(void);
+uint32_t fb_console_rows(void);
+uint32_t fb_console_cell_width(void);
+uint32_t fb_console_cell_height(void);
+
+#endif /* AUREON_DRIVERS_VIDEO_FB_CONSOLE_H */

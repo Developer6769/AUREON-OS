@@ -57,6 +57,7 @@ KERNEL_SRCS := \
 	kernel/cmdline.c \
 	kernel/selftest.c \
 	kernel/shell.c \
+	kernel/console.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
 	arch/x86_64/idt.c \
@@ -69,6 +70,10 @@ KERNEL_SRCS := \
 	drivers/input/scancode.c \
 	drivers/serial/uart16550.c \
 	drivers/timer/pit.c \
+	drivers/video/fb_console.c \
+	drivers/video/font.c \
+	drivers/video/framebuffer.c \
+	drivers/video/text_grid.c \
 	mm/memmap.c \
 	mm/page_bitmap.c \
 	mm/pmm.c \
