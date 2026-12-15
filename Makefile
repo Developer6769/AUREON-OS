@@ -63,6 +63,9 @@ KERNEL_SRCS := \
 	arch/x86_64/irq.c \
 	arch/x86_64/lapic.c \
 	arch/x86_64/exceptions.c \
+	drivers/input/i8042.c \
+	drivers/input/keyboard.c \
+	drivers/input/scancode.c \
 	drivers/serial/uart16550.c \
 	drivers/timer/pit.c \
 	mm/memmap.c \
