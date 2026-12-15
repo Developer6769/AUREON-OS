@@ -84,9 +84,10 @@ dropping the extended-key bit (7 failures).
 ## The driver (`drivers/input/keyboard.c`)
 
 The IRQ 1 handler reads every byte the controller holds (at most 16 per
-interrupt), decodes them, and puts one byte per key press into a 256-byte
-ring buffer: the character the key types, or for the editing keys a code
-from `lib/key_codes.h`, 0x80 and up:
+interrupt) and decodes them. For each key press that types a character or
+is an editing key it puts one byte into a 256-byte ring buffer: the
+character, or for an editing key a code from `lib/key_codes.h`, 0x80 and
+up. Other keys, such as Shift, queue nothing.
 
 | Key | Code |
 |-----|------|
