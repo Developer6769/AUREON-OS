@@ -1,0 +1,69 @@
+/*
+ * lib/line_editor.h - Editing one line of input, with history.
+ *
+ * The editor takes one byte per key (a character, or a KEY_CODE_* from
+ * lib/key_codes.h) and keeps the terminal showing the line by writing to it
+ * through a callback. It writes only printable characters, '\b' (move the
+ * cursor one place left without erasing) and '\n', so any terminal with
+ * those rules works: the framebuffer console and a serial terminal alike.
+ *
+ *   printable      insert at the cursor (up to LINE_EDITOR_MAX characters)
+ *   '\b'           delete the character before the cursor
+ *   Delete         delete the character at the cursor
+ *   Left, Right    move the cursor
+ *   Home, Ctrl+A   to the start of the line
+ *   End, Ctrl+E    to the end of the line
+ *   Up, Down       step through the history, newest first; Down past the
+ *                  newest entry returns to the line being typed
+ *   '\n'           finish the line; it joins the history unless it is empty
+ *                  or the same as the newest entry
+ *   Ctrl+C         abandon the line ("^C" is shown)
+ *
+ * Any other byte is ignored. Pure computation with no hardware access, also
+ * compiled into the host-side unit tests (tests/unit/test_line_editor.c).
+ */
+#ifndef AUREON_LIB_LINE_EDITOR_H
+#define AUREON_LIB_LINE_EDITOR_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define LINE_EDITOR_MAX     120 /* characters in a line */
+#define LINE_EDITOR_HISTORY 16  /* lines remembered */
+
+enum line_editor_result {
+    LINE_EDITOR_EDITING,   /* the line is not finished */
+    LINE_EDITOR_DONE,      /* Enter: line_editor_line() is the line */
+    LINE_EDITOR_CANCELLED, /* Ctrl+C */
+};
+
+struct line_editor {
+    char line[LINE_EDITOR_MAX + 1]; /* always NUL-terminated */
+    size_t length;
+    size_t cursor; /* 0 .. length */
+    /* A ring of past lines: the newest is at history_next - 1. */
+    char history[LINE_EDITOR_HISTORY][LINE_EDITOR_MAX + 1];
+    size_t history_count;
+    size_t history_next;
+    /* 0 while editing a new line; k while showing the k-th newest entry. */
+    size_t browsing;
+    /* The new line, kept while browsing the history. */
+    char draft[LINE_EDITOR_MAX + 1];
+    void (*putc)(void *context, char c);
+    void *context;
+};
+
+/* Set up an editor with empty history, writing through `putc`. */
+void line_editor_init(struct line_editor *editor, void (*putc)(void *context, char c),
+                      void *context);
+
+/* Start a new, empty line. The history is kept. */
+void line_editor_start(struct line_editor *editor);
+
+/* Handle one key, as described above. */
+enum line_editor_result line_editor_key(struct line_editor *editor, uint8_t key);
+
+/* The line as it stands: after LINE_EDITOR_DONE, the finished line. */
+const char *line_editor_line(const struct line_editor *editor);
+
+#endif /* AUREON_LIB_LINE_EDITOR_H */

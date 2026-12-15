@@ -1,0 +1,227 @@
+/*
+ * lib/line_editor.c - Editing one line of input, with history. See
+ * line_editor.h.
+ *
+ * The terminal's cursor always matches `cursor`, and the terminal shows the
+ * line's characters with blanks after them. Every change keeps that true by
+ * redrawing from the change to the end of the line and moving back.
+ */
+#include "lib/line_editor.h"
+
+#include "lib/key_codes.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define CHAR_CTRL_A 0x01
+#define CHAR_CTRL_C 0x03
+#define CHAR_CTRL_E 0x05
+
+static void put(struct line_editor *editor, char c)
+{
+    editor->putc(editor->context, c);
+}
+
+static void put_repeated(struct line_editor *editor, char c, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        put(editor, c);
+    }
+}
+
+/* Print the line from the cursor to its end, then `blanks` spaces (over
+ * characters that are gone), and move the terminal cursor back. */
+static void redraw_tail(struct line_editor *editor, size_t blanks)
+{
+    for (size_t i = editor->cursor; i < editor->length; i++) {
+        put(editor, editor->line[i]);
+    }
+    put_repeated(editor, ' ', blanks);
+    put_repeated(editor, '\b', editor->length - editor->cursor + blanks);
+}
+
+static void copy_line(char *to, const char *from)
+{
+    size_t i = 0;
+    for (; from[i] != '\0' && i < LINE_EDITOR_MAX; i++) {
+        to[i] = from[i];
+    }
+    to[i] = '\0';
+}
+
+static size_t line_length(const char *line)
+{
+    size_t length = 0;
+    while (line[length] != '\0') {
+        length++;
+    }
+    return length;
+}
+
+void line_editor_init(struct line_editor *editor, void (*putc)(void *context, char c),
+                      void *context)
+{
+    *editor = (struct line_editor){.putc = putc, .context = context};
+}
+
+void line_editor_start(struct line_editor *editor)
+{
+    editor->line[0] = '\0';
+    editor->length = 0;
+    editor->cursor = 0;
+    editor->browsing = 0;
+}
+
+const char *line_editor_line(const struct line_editor *editor)
+{
+    return editor->line;
+}
+
+/* The k-th newest history entry, 1 <= k <= history_count. */
+static const char *history_entry(const struct line_editor *editor, size_t k)
+{
+    return editor->history[(editor->history_next + LINE_EDITOR_HISTORY - k) % LINE_EDITOR_HISTORY];
+}
+
+/* Show `text` instead of the current line, with the cursor at its end. */
+static void replace_line(struct line_editor *editor, const char *text)
+{
+    const size_t old_length = editor->length;
+    put_repeated(editor, '\b', editor->cursor);
+    copy_line(editor->line, text);
+    editor->length = line_length(editor->line);
+    for (size_t i = 0; i < editor->length; i++) {
+        put(editor, editor->line[i]);
+    }
+    editor->cursor = editor->length;
+    /* Blank what is left of a longer old line, and come back. */
+    const size_t blanks = old_length > editor->length ? old_length - editor->length : 0;
+    put_repeated(editor, ' ', blanks);
+    put_repeated(editor, '\b', blanks);
+}
+
+static void insert(struct line_editor *editor, char c)
+{
+    if (editor->length == LINE_EDITOR_MAX) {
+        return;
+    }
+    for (size_t i = editor->length; i > editor->cursor; i--) {
+        editor->line[i] = editor->line[i - 1];
+    }
+    editor->line[editor->cursor] = c;
+    editor->line[++editor->length] = '\0';
+    put(editor, c);
+    editor->cursor++;
+    redraw_tail(editor, 0);
+}
+
+/* Remove the character at the cursor and redraw from there. */
+static void delete_at_cursor(struct line_editor *editor)
+{
+    for (size_t i = editor->cursor; i < editor->length; i++) {
+        editor->line[i] = editor->line[i + 1]; /* the NUL moves down too */
+    }
+    editor->length--;
+    redraw_tail(editor, 1);
+}
+
+static void move_to_end(struct line_editor *editor)
+{
+    while (editor->cursor < editor->length) {
+        put(editor, editor->line[editor->cursor++]);
+    }
+}
+
+static void remember(struct line_editor *editor)
+{
+    if (editor->length == 0) {
+        return;
+    }
+    if (editor->history_count > 0) {
+        const char *newest = history_entry(editor, 1);
+        size_t i = 0;
+        while (newest[i] != '\0' && newest[i] == editor->line[i]) {
+            i++;
+        }
+        if (newest[i] == editor->line[i]) {
+            return; /* the same as the newest entry */
+        }
+    }
+    copy_line(editor->history[editor->history_next], editor->line);
+    editor->history_next = (editor->history_next + 1) % LINE_EDITOR_HISTORY;
+    if (editor->history_count < LINE_EDITOR_HISTORY) {
+        editor->history_count++;
+    }
+}
+
+enum line_editor_result line_editor_key(struct line_editor *editor, uint8_t key)
+{
+    switch (key) {
+    case '\n':
+        move_to_end(editor);
+        put(editor, '\n');
+        remember(editor);
+        return LINE_EDITOR_DONE;
+    case CHAR_CTRL_C:
+        move_to_end(editor);
+        put(editor, '^');
+        put(editor, 'C');
+        put(editor, '\n');
+        return LINE_EDITOR_CANCELLED;
+    case '\b':
+        if (editor->cursor > 0) {
+            put(editor, '\b');
+            editor->cursor--;
+            delete_at_cursor(editor);
+        }
+        break;
+    case KEY_CODE_DELETE:
+        if (editor->cursor < editor->length) {
+            delete_at_cursor(editor);
+        }
+        break;
+    case KEY_CODE_LEFT:
+        if (editor->cursor > 0) {
+            put(editor, '\b');
+            editor->cursor--;
+        }
+        break;
+    case KEY_CODE_RIGHT:
+        if (editor->cursor < editor->length) {
+            put(editor, editor->line[editor->cursor++]);
+        }
+        break;
+    case KEY_CODE_HOME:
+    case CHAR_CTRL_A:
+        put_repeated(editor, '\b', editor->cursor);
+        editor->cursor = 0;
+        break;
+    case KEY_CODE_END:
+    case CHAR_CTRL_E:
+        move_to_end(editor);
+        break;
+    case KEY_CODE_UP:
+        if (editor->browsing < editor->history_count) {
+            if (editor->browsing == 0) {
+                copy_line(editor->draft, editor->line);
+            }
+            editor->browsing++;
+            replace_line(editor, history_entry(editor, editor->browsing));
+        }
+        break;
+    case KEY_CODE_DOWN:
+        if (editor->browsing > 0) {
+            editor->browsing--;
+            replace_line(editor, editor->browsing == 0
+                                     ? editor->draft
+                                     : history_entry(editor, editor->browsing));
+        }
+        break;
+    default:
+        if (key >= ' ' && key <= '~') {
+            insert(editor, (char)key);
+        }
+        break;
+    }
+    return LINE_EDITOR_EDITING;
+}
