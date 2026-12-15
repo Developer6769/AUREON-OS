@@ -149,3 +149,12 @@ void kheap_self_test(void)
     uart16550_write(number);
     uart16550_write(" KiB kept\n");
 }
+
+struct kheap_stats kheap_stats(void)
+{
+    return (struct kheap_stats){
+        .chunk_bytes = kernel_heap.chunk_bytes,
+        .used_bytes = kernel_heap.used_bytes,
+        .allocation_count = kernel_heap.allocation_count,
+    };
+}

@@ -192,6 +192,11 @@ void pmm_free_page(uint64_t physical_address)
     }
 }
 
+uint64_t pmm_tracked_page_count(void)
+{
+    return bitmap.page_count;
+}
+
 uint64_t pmm_free_page_count(void)
 {
     return bitmap.free_count;

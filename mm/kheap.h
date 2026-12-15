@@ -28,6 +28,15 @@ void *kzalloc(size_t size);
  * pointer that is not a live allocation or on a corrupted block header. */
 void kfree(void *pointer);
 
+struct kheap_stats {
+    size_t chunk_bytes;      /* memory the heap holds, from vmm_alloc_pages() */
+    size_t used_bytes;       /* in live allocations, block headers included */
+    size_t allocation_count; /* live allocations */
+};
+
+/* The heap's current size and use. */
+struct kheap_stats kheap_stats(void);
+
 /* Exercise the heap at boot and print a line on success; panics otherwise. */
 void kheap_self_test(void);
 
