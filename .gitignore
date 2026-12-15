@@ -12,4 +12,6 @@ iso_root/
 
 # Downloaded third-party dependencies (fetched by the build, not vendored)
 third_party/
+
+# Python bytecode from the integration tests
 __pycache__/
