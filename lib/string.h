@@ -27,4 +27,12 @@ void *memmove(void *dest, const void *src, size_t n);
  */
 int memcmp(const void *a, const void *b, size_t n);
 
+/* String helpers with the standard names and semantics, for kernel code. */
+
+/* Length of the NUL-terminated string s, not counting the NUL. */
+size_t strlen(const char *s);
+
+/* Compare two NUL-terminated strings as unsigned char, like memcmp. */
+int strcmp(const char *a, const char *b);
+
 #endif /* AUREON_LIB_STRING_H */
