@@ -6,8 +6,8 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/irq.h"
 #include "drivers/input/keyboard.h"
-#include "drivers/serial/uart16550.h"
 #include "drivers/timer/pit.h"
+#include "kernel/console.h"
 #include "kernel/version.h"
 #include "lib/args.h"
 #include "lib/format.h"
@@ -35,7 +35,7 @@ static void write_dec(uint64_t value)
 {
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
     format_dec_u64(number, sizeof number, value);
-    uart16550_write(number);
+    console_write(number);
 }
 
 /* Write `value` with exactly `digits` digits, padded with leading zeros. */
@@ -44,9 +44,9 @@ static void write_dec_padded(uint64_t value, unsigned int digits)
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
     const size_t length = format_dec_u64(number, sizeof number, value);
     for (size_t i = length; i < digits; i++) {
-        uart16550_putc('0');
+        console_putc('0');
     }
-    uart16550_write(number);
+    console_write(number);
 }
 
 static void command_help(size_t argc, char **argv);
@@ -55,18 +55,18 @@ static void command_echo(size_t argc, char **argv)
 {
     for (size_t i = 1; i < argc; i++) {
         if (i > 1) {
-            uart16550_putc(' ');
+            console_putc(' ');
         }
-        uart16550_write(argv[i]);
+        console_write(argv[i]);
     }
-    uart16550_putc('\n');
+    console_putc('\n');
 }
 
 static void command_version(size_t argc, char **argv)
 {
     (void)argc;
     (void)argv;
-    uart16550_write(AUREON_NAME " " AUREON_VERSION_STRING "\n");
+    console_write(AUREON_NAME " " AUREON_VERSION_STRING "\n");
 }
 
 static void command_uptime(size_t argc, char **argv)
@@ -77,13 +77,13 @@ static void command_uptime(size_t argc, char **argv)
     const uint64_t nanoseconds = ticks * pit_tick_length_ns();
     const uint64_t hundredths = nanoseconds / 10000000u;
 
-    uart16550_write("up ");
+    console_write("up ");
     write_dec(hundredths / 100);
-    uart16550_putc('.');
+    console_putc('.');
     write_dec_padded(hundredths % 100, 2);
-    uart16550_write(" s (");
+    console_write(" s (");
     write_dec(ticks);
-    uart16550_write(" timer ticks)\n");
+    console_write(" timer ticks)\n");
 }
 
 static void command_mem(size_t argc, char **argv)
@@ -93,33 +93,33 @@ static void command_mem(size_t argc, char **argv)
     const uint64_t page_kib = 4;
     const struct kheap_stats heap = kheap_stats();
 
-    uart16550_write("physical: ");
+    console_write("physical: ");
     write_dec(pmm_free_page_count() * page_kib);
-    uart16550_write(" KiB free of ");
+    console_write(" KiB free of ");
     write_dec(pmm_tracked_page_count() * page_kib);
-    uart16550_write(" KiB tracked\n");
-    uart16550_write("heap: ");
+    console_write(" KiB tracked\n");
+    console_write("heap: ");
     write_dec(heap.allocation_count);
-    uart16550_write(" allocations, ");
+    console_write(" allocations, ");
     write_dec(heap.used_bytes);
-    uart16550_write(" bytes used of ");
+    console_write(" bytes used of ");
     write_dec(heap.chunk_bytes / 1024);
-    uart16550_write(" KiB\n");
+    console_write(" KiB\n");
 }
 
 static void command_stats(size_t argc, char **argv)
 {
     (void)argc;
     (void)argv;
-    uart16550_write("timer ticks: ");
+    console_write("timer ticks: ");
     write_dec(pit_ticks());
-    uart16550_write("\nkey events: ");
+    console_write("\nkey events: ");
     write_dec(keyboard_event_count());
-    uart16550_write("\nkeys dropped: ");
+    console_write("\nkeys dropped: ");
     write_dec(keyboard_dropped_count());
-    uart16550_write("\nspurious IRQs: ");
+    console_write("\nspurious IRQs: ");
     write_dec(irq_spurious_count());
-    uart16550_putc('\n');
+    console_putc('\n');
 }
 
 static const struct command commands[] = {
@@ -142,20 +142,20 @@ static void command_help(size_t argc, char **argv)
     (void)argv;
     for (size_t i = 0; i < COMMAND_COUNT; i++) {
         size_t width = 2;
-        uart16550_write("  ");
-        uart16550_write(commands[i].name);
+        console_write("  ");
+        console_write(commands[i].name);
         width += strlen(commands[i].name);
         if (commands[i].usage[0] != '\0') {
-            uart16550_putc(' ');
-            uart16550_write(commands[i].usage);
+            console_putc(' ');
+            console_write(commands[i].usage);
             width += 1 + strlen(commands[i].usage);
         }
         do {
-            uart16550_putc(' ');
+            console_putc(' ');
             width++;
         } while (width < HELP_COLUMN);
-        uart16550_write(commands[i].summary);
-        uart16550_putc('\n');
+        console_write(commands[i].summary);
+        console_putc('\n');
     }
 }
 
@@ -176,9 +176,9 @@ void shell_execute(char *line)
 
     const enum args_result result = args_split(line, argv, SHELL_ARGS_MAX + 1, &argc);
     if (result != ARGS_OK) {
-        uart16550_write("error: ");
-        uart16550_write(args_result_name(result));
-        uart16550_putc('\n');
+        console_write("error: ");
+        console_write(args_result_name(result));
+        console_putc('\n');
         return;
     }
     if (argc == 0) {
@@ -186,14 +186,14 @@ void shell_execute(char *line)
     }
     const struct command *command = find_command(argv[0]);
     if (command == NULL) {
-        uart16550_write("unknown command: ");
-        uart16550_write(argv[0]);
-        uart16550_write(" (type 'help' for a list)\n");
+        console_write("unknown command: ");
+        console_write(argv[0]);
+        console_write(" (type 'help' for a list)\n");
         return;
     }
     if (argc - 1 > command->max_args) {
-        uart16550_write(command->name);
-        uart16550_write(": too many arguments\n");
+        console_write(command->name);
+        console_write(": too many arguments\n");
         return;
     }
     command->run(argc, argv);
@@ -226,22 +226,22 @@ static bool read_line(char *line)
     for (;;) {
         const char c = wait_for_char();
         if (c == '\n') {
-            uart16550_putc('\n');
+            console_putc('\n');
             line[length] = '\0';
             return true;
         }
         if (c == CHAR_CTRL_C) {
-            uart16550_write("^C\n");
+            console_write("^C\n");
             return false;
         }
         if (c == '\b') {
             if (length > 0) {
                 length--;
-                uart16550_write("\b \b"); /* erase it on the terminal */
+                console_write("\b \b"); /* erase it on the terminal */
             }
         } else if (c >= ' ' && c <= '~' && length < SHELL_LINE_MAX) {
             line[length++] = c;
-            uart16550_putc(c);
+            console_putc(c);
         }
     }
 }
@@ -250,9 +250,9 @@ void shell_run(void)
 {
     char line[SHELL_LINE_MAX + 1];
 
-    uart16550_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
+    console_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
     for (;;) {
-        uart16550_write(PROMPT);
+        console_write(PROMPT);
         if (read_line(line)) {
             shell_execute(line);
         }
