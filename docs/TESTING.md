@@ -46,6 +46,7 @@ that is pure computation, with no hardware access.
 | `test_page_table` | `mm/page_table.c` | Map and translate; tables shared between neighbouring pages; rejected arguments allocate nothing; unmap; running out of table memory halfway; user bit propagated to shared tables; translation through 2 MiB and 1 GiB pages (ignoring the PAT bit) and refusal to map inside them. Runs on simulated physical memory at 0x40000000, so a physical/virtual mix-up aborts under ASan |
 | `test_heap` | `mm/heap.c` | Alignment and block placement; merging in all 6 orders of freeing three neighbours; bad pointers, corrupted headers and double frees (also of a block merged into the one before it) changing nothing; growth, chunk release and a failing grow; overflowing sizes; a 20000-step random run with fill patterns verified before every free. `heap_check()` runs after every operation |
 | `test_va_range` | `mm/va_range.c` | Rejected areas; first-fit allocation to exhaustion; frees merging with the range before, after and both; reuse of freed space; double frees, overlaps and out-of-area frees changing nothing; a full free list refusing a new hole but allowing merges; a long mixed sequence. The free list's invariants are checked after every operation |
+| `test_pit_divisor` | `drivers/timer/pit_divisor.h` | Divisors for 100 Hz, 1 kHz and the fastest rates; refusal of 0 Hz, of rates too slow for 16 bits and faster than the input clock; round-to-nearest for every rate from 19 Hz to 20 kHz; tick lengths in nanoseconds; 65536 written as 0 |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
 
 The framework was validated by introducing a wrong expectation and
@@ -72,7 +73,8 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [boot] command line: ""
    [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
    [tss] loaded: tr=0x28 type=busy
-   [idt] loaded: 32 exception gates, limit=0x0fff
+   [idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff
+   [pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked
    [idt] self-test: int3 handled, execution resumed, registers preserved
    [boot] HHDM offset 0x<16 hex digits>
    [memmap] <n> regions, usable <n> KiB
@@ -86,6 +88,9 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
    [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
    [pmm] reclaimed <n> KiB of bootloader memory from <n> regions, free <n> KiB
+   [lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
+   [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
+   [pit] self-test: 10 ticks received with interrupts enabled
    [boot] early initialization complete, halting
    ```
    The name and version are read from `kernel/version.h`, so the test never
@@ -146,14 +151,17 @@ Each image is booted with `boot_test.py --case <case>`.
 | `heap-bad-free` | `kfree` a stack address | No exception; `[panic] KERNEL PANIC: kfree: not a heap pointer` |
 | `heap-overflow` | write 40 bytes into a 32-byte block, then `kfree` the block after it | No exception; `[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)` |
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
+| `irq-unhandled` | `int $0x21`, the vector of IRQ 1, which has no handler | No exception; `[irq] unexpected IRQ 0x01 (vector 0x21) at rip=...`, then `[panic] KERNEL PANIC: unhandled IRQ` |
 
-For every case the test expects the normal boot lines up to the bootloader
-memory reclaim, the command line echo `selftest=<case>`, the line
+For every case the test expects the normal boot lines up to the timer
+self-test, the command line echo `selftest=<case>`, the line
 `[selftest] triggering <case>`, then the case's report and panic line
 (`[panic] KERNEL PANIC: unhandled CPU exception` for the CPU faults),
 `[panic] system halted`, and finally that the VM stays halted. The double fault case is reported only
 because its IDT gate switches to the dedicated IST1 stack; without it the
-CPU would triple fault and QEMU would exit, failing the test.
+CPU would triple fault and QEMU would exit, failing the test. Each case
+disables interrupts before it triggers its failure, so a timer tick cannot
+change the report: one arriving on a nearly full stack would fault first.
 
 All cases run even if one fails, and the target fails if any did. An
 unknown `selftest=` value panics rather than booting normally, so a typo in
