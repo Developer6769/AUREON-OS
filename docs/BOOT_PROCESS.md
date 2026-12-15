@@ -182,9 +182,8 @@ Each segment is page-aligned, so no page is both writable and executable.
     trigger that failure on purpose (`kernel/selftest.c`); it must end in
     the case's report and a panic. An unknown case also panics.
 14. Print the completion line. With a keyboard, start the shell (see
-    [SHELL.md](SHELL.md));
-    without one, idle. Either way the CPU sleeps with `sti; hlt` between
-    interrupts, and the timer keeps ticking.
+    [SHELL.md](SHELL.md)); without one, idle. Either way the CPU sleeps
+    with `sti; hlt` between interrupts, and the timer keeps ticking.
 
 A *panic* (`kernel/panic.c`) prints `[panic] KERNEL PANIC: <reason>` and
 `[panic] system halted`, then halts the CPU for good.

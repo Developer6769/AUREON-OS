@@ -402,8 +402,8 @@ Every other line stays masked.
   through the PIT, the PIC, the LAPIC, the IDT gate, the stub and the
   dispatcher. Without the end of interrupt the PIC delivers only the first
   tick; removing it on purpose made the self-test panic.
-- **A second device.** The boot test types a line on the virtual keyboard
-  and expects it echoed back, which needs IRQ 1 delivered and acknowledged
+- **A second device.** The boot test types a shell session on the virtual
+  keyboard and checks the output, which needs IRQ 1 delivered and acknowledged
   once per byte while the timer keeps interrupting too.
 - **The unhandled path.** The `irq-unhandled` self-test case raises vector
   `0x23` (IRQ 3, which has no handler) with `INT`, and must end in:
