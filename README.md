@@ -45,10 +45,13 @@ firmware and Limine into its own C kernel, which:
   APIC in virtual wire mode, starts a 100 Hz timer and checks, with
   interrupts enabled, that it ticks;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a small shell (`help`, `echo`, `version`, `uptime`, `mem`,
-  `stats`) with line editing, history and Tab completion, sleeping between
-  keys. From the framebuffer's setup on, all output appears on screen as
-  well as on the serial port, exception reports and panics in red.
+  done starts a shell of 14 commands (`help`, `echo`, `version`, `uptime`,
+  `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
+  `reboot`, `shutdown`) with line editing, history, Tab completion and
+  PageUp/PageDown scrollback, sleeping between keys. From the
+  framebuffer's setup on, all output appears on screen as well as on the
+  serial port: under a title bar with a live clock, message tags in blue,
+  the prompt in green, exception reports and panics in red.
 
 Serial output from QEMU:
 
@@ -97,7 +100,9 @@ up 8.61 s (861 timer ticks)
 This is verified automatically on every push: CI runs host-side unit tests,
 builds the kernel and boots it in QEMU, typing a session of shell commands on
 its virtual keyboard and checking their output, both on serial and on
-screen (read back from a screenshot). It also boots it seventeen more
+screen (read back from a screenshot, title bar included). It types
+`shutdown` and `reboot` in two more boots and checks that QEMU exits. It
+also boots it seventeen more
 times with `selftest=<case>` on the command line, which makes the kernel
 deliberately trigger a divide error, invalid opcode, general protection
 fault, page fault, double fault, a double free of a physical page, a write
@@ -143,6 +148,7 @@ make          # build build/aureon-os.iso (fetches Limine on first run)
 make run      # boot in QEMU; serial output appears in the terminal (Ctrl-A X quits)
 make run-gui  # the same, with a window: type there to use the shell
 make test     # boot in QEMU and verify the expected serial output
+make test-power   # boot, type shutdown or reboot, verify QEMU exits
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 ```
 
