@@ -61,8 +61,10 @@ KERNEL_SRCS := \
 	arch/x86_64/idt.c \
 	arch/x86_64/pic.c \
 	arch/x86_64/irq.c \
+	arch/x86_64/lapic.c \
 	arch/x86_64/exceptions.c \
 	drivers/serial/uart16550.c \
+	drivers/timer/pit.c \
 	mm/memmap.c \
 	mm/page_bitmap.c \
 	mm/pmm.c \

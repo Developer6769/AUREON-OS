@@ -199,6 +199,13 @@ def expected_lines(case: str) -> list[str]:
         # tables), so something must be reclaimed.
         r"\[pmm\] reclaimed [1-9][0-9]* KiB of bootloader memory from [1-9][0-9]* regions, "
         r"free [1-9][0-9]* KiB",
+        # The LAPIC's registers are at the architectural default address;
+        # the first MMIO mapping sits right above one guard page.
+        lit("[lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, "
+            "virtual wire mode: LINT0 ExtINT, LINT1 NMI"),
+        # 1193182 Hz / 100 = 11931.82, rounded to 11932; 11932 / 1193182 s.
+        lit("[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked"),
+        lit("[pit] self-test: 10 ticks received with interrupts enabled"),
     ]
     if case == "normal":
         return [*common, lit("[boot] early initialization complete, halting")]
