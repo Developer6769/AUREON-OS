@@ -100,6 +100,7 @@ UNIT_TEST_LINK_test_va_range := mm/va_range.c
 UNIT_TEST_LINK_test_heap := mm/heap.c
 UNIT_TEST_LINK_test_pit_divisor :=
 UNIT_TEST_LINK_test_scancode := drivers/input/scancode.c
+UNIT_TEST_LINK_test_ring_buffer :=
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
