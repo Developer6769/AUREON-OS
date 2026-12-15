@@ -51,6 +51,11 @@
  *   heap-overflow     write 40 bytes into a 32-byte block, over the header
  *                     of the block after it, then kfree that block -> kfree
  *                     panics on the corrupted header
+ *
+ * Interrupt cases:
+ *
+ *   irq-unhandled  raise IRQ 1's vector (0x21) with INT, with no handler
+ *                  registered -> irq_dispatch() reports it and panics
  */
 #ifndef AUREON_KERNEL_SELFTEST_H
 #define AUREON_KERNEL_SELFTEST_H

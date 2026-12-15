@@ -142,6 +142,10 @@ SELFTEST_CASES: dict[str, list[str]] = {
     "heap-double-free": [lit("[panic] KERNEL PANIC: kfree: double free")],
     "heap-bad-free": [lit("[panic] KERNEL PANIC: kfree: not a heap pointer")],
     "heap-overflow": [lit("[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)")],
+    "irq-unhandled": [
+        rf"\[irq\] unexpected IRQ 0x01 \(vector 0x21\) at rip={HEX64}",
+        lit("[panic] KERNEL PANIC: unhandled IRQ"),
+    ],
     "pmm-double-free": [
         lit("[panic] KERNEL PANIC: pmm_free_page: page is not in use "
             "(double free or untracked page)"),
