@@ -99,8 +99,7 @@ right away instead of deferring caused 5.
 
 `fb_console.c` draws each glyph at twice its size in a 12x18 pixel cell: 5
 glyph columns plus one blank, 7 glyph rows plus one blank above and below,
-each doubled. Text is light gray (`0xd0d0d0`) on black, or red for fatal
-errors (see below).
+each doubled, on black. The console picks the color (see below).
 
 The cursor is a bar in the blank row under the glyph, so it never covers a
 character. It moves after every character. While a wrap is pending the
@@ -116,6 +115,23 @@ back, since reads from video memory are slow on real hardware.
 through it: the boot log from the `[fb]` line on, the shell, exception
 reports and panics. Messages from before the framebuffer is mapped reach
 the serial port only. The serial log stays the complete record.
+
+## Colors
+
+The console chooses each character's color as it writes it; the serial
+output has no colors.
+
+| Color | Used for |
+|-------|----------|
+| Red `0xff5050` | Everything after `console_set_alert(true)`: exception reports and panics |
+| Green `0x60e080` | The shell's prompt, `aureon> `, also when Tab completion draws it again |
+| Blue `0x60b0ff` | The tag that starts a kernel message, such as `[pci]`: a `[` at the start of a line, through the next `]` (`lib/line_style.c`) |
+| Light gray `0xd0d0d0` | Everything else |
+
+The boot test checks the color of every character on screen against these
+rules. Drawing tags gray made the fault cases fail, whose last screen still
+shows the boot log; not coloring the redrawn prompt made the normal case
+fail. The rule for tags is unit-tested in `tests/unit/test_line_style.c`.
 
 ## Fatal errors on screen
 
