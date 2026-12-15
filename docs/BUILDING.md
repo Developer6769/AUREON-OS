@@ -93,10 +93,16 @@ To quit `make run`, press **Ctrl-A**, then **X**.
 ```
 AUREON OS 0.1.0-dev
 [boot] Limine base revision 6 accepted
-[boot] early initialization complete, halting
+[boot] early initialization complete
+[kbd] echoing typed lines; Enter ends a line
 ```
 
 Firmware and bootloader messages may appear before these lines.
+
+The kernel then echoes each line typed on the PS/2 keyboard as
+`[kbd] line: ...`. To type, use `make run-gui` and type into the QEMU
+window: with `make run` there is no window, and what you type in the
+terminal goes to the serial port, which the kernel does not read.
 
 ## Debugging with GDB
 
