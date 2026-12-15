@@ -118,7 +118,7 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    empty line, history with Up, and editing in the middle of a line, and
    prints enough to scroll the screen; [SHELL.md](SHELL.md) lists the
    steps. Lines are matched as a terminal shows them: a backspace moves the
-   cursor left and characters overwrite. Typing the session takes about 15
+   cursor left and characters overwrite. Typing the session takes about 17
    seconds, which is why the limit is 60.
 2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
    that is not itself the next expected line fails the test immediately.
