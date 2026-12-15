@@ -49,7 +49,7 @@ that is pure computation, with no hardware access.
 | `test_pit_divisor` | `drivers/timer/pit_divisor.h` | Divisors for 100 Hz, 1 kHz and the fastest rates; refusal of 0 Hz, of rates too slow for 16 bits and faster than the input clock; round-to-nearest for every rate from 19 Hz to 20 kHz; tick lengths in nanoseconds; 65536 written as 0 |
 | `test_scancode` | `drivers/input/scancode.c` | Make and break codes; every printable key with and without Shift; both Shifts; Caps Lock for letters only, inverted by Shift, toggled once while held; Ctrl+letter control characters and Alt; `0xe0` keys and their releases; Print Screen's fake Shift; the Pause sequence; controller replies ignored; every byte in every state under the sanitizers |
 | `test_font` | `drivers/video/font.c` | Every glyph row 5 characters of `#` and `.`; only the space blank; no two glyphs alike; bit order; the box drawn for characters outside printable ASCII; rows out of range |
-| `test_text_grid` | `drivers/video/text_grid.c` | Newlines and carriage returns; deferred wrap (a full-width line then a newline leaves no blank line); scrolling, also from a wrap on the last row; Backspace, also across a wrapped line; tabs, also at the edge; clearing; 20000 random characters. A screen built only from the draw and redraw requests must match the grid after every character |
+| `test_text_grid` | `drivers/video/text_grid.c` | Newlines and carriage returns; deferred wrap (a full-width line then a newline leaves no blank line); scrolling, also from a wrap on the last row; Backspace, also across a wrapped line; tabs, also at the edge; clearing; attributes kept by each cell, moved when scrolling, default in blank cells; 20000 random characters with the attribute changing now and then. A screen built only from the draw and redraw requests must match the grid, attributes included, after every character |
 | `test_args` | `lib/args.c` | Blank lines; spaces and tabs; quotes at the start, middle and end of arguments, adjacent, empty and holding a tab; unterminated quotes and too many arguments leaving no arguments; zero room. Each input is an exact-size heap copy, so reading past its end aborts |
 | `test_ring_buffer` | `lib/ring_buffer.h` | Empty queue; first-in first-out order; a full queue dropping and counting new bytes, keeping the old ones; counters wrapping past 2^32; interleaved puts and gets |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
@@ -123,12 +123,14 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
 3. **The kernel keeps running:** after the last line, the VM must still be
    running 2 seconds later. QEMU runs with `-no-reboot`, so a CPU reset,
    such as a triple fault, makes QEMU exit and the test fail.
-4. **The screen shows the same text** (normal boot only): the test takes a
+4. **The screen shows the same text** (every case): the test takes a
    `screendump` through the monitor and reads the text off it by matching
    every 12x18 cell exactly against the glyphs parsed from
    `drivers/video/font.c` (`tests/integration/screen_text.py`). It must
-   equal the serial output from the shell banner on, as the console lays it
-   out, with the cursor bar right after the last prompt. See
+   equal the end of the serial output from the `[fb]` line on, as the
+   console wraps and scrolls it, with the cursor bar right after the last
+   prompt (or at the start of the line after a panic). `[exception]` and
+   `[panic]` lines must be red and all other text light gray. See
    [FRAMEBUFFER.md](FRAMEBUFFER.md).
 
 Each run boots with a private, temporary copy of the OVMF variable store,
@@ -179,12 +181,14 @@ Each image is booted with `boot_test.py --case <case>`.
 | `heap-overflow` | write 40 bytes into a 32-byte block, then `kfree` the block after it | No exception; `[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)` |
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
 | `irq-unhandled` | `int $0x23`, the vector of IRQ 3, which has no handler | No exception; `[irq] unexpected IRQ 0x03 (vector 0x23) at rip=...`, then `[panic] KERNEL PANIC: unhandled IRQ` |
+| `fb-fault` | point the framebuffer at an unmapped address, then print | `#PF Page Fault (vector 0x0e)`, error `0x2`, raised while drawing; the report faults again while drawing, and the report of that fault goes to serial only (see [FRAMEBUFFER.md](FRAMEBUFFER.md)). The screen must show the log up to `[selftest] triggering fb-fault` and nothing after |
 
 For every case the test expects the normal boot lines up to the keyboard
 setup, the command line echo `selftest=<case>`, the line
 `[selftest] triggering <case>`, then the case's report and panic line
 (`[panic] KERNEL PANIC: unhandled CPU exception` for the CPU faults),
-`[panic] system halted`, and finally that the VM stays halted. The double fault case is reported only
+`[panic] system halted`, and finally that the VM stays halted and the
+screen shows the same report. The double fault case is reported only
 because its IDT gate switches to the dedicated IST1 stack; without it the
 CPU would triple fault and QEMU would exit, failing the test. Each case
 disables interrupts before it triggers its failure, so a timer tick cannot
