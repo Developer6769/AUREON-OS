@@ -27,4 +27,14 @@ static inline uint8_t inb(uint16_t port)
     return value;
 }
 
+/*
+ * Give a slow legacy device (such as the 8259 PIC) time to act on the last
+ * port write. Port 0x80 is the POST diagnostic port: writing to it has no
+ * effect, but the write itself takes about a microsecond on the ISA bus.
+ */
+static inline void io_wait(void)
+{
+    outb(0x80, 0);
+}
+
 #endif /* AUREON_ARCH_X86_64_IO_H */

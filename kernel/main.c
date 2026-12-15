@@ -16,6 +16,7 @@
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/gdt_descriptor.h"
 #include "arch/x86_64/idt.h"
+#include "arch/x86_64/pic.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/serial/uart16550.h"
 #include "kernel/cmdline.h"
@@ -212,6 +213,20 @@ static void init_idt(void)
         panic("IDTR does not point at the kernel IDT");
     }
     uart16550_write("[idt] loaded: 32 exception gates, limit=0x0fff\n");
+}
+
+/*
+ * Move the legacy PICs' IRQs off the exception vectors, with every line
+ * masked, and read the mask registers back: if the chips did not take the
+ * init sequence, a stray IRQ could later arrive as a fake CPU exception.
+ */
+static void init_pic(void)
+{
+    pic_init();
+    if (pic_read_masks() != 0xffff) {
+        panic("the PICs did not accept their configuration");
+    }
+    uart16550_write("[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked\n");
 }
 
 /*
@@ -419,6 +434,7 @@ __attribute__((noreturn)) void kmain(void)
     init_gdt();
     init_tss();
     init_idt();
+    init_pic();
     idt_self_test();
     init_memory_info();
     pmm_self_test();
