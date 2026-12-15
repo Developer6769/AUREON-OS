@@ -86,6 +86,13 @@ void line_editor_set_prompt_hook(struct line_editor *editor,
  */
 void line_editor_start(struct line_editor *editor, const char *prompt);
 
+/* How many lines the history holds (at most LINE_EDITOR_HISTORY). */
+size_t line_editor_history_count(const struct line_editor *editor);
+
+/* A past line: age 1 is the newest, history_count the oldest. NULL for any
+ * other age. */
+const char *line_editor_history(const struct line_editor *editor, size_t age);
+
 /* Handle one key, as described above. */
 enum line_editor_result line_editor_key(struct line_editor *editor, uint8_t key);
 

@@ -434,6 +434,33 @@ static void record_hook(void *context, bool prompt)
     hook_calls++;
 }
 
+static void test_history_access(void)
+{
+    struct fixture f;
+    setup(&f);
+    CHECK_EQ(line_editor_history_count(&f.editor), 0);
+    CHECK_EQ(line_editor_history(&f.editor, 1) == NULL, true);
+    type(&f, "one\n");
+    restart(&f);
+    type(&f, "two\n");
+    restart(&f);
+    CHECK_EQ(line_editor_history_count(&f.editor), 2);
+    CHECK_EQ(strcmp(line_editor_history(&f.editor, 1), "two"), 0);
+    CHECK_EQ(strcmp(line_editor_history(&f.editor, 2), "one"), 0);
+    CHECK_EQ(line_editor_history(&f.editor, 0) == NULL, true);
+    CHECK_EQ(line_editor_history(&f.editor, 3) == NULL, true);
+    /* Past the limit, the oldest are dropped. */
+    char text[16];
+    for (int i = 0; i < LINE_EDITOR_HISTORY + 3; i++) {
+        snprintf(text, sizeof text, "l%d\n", i);
+        type(&f, text);
+        restart(&f);
+    }
+    CHECK_EQ(line_editor_history_count(&f.editor), LINE_EDITOR_HISTORY);
+    snprintf(text, sizeof text, "l%d", LINE_EDITOR_HISTORY + 2);
+    CHECK_EQ(strcmp(line_editor_history(&f.editor, 1), text), 0);
+    CHECK_EQ(strcmp(line_editor_history(&f.editor, LINE_EDITOR_HISTORY), "l3"), 0);
+}
 static void test_prompt_hook(void)
 {
     struct fixture f;
@@ -532,6 +559,7 @@ int main(void)
     test_completion();
     test_completion_at_the_length_limit();
     test_prompt_hook();
+    test_history_access();
     test_random_keys();
     UNIT_TEST_MAIN_END("line_editor");
 }

@@ -340,3 +340,16 @@ enum line_editor_result line_editor_key(struct line_editor *editor, uint8_t key)
     }
     return LINE_EDITOR_EDITING;
 }
+
+size_t line_editor_history_count(const struct line_editor *editor)
+{
+    return editor->history_count;
+}
+
+const char *line_editor_history(const struct line_editor *editor, size_t age)
+{
+    if (age == 0 || age > editor->history_count) {
+        return NULL;
+    }
+    return history_entry(editor, age);
+}
