@@ -44,7 +44,8 @@ firmware and Limine into its own C kernel, which:
 - moves the legacy PICs' interrupts off the exception vectors, puts the local
   APIC in virtual wire mode, starts a 100 Hz timer and checks, with
   interrupts enabled, that it ticks;
-- halts the CPU safely.
+- sets up the PS/2 keyboard on IRQ 1 and, once boot is done, echoes each
+  line typed on it, sleeping between keys.
 
 Serial output from QEMU:
 
@@ -75,11 +76,15 @@ AUREON OS 0.1.0-dev
 [lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
 [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
 [pit] self-test: 10 ticks received with interrupts enabled
-[boot] early initialization complete, halting
+[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
+[boot] early initialization complete
+[kbd] echoing typed lines; Enter ends a line
+[kbd] line: Hello, World!
 ```
 
 This is verified automatically on every push: CI runs host-side unit tests,
-builds the kernel and boots it in QEMU. It also boots it sixteen more times with
+builds the kernel and boots it in QEMU, typing a line on its virtual keyboard
+and checking it is echoed. It also boots it sixteen more times with
 `selftest=<case>` on the command line, which makes the kernel deliberately
 trigger a divide error, invalid opcode, general protection fault, page fault,
 double fault, a double free of a physical page, a write to its own code, a
@@ -96,7 +101,7 @@ handler, and checks each report and panic (see
 - Every CPU exception except the breakpoint is fatal: it is reported and the
   kernel panics.
 - Hardware interrupts come only through the legacy PICs (no I/O APIC yet),
-  and the timer is the only device that uses them; no keyboard yet.
+  used by the timer and the keyboard. The keyboard is PS/2 only, US layout.
 - The exception (IST) stacks get guard pages only once the kernel's page
   tables are in use; during early boot they are unguarded.
 - Serial output only (COM1, polled); no framebuffer output.
@@ -109,6 +114,7 @@ for the full setup.
 ```bash
 make          # build build/aureon-os.iso (fetches Limine on first run)
 make run      # boot in QEMU; serial output appears in the terminal (Ctrl-A X quits)
+make run-gui  # the same, with a window: type there to talk to the keyboard driver
 make test     # boot in QEMU and verify the expected serial output
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 ```
@@ -123,7 +129,8 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | `mm/` | Memory map, page bitmap, physical memory manager, page tables, virtual memory manager, kernel heap |
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `drivers/timer/` | 8254 PIT driver |
-| `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting) |
+| `drivers/input/` | i8042 PS/2 controller, keyboard driver, scancode decoder |
+| `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting, a ring buffer) |
 | `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
@@ -139,6 +146,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 - [Virtual memory](docs/VIRTUAL_MEMORY.md)
 - [Kernel heap](docs/HEAP.md)
 - [Timer](docs/TIMER.md)
+- [Keyboard](docs/KEYBOARD.md)
 - [Testing](docs/TESTING.md)
 
 ## Roadmap
@@ -150,7 +158,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.3 | Physical memory manager | **Done** (multi-page allocations deferred until needed) |
 | 0.4 | Virtual memory, paging | **Done** (kernel page tables, W^X, guarded stacks, kernel address allocator, MMIO mappings) |
 | 0.5 | Kernel heap | **Done** (`kmalloc`/`kzalloc`/`kfree` with corruption checks) |
-| 0.6 | Timer, framebuffer, keyboard, PCI | In progress (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer) |
+| 0.6 | Timer, framebuffer, keyboard, PCI | In progress (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard) |
 | 0.7 | Threads, scheduler, synchronization | Planned |
 | 0.8 | User mode, system calls | Planned |
 | 0.9 | VFS, initramfs | Planned |
