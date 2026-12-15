@@ -11,7 +11,10 @@
 #include "drivers/pci/pci.h"
 #include "drivers/rtc/rtc.h"
 #include "drivers/timer/pit.h"
+#include "drivers/video/fb_console.h"
+#include "drivers/video/framebuffer.h"
 #include "kernel/console.h"
+#include "kernel/power.h"
 #include "kernel/version.h"
 #include "lib/args.h"
 #include "lib/format.h"
@@ -155,6 +158,77 @@ static void command_date(size_t argc, char **argv)
     console_write(" (CMOS clock)\n");
 }
 
+/* The CPU's brand string, if it has one. */
+static bool read_brand(char brand[CPUID_BRAND_SIZE])
+{
+    if (cpuid(0x80000000u).eax < 0x80000004u) {
+        return false;
+    }
+    uint32_t registers[12];
+    for (uint32_t i = 0; i < 3; i++) {
+        const struct cpuid_result r = cpuid(0x80000002u + i);
+        registers[4 * i] = r.eax;
+        registers[4 * i + 1] = r.ebx;
+        registers[4 * i + 2] = r.ecx;
+        registers[4 * i + 3] = r.edx;
+    }
+    cpuid_brand(registers, brand);
+    return true;
+}
+
+static void command_about(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    console_write(AUREON_NAME " " AUREON_VERSION_STRING ", a 64-bit hobby operating system\n");
+    console_write("  kernel   C17 and NASM, booted by Limine through UEFI\n");
+    char brand[CPUID_BRAND_SIZE];
+    if (read_brand(brand)) {
+        console_write("  cpu      ");
+        console_write(brand);
+        console_putc('\n');
+    }
+    console_write("  memory   ");
+    write_dec(pmm_tracked_page_count() * 4 / 1024);
+    console_write(" MiB tracked, ");
+    write_dec(pmm_free_page_count() * 4 / 1024);
+    console_write(" MiB free\n");
+    const struct framebuffer_info *fb = framebuffer_get();
+    if (fb != NULL && fb_console_ready()) {
+        console_write("  screen   ");
+        write_dec(fb->width);
+        console_putc('x');
+        write_dec(fb->height);
+        console_write(", text console of ");
+        write_dec(fb_console_columns());
+        console_putc('x');
+        write_dec(fb_console_rows());
+        console_write(" cells\n");
+    }
+    console_write("  devices  ");
+    write_dec(pci_function_count());
+    console_write(" PCI functions\n");
+    console_write("  uptime   ");
+    write_dec(pit_ticks() * pit_tick_length_ns() / 1000000000u);
+    console_write(" s\n");
+}
+
+static void command_shutdown(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    console_write("[power] powering off\n");
+    power_off();
+}
+
+static void command_reboot(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    console_write("[power] restarting\n");
+    power_restart();
+}
+
 static void command_cpu(size_t argc, char **argv)
 {
     (void)argc;
@@ -166,17 +240,8 @@ static void command_cpu(size_t argc, char **argv)
     console_write(vendor);
     console_putc('\n');
 
-    if (cpuid(0x80000000u).eax >= 0x80000004u) {
-        uint32_t registers[12];
-        for (uint32_t i = 0; i < 3; i++) {
-            const struct cpuid_result r = cpuid(0x80000002u + i);
-            registers[4 * i] = r.eax;
-            registers[4 * i + 1] = r.ebx;
-            registers[4 * i + 2] = r.ecx;
-            registers[4 * i + 3] = r.edx;
-        }
-        char brand[CPUID_BRAND_SIZE];
-        cpuid_brand(registers, brand);
+    char brand[CPUID_BRAND_SIZE];
+    if (read_brand(brand)) {
         console_write("model     ");
         console_write(brand);
         console_putc('\n');
@@ -233,6 +298,9 @@ static const struct command commands[] = {
     {"date", "", "the date and time from the CMOS clock", 0, command_date},
     {"history", "", "the lines typed so far", 0, command_history},
     {"clear", "", "clear the screen", 0, command_clear},
+    {"about", "", "about this system", 0, command_about},
+    {"reboot", "", "restart the computer", 0, command_reboot},
+    {"shutdown", "", "power the computer off", 0, command_shutdown},
 };
 
 #define COMMAND_COUNT (sizeof commands / sizeof commands[0])

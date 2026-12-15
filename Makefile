@@ -57,6 +57,7 @@ KERNEL_SRCS := \
 	kernel/cmdline.c \
 	kernel/selftest.c \
 	kernel/shell.c \
+	kernel/power.c \
 	kernel/console.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
@@ -210,7 +211,7 @@ QEMU_FLAGS := \
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug test test-faults unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug test test-power test-faults unit-test check-format format clean distclean help
 
 all: iso
 
@@ -300,6 +301,11 @@ test: $(ISO_IMAGE)
 
 # Boot every fault-injection image. All cases run even if one fails; the
 # target fails if any did.
+# Boot normally, type shutdown or reboot, and expect QEMU to exit.
+test-power: $(ISO_IMAGE)
+	$(BOOT_TEST) --case shutdown --iso $(ISO_IMAGE)
+	$(BOOT_TEST) --case reboot --iso $(ISO_IMAGE)
+
 test-faults: $(SELFTEST_ISOS)
 	@failed=""; \
 	for case in $(SELFTEST_CASES); do \

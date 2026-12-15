@@ -139,7 +139,7 @@ and checks every line of output:
 | `echo "a  b"   c` | Quoting keeps two spaces; separators collapse |
 | `version`, `uptime`, `mem`, `stats` | Each output's format; no keys dropped |
 | `uptime now` | `uptime: too many arguments` |
-| `reboot` | The unknown-command message |
+| `launch` | The unknown-command message |
 | `echo "oops` | `error: unterminated quote` |
 | `version`, Ctrl+C | `^C`, and nothing runs |
 | Enter, then `echo done` | An empty line runs nothing |

@@ -62,6 +62,9 @@ jobs:
       - name: Boot test in QEMU
         run: make test
 
+      - name: Shutdown and reboot tests in QEMU
+        run: make test-power
+
       - name: Fault-injection tests in QEMU
         run: make test-faults
 
