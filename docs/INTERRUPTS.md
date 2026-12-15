@@ -360,7 +360,7 @@ Then it reads `LINT0`, `LINT1` and the enable bit back, and panics if the
 LAPIC did not take them:
 
 ```
-[lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
+[lapic] registers at 0x00000000fee00000 mapped at 0xffffd800003ea000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
 ```
 
 ### Dispatch (`arch/x86_64/irq.c`)
