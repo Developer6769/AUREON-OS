@@ -151,6 +151,15 @@ SELFTEST_CASES: dict[str, list[str]] = {
         rf"\[irq\] unexpected IRQ 0x03 \(vector 0x23\) at rip={HEX64}",
         lit("[panic] KERNEL PANIC: unhandled IRQ"),
     ],
+    # The '[' reaches serial before drawing it faults; then the report.
+    # Error 0x2: not present, write. The address depends on where the
+    # cursor was.
+    "fb-fault": [
+        lit("["),
+        lit("[exception] #PF Page Fault (vector 0x0e)"),
+        r"\[exception\] error=0x0000000000000002 cr2=0x00007000[0-9a-f]{8}",
+        EXCEPTION_PANIC,
+    ],
     "pmm-double-free": [
         lit("[panic] KERNEL PANIC: pmm_free_page: page is not in use "
             "(double free or untracked page)"),
@@ -566,7 +575,13 @@ def run(args: argparse.Namespace) -> int:
                     if line is not None:
                         captured.append(line)
                 pending = PROMPT if args.case == "normal" else ""
-                failure, screen_rows = check_screen(args.monitor, captured, pending)
+                on_screen = captured
+                if args.case == "fb-fault":
+                    # Drawing stopped working after this line: the screen
+                    # must show the log up to it and nothing after.
+                    last = captured.index("[selftest] triggering fb-fault")
+                    on_screen = captured[:last + 1]
+                failure, screen_rows = check_screen(args.monitor, on_screen, pending)
     finally:
         stop(process)
 

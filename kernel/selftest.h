@@ -56,6 +56,13 @@
  *
  *   irq-unhandled  raise IRQ 3's vector (0x23) with INT, with no handler
  *                  registered -> irq_dispatch() reports it and panics
+ *
+ * Console case:
+ *
+ *   fb-fault       point the framebuffer at an unmapped address, then print
+ *                  -> #PF, error 0x2, while drawing; the report faults again
+ *                  while drawing, and the report of that fault goes to
+ *                  serial only, followed by the panic
  */
 #ifndef AUREON_KERNEL_SELFTEST_H
 #define AUREON_KERNEL_SELFTEST_H
