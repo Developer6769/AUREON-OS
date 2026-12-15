@@ -29,7 +29,7 @@ blue fields, which is what UEFI's graphics output gives in practice, and
 reads the field positions from Limine instead of assuming an order. It
 turns Limine's address, which is in Limine's direct map, into a physical
 address and maps it with `vmm_map_mmio()` (see
-[VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)). Then it clears the screen to black.
+[VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)).
 
 It runs right after the virtual memory setup and before bootloader memory
 is reclaimed, because Limine's response lives in that memory. A machine
@@ -37,10 +37,44 @@ without a usable framebuffer still boots: the reason is logged and the shell
 uses the serial port only.
 
 ```
-[fb] 1280x800, 32 bpp: text console of 106x44 cells, 12x18 pixels each
+[fb] 1280x800, 32 bpp: text console of 104x41 cells, 12x18 pixels each, at (12, 36)
 ```
 
 1280x800 is the resolution OVMF picks under QEMU; the grid follows from it.
+
+## Layout
+
+The console fills the screen with a dark blue-gray background
+(`0x141822`) and draws:
+
+- **A title bar**, 28 pixels high (`FB_CONSOLE_TITLE_HEIGHT`), in
+  `0x222e44` with a 2-pixel blue accent line (`0x60b0ff`) along its bottom.
+  The OS's name and version are at its left; once the shell runs, the date
+  and time from the CMOS clock are at its right, redrawn each second while
+  the shell waits for a key. `fb_console_set_title()` sets either side.
+- **The text grid**, 8 pixels below the bar, with 12-pixel margins left,
+  right and below (`FB_CONSOLE_GAP`, `FB_CONSOLE_MARGIN`). The `[fb]` line
+  gives its top left pixel. At 1280x800 that leaves 104x41 cells.
+
+The title's characters use the grid's cells, so they line up with its
+columns: the boot test reads them back the same way as the grid.
+
+## Scrollback
+
+The text grid keeps the last 500 rows that scrolled off the top
+(`FB_CONSOLE_SCROLLBACK_ROWS`) in a ring. PageUp and PageDown move the view
+back and forward half a screen over them, stopping at the oldest row and at
+the bottom; no cursor is drawn while the view is moved back. The next
+character written returns the view to the bottom, and a clear empties the
+ring. The ring takes 104 KiB of heap at 1280x800; without the memory the
+console works without it.
+
+Unit tests (`test_scrollback`, `test_random_scrollback` in
+`tests/unit/test_text_grid.c`) check the ring, the clamping and that every
+view change is redrawn; keeping no rows caused 15 failures. The boot test
+presses PageUp twice, PageDown once and PageUp again mid-session and
+checks the screen against the serial log replayed with the same limits;
+with the keys doing nothing it fails.
 
 ## The font
 
@@ -192,7 +226,7 @@ boot (see [TESTING.md](TESTING.md)):
 3. The text must equal the end of the serial output from the `[fb]` line
    on, laid out as the console wraps and scrolls it. It must end with the
    shell prompt in a normal boot and with the panic in the fault cases. In
-   a normal boot the output scrolls well past the 44 rows, so the top of
+   a normal boot the output scrolls well past the 41 rows, so the top of
    the log must have gone off the screen.
 4. Exactly one cursor bar must be drawn: after the prompt, or at the start
    of the line after the panic.
