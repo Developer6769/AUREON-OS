@@ -86,6 +86,7 @@ KERNEL_SRCS := \
 	mm/kheap.c \
 	lib/args.c \
 	lib/line_editor.c \
+	lib/line_style.c \
 	lib/format.c \
 	lib/string.c
 
@@ -119,6 +120,7 @@ UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
 UNIT_TEST_LINK_test_line_editor := lib/line_editor.c
 UNIT_TEST_LINK_test_pci := drivers/pci/pci_class.c
+UNIT_TEST_LINK_test_line_style := lib/line_style.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
