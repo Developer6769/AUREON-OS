@@ -29,6 +29,13 @@ aureon> help
   mem             physical memory and heap use
   stats           interrupt and keyboard counters
   pci             list the PCI devices found at boot
+  cpu             the processor: vendor, model, features
+  date            the date and time from the CMOS clock
+  history         the lines typed so far
+  clear           clear the screen
+  about           about this system
+  reboot          restart the computer
+  shutdown        power the computer off
 aureon> echo "a  b"   c
 a  b c
 aureon> uptime
@@ -52,6 +59,13 @@ spurious IRQs: 0
 | `mem` | Free and tracked physical memory, and the heap's live allocations, bytes in use and size. "Tracked" includes the reserved holes below the top of RAM |
 | `stats` | Timer ticks, key events (presses and releases), keys dropped because the keyboard queue was full, spurious IRQs |
 | `pci` | The PCI functions found at boot: `bus:device.function vendor:device class` (see [PCI.md](PCI.md)) |
+| `cpu` | The CPU's vendor and brand string, family, model and stepping, and which well-known features it has (from CPUID; `arch/x86_64/cpuid_decode.c`, unit-tested) |
+| `date` | The date and time from the CMOS real-time clock, as `YYYY-MM-DD hh:mm:ss`. QEMU starts it at the host's time in UTC (`drivers/rtc/`, decoding unit-tested) |
+| `history` | The lines in the history, oldest first, numbered |
+| `clear` | Clears the screen and its scrollback; sends `ESC [2J ESC [H` to the serial port, which clears a terminal too |
+| `about` | The OS's name and version, CPU, memory, screen, PCI device count and uptime |
+| `reboot` | Restarts: the keyboard controller's reset line, then port 0xcf9, then a triple fault (`kernel/power.c`) |
+| `shutdown` | Powers off with the ACPI sleep-state-5 write that QEMU, Bochs and VirtualBox accept; on other machines it says it could not and halts |
 
 Commands that take no arguments refuse them (`uptime: too many arguments`);
 an unknown name gives `unknown command: <name> (type 'help' for a list)`.
@@ -69,6 +83,7 @@ an unknown name gives `unknown command: <name> (type 'help' for a list)`.
 | Enter | Runs the whole line, wherever the cursor is; an empty line runs nothing |
 | Ctrl+C | Abandons the line, printing `^C` |
 | Tab | Completes the command name: see below |
+| PageUp, PageDown | Move the screen's view half a screen back through earlier output, or forward; the next output returns it to the bottom. The last 500 rows that scrolled off are kept; `clear` empties them |
 
 Lines are at most 120 characters; more are ignored, as are other control
 characters. A line joins the history when Enter runs it, unless it is empty
@@ -82,12 +97,12 @@ line again. On an empty line it lists every command:
 
 ```
 aureon>
-help  echo  version  uptime  mem  stats  pci
+help  echo  version  uptime  mem  stats  pci  cpu  date  history  clear  about  reboot  shutdown
 aureon> upt
 ```
 
-The built-in names all start with different letters, so one letter is
-enough for each.
+Most names are unique from their first letter; `h` (help, history), `c`
+(cpu, clear) and `s` (stats, shutdown) need a second.
 
 The keyboard driver queues the editing keys as one-byte codes from 0x80 up
 (`lib/key_codes.h`), next to the ASCII characters (see

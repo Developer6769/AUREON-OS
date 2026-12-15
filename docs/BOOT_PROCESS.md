@@ -218,7 +218,7 @@ AUREON OS 0.1.0-dev
 [vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
 [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
 [heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
-[fb] 1280x800, 32 bpp: text console of 106x44 cells, 12x18 pixels each
+[fb] 1280x800, 32 bpp: text console of 104x41 cells, 12x18 pixels each, at (12, 36)
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
 [pmm] reclaimed 42408 KiB of bootloader memory from 8 regions, free 254916 KiB
 [lapic] registers at 0x00000000fee00000 mapped at 0xffffd800003ea000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
