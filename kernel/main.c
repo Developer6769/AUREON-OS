@@ -26,6 +26,7 @@
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
 #include "kernel/cmdline.h"
+#include "kernel/console.h"
 #include "kernel/panic.h"
 #include "kernel/selftest.h"
 #include "kernel/shell.h"
@@ -145,13 +146,13 @@ static const char *boot_cmdline(void)
  */
 static void log_cmdline(const char *cmdline)
 {
-    uart16550_write("[boot] command line: \"");
+    console_write("[boot] command line: \"");
     size_t i = 0;
     for (; i < CMDLINE_LOG_MAX_CHARS && cmdline[i] != '\0'; i++) {
         const char c = cmdline[i];
-        uart16550_putc(c >= ' ' && c <= '~' ? c : '?');
+        console_putc(c >= ' ' && c <= '~' ? c : '?');
     }
-    uart16550_write(cmdline[i] != '\0' ? "...\"\n" : "\"\n");
+    console_write(cmdline[i] != '\0' ? "...\"\n" : "\"\n");
 }
 
 /* Write " <name>=0x<selector>" to the serial port. */
@@ -160,10 +161,10 @@ static void log_selector(const char *name, uint16_t selector)
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
 
     format_hex_u64(hex, sizeof hex, selector, 2);
-    uart16550_write(" ");
-    uart16550_write(name);
-    uart16550_write("=");
-    uart16550_write(hex);
+    console_write(" ");
+    console_write(name);
+    console_write("=");
+    console_write(hex);
 }
 
 /*
@@ -181,14 +182,14 @@ static void init_gdt(void)
     const uint16_t gs = cpu_read_gs();
     const uint16_t ss = cpu_read_ss();
 
-    uart16550_write("[gdt] loaded:");
+    console_write("[gdt] loaded:");
     log_selector("cs", cs);
     log_selector("ds", ds);
     log_selector("es", es);
     log_selector("fs", fs);
     log_selector("gs", gs);
     log_selector("ss", ss);
-    uart16550_write("\n");
+    console_write("\n");
 
     const bool data_ok = ds == GDT_KERNEL_DATA_SELECTOR && es == GDT_KERNEL_DATA_SELECTOR &&
                          fs == GDT_KERNEL_DATA_SELECTOR && gs == GDT_KERNEL_DATA_SELECTOR &&
@@ -210,9 +211,9 @@ static void init_tss(void)
     const uint16_t tr = cpu_read_task_register();
     const bool busy = gdt_tss_descriptor_type() == GDT_SYSTEM_TYPE_TSS_BUSY;
 
-    uart16550_write("[tss] loaded:");
+    console_write("[tss] loaded:");
     log_selector("tr", tr);
-    uart16550_write(busy ? " type=busy\n" : " type=NOT-busy\n");
+    console_write(busy ? " type=busy\n" : " type=NOT-busy\n");
 
     if (tr != GDT_TSS_SELECTOR || !busy) {
         panic("the CPU did not accept the TSS");
@@ -226,7 +227,7 @@ static void init_idt(void)
     if (!idt_is_loaded()) {
         panic("IDTR does not point at the kernel IDT");
     }
-    uart16550_write("[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff\n");
+    console_write("[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff\n");
 }
 
 /*
@@ -240,7 +241,7 @@ static void init_pic(void)
     if (pic_read_masks() != 0xffff) {
         panic("the PICs did not accept their configuration");
     }
-    uart16550_write("[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked\n");
+    console_write("[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked\n");
 }
 
 /*
@@ -275,7 +276,7 @@ static void idt_self_test(void)
     if (r8_after != r8_marker || r11_after != r11_marker) {
         panic("IDT self-test: registers were not preserved across the exception");
     }
-    uart16550_write("[idt] self-test: int3 handled, execution resumed, registers preserved\n");
+    console_write("[idt] self-test: int3 handled, execution resumed, registers preserved\n");
 }
 
 /*
@@ -296,9 +297,9 @@ static void init_memory_info(void)
     }
 
     format_hex_u64(hex, sizeof hex, hhdm->offset, 16);
-    uart16550_write("[boot] HHDM offset ");
-    uart16550_write(hex);
-    uart16550_write("\n");
+    console_write("[boot] HHDM offset ");
+    console_write(hex);
+    console_write("\n");
 
     if (memmap_log(memmap) == 0) {
         panic("the memory map has no usable memory");
@@ -347,7 +348,7 @@ static void pmm_self_test(void)
     if (pmm_free_page_count() != free_before) {
         panic("PMM self-test: free count was not restored");
     }
-    uart16550_write("[pmm] self-test: 2 pages allocated, written, verified and freed\n");
+    console_write("[pmm] self-test: 2 pages allocated, written, verified and freed\n");
 }
 
 /* Pages per guarded IST stack: the same 16 KiB as the early-boot stacks. */
@@ -362,7 +363,7 @@ static void init_guarded_ist_stacks(void)
 {
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
 
-    uart16550_write("[tss] IST stacks moved to guarded mappings:");
+    console_write("[tss] IST stacks moved to guarded mappings:");
     for (unsigned int slot = 1; slot <= TSS_IST_STACK_COUNT; slot++) {
         const uint64_t top = vmm_map_stack(slot, IST_STACK_PAGES);
         tss_set_ist_stack(slot, top);
@@ -370,10 +371,10 @@ static void init_guarded_ist_stacks(void)
             panic("the TSS did not take the new IST stack");
         }
         format_hex_u64(hex, sizeof hex, top, 16);
-        uart16550_write(" ");
-        uart16550_write(hex);
+        console_write(" ");
+        console_write(hex);
     }
-    uart16550_write("\n");
+    console_write("\n");
 }
 
 /* Replace Limine's page tables with the kernel's own. */
@@ -404,35 +405,35 @@ static void init_framebuffer(void)
     const enum framebuffer_result result =
         framebuffer_init(response, hhdm_request.response->offset);
     if (result != FRAMEBUFFER_OK) {
-        uart16550_write("[fb] not available: ");
-        uart16550_write(framebuffer_result_name(result));
-        uart16550_write("\n");
+        console_write("[fb] not available: ");
+        console_write(framebuffer_result_name(result));
+        console_write("\n");
         return;
     }
     if (!fb_console_init()) {
-        uart16550_write("[fb] not available: too small for a text console\n");
+        console_write("[fb] not available: too small for a text console\n");
         return;
     }
     const struct framebuffer_info *fb = framebuffer_get();
-    uart16550_write("[fb] ");
+    console_write("[fb] ");
     format_dec_u64(number, sizeof number, fb->width);
-    uart16550_write(number);
-    uart16550_write("x");
+    console_write(number);
+    console_write("x");
     format_dec_u64(number, sizeof number, fb->height);
-    uart16550_write(number);
-    uart16550_write(", 32 bpp: text console of ");
+    console_write(number);
+    console_write(", 32 bpp: text console of ");
     format_dec_u64(number, sizeof number, fb_console_columns());
-    uart16550_write(number);
-    uart16550_write("x");
+    console_write(number);
+    console_write("x");
     format_dec_u64(number, sizeof number, fb_console_rows());
-    uart16550_write(number);
-    uart16550_write(" cells, ");
+    console_write(number);
+    console_write(" cells, ");
     format_dec_u64(number, sizeof number, fb_console_cell_width());
-    uart16550_write(number);
-    uart16550_write("x");
+    console_write(number);
+    console_write("x");
     format_dec_u64(number, sizeof number, fb_console_cell_height());
-    uart16550_write(number);
-    uart16550_write(" pixels each\n");
+    console_write(number);
+    console_write(" pixels each\n");
 }
 
 /*
@@ -444,13 +445,13 @@ static void init_lapic(void)
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
 
     lapic_init();
-    uart16550_write("[lapic] registers at ");
+    console_write("[lapic] registers at ");
     format_hex_u64(hex, sizeof hex, lapic_physical_base(), 16);
-    uart16550_write(hex);
-    uart16550_write(" mapped at ");
+    console_write(hex);
+    console_write(" mapped at ");
     format_hex_u64(hex, sizeof hex, lapic_virtual_base(), 16);
-    uart16550_write(hex);
-    uart16550_write(", virtual wire mode: LINT0 ExtINT, LINT1 NMI\n");
+    console_write(hex);
+    console_write(", virtual wire mode: LINT0 ExtINT, LINT1 NMI\n");
 }
 
 /* The timer rate: 100 Hz, a 10 ms tick. */
@@ -479,13 +480,13 @@ static void init_timer(void)
     if (pic_read_masks() != 0xfffe) {
         panic("IRQ 0 is not the only unmasked PIC line");
     }
-    uart16550_write("[pit] channel 0 at 100 Hz: divisor ");
+    console_write("[pit] channel 0 at 100 Hz: divisor ");
     format_dec_u64(number, sizeof number, pit_divisor());
-    uart16550_write(number);
-    uart16550_write(", tick ");
+    console_write(number);
+    console_write(", tick ");
     format_dec_u64(number, sizeof number, pit_tick_length_ns());
-    uart16550_write(number);
-    uart16550_write(" ns, IRQ 0 unmasked\n");
+    console_write(number);
+    console_write(" ns, IRQ 0 unmasked\n");
 
     cpu_enable_interrupts();
     if ((cpu_read_rflags() & CPU_RFLAGS_IF) == 0) {
@@ -510,7 +511,7 @@ static void timer_self_test(void)
         }
         cpu_pause();
     }
-    uart16550_write("[pit] self-test: 10 ticks received with interrupts enabled\n");
+    console_write("[pit] self-test: 10 ticks received with interrupts enabled\n");
 }
 
 /*
@@ -521,15 +522,15 @@ static bool init_keyboard(void)
 {
     const enum i8042_result result = keyboard_init();
     if (result != I8042_OK) {
-        uart16550_write("[kbd] not available: ");
-        uart16550_write(i8042_result_name(result));
-        uart16550_write("\n");
+        console_write("[kbd] not available: ");
+        console_write(i8042_result_name(result));
+        console_write("\n");
         return false;
     }
     if (pic_read_masks() != 0xfffc) {
         panic("IRQ 0 and 1 are not the only unmasked PIC lines");
     }
-    uart16550_write("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout\n");
+    console_write("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout\n");
     return true;
 }
 
@@ -557,12 +558,12 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     }
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
     format_hex_u64(hex, sizeof hex, VMM_BOOT_STACK_BOTTOM, 16);
-    uart16550_write("[vmm] running on the kernel stack ");
-    uart16550_write(hex);
+    console_write("[vmm] running on the kernel stack ");
+    console_write(hex);
     format_hex_u64(hex, sizeof hex, VMM_BOOT_STACK_TOP, 16);
-    uart16550_write("-");
-    uart16550_write(hex);
-    uart16550_write(", guard page below\n");
+    console_write("-");
+    console_write(hex);
+    console_write(", guard page below\n");
 
     /* Nothing uses Limine's memory any more: no response is read past here. */
     pmm_reclaim_bootloader_memory(memmap_request.response);
@@ -575,7 +576,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);
 
-    uart16550_write("[boot] early initialization complete\n");
+    console_write("[boot] early initialization complete\n");
     if (have_keyboard) {
         shell_run();
     }
@@ -594,12 +595,12 @@ __attribute__((noreturn)) void kmain(void)
      */
     uart16550_init();
 
-    uart16550_write("\n" AUREON_NAME " " AUREON_VERSION_STRING "\n");
+    console_write("\n" AUREON_NAME " " AUREON_VERSION_STRING "\n");
 
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
         panic("bootloader does not support Limine base revision " BASE_REVISION_STR);
     }
-    uart16550_write("[boot] Limine base revision " BASE_REVISION_STR " accepted\n");
+    console_write("[boot] Limine base revision " BASE_REVISION_STR " accepted\n");
 
     const char *cmdline = boot_cmdline();
     log_cmdline(cmdline);

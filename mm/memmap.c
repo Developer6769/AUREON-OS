@@ -3,7 +3,7 @@
  */
 #include "mm/memmap.h"
 
-#include "drivers/serial/uart16550.h"
+#include "kernel/console.h"
 #include "lib/format.h"
 
 #include <stddef.h>
@@ -42,8 +42,8 @@ static void write_dec(const char *label, uint64_t value)
     char text[FORMAT_DEC_U64_BUFFER_SIZE];
 
     format_dec_u64(text, sizeof text, value);
-    uart16550_write(label);
-    uart16550_write(text);
+    console_write(label);
+    console_write(text);
 }
 
 /* "[memmap] 0x<base>-0x<last byte> <size> KiB <type>" */
@@ -51,18 +51,18 @@ static void log_entry(const struct limine_memmap_entry *entry)
 {
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
 
-    uart16550_write("[memmap] ");
+    console_write("[memmap] ");
     format_hex_u64(hex, sizeof hex, entry->base, 16);
-    uart16550_write(hex);
-    uart16550_write("-");
+    console_write(hex);
+    console_write("-");
     /* The last byte, not one past it: a region ending at 2^64 cannot be
      * written as an exclusive bound. A zero length shows as base-1. */
     format_hex_u64(hex, sizeof hex, entry->base + entry->length - 1, 16);
-    uart16550_write(hex);
+    console_write(hex);
     write_dec(" ", entry->length / BYTES_PER_KIB);
-    uart16550_write(" KiB ");
-    uart16550_write(memmap_type_name(entry->type));
-    uart16550_write("\n");
+    console_write(" KiB ");
+    console_write(memmap_type_name(entry->type));
+    console_write("\n");
 }
 
 uint64_t memmap_log(const struct limine_memmap_response *map)
@@ -82,6 +82,6 @@ uint64_t memmap_log(const struct limine_memmap_response *map)
 
     write_dec("[memmap] ", map->entry_count);
     write_dec(" regions, usable ", usable_bytes / BYTES_PER_KIB);
-    uart16550_write(" KiB\n");
+    console_write(" KiB\n");
     return usable_bytes;
 }

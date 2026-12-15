@@ -5,7 +5,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
-#include "drivers/serial/uart16550.h"
+#include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
 #include "mm/pmm.h"
@@ -68,9 +68,9 @@ static uint64_t map_range(uint64_t virtual_start, uint64_t virtual_end, uint64_t
             continue;
         }
         if (result != PAGE_TABLE_OK) {
-            uart16550_write("[vmm] map failed: ");
-            uart16550_write(page_table_result_name(result));
-            uart16550_write("\n");
+            console_write("[vmm] map failed: ");
+            console_write(page_table_result_name(result));
+            console_write("\n");
             panic("vmm: could not build the kernel page tables");
         }
         pages++;
@@ -103,8 +103,8 @@ static void write_hex(const char *label, uint64_t value)
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
 
     format_hex_u64(hex, sizeof hex, value, 16);
-    uart16550_write(label);
-    uart16550_write(hex);
+    console_write(label);
+    console_write(hex);
 }
 
 static void write_dec(const char *label, uint64_t value)
@@ -112,8 +112,8 @@ static void write_dec(const char *label, uint64_t value)
     char text[FORMAT_DEC_U64_BUFFER_SIZE];
 
     format_dec_u64(text, sizeof text, value);
-    uart16550_write(label);
-    uart16550_write(text);
+    console_write(label);
+    console_write(text);
 }
 
 /*
@@ -132,10 +132,10 @@ static void check_same_translation(const struct page_table_context *current,
     }
     if (!page_table_translate(&kernel_space, virtual_address, &new_physical, NULL) ||
         new_physical != old_physical) {
-        uart16550_write("[vmm] not preserved: ");
-        uart16550_write(what);
+        console_write("[vmm] not preserved: ");
+        console_write(what);
         write_hex(" at ", virtual_address);
-        uart16550_write("\n");
+        console_write("\n");
         panic("vmm: the new page tables do not map what the kernel uses");
     }
 }
@@ -214,12 +214,12 @@ void vmm_init(const struct limine_memmap_response *map, uint64_t kernel_physical
     cpu_write_cr3(root);
 
     write_hex("[vmm] switched to kernel page tables, cr3=", cpu_read_cr3());
-    uart16550_write("\n");
+    console_write("\n");
     write_dec("[vmm] kernel image ", (addr(__kernel_end) - addr(__kernel_start)) / 1024);
-    uart16550_write(" KiB mapped W^X, HHDM ");
+    console_write(" KiB mapped W^X, HHDM ");
     write_dec("", hhdm_pages);
     write_dec(" pages, ", tables_used);
-    uart16550_write(no_execute ? " page tables, NX on\n" : " page tables, NX unsupported\n");
+    console_write(no_execute ? " page tables, NX on\n" : " page tables, NX unsupported\n");
 }
 
 enum page_table_result vmm_map_page(uint64_t virtual_address, uint64_t physical_address,
@@ -407,9 +407,9 @@ static void check_permissions(uint64_t address, uint64_t expected, const char *w
 
     if (!page_table_translate(&kernel_space, address, NULL, &flags) ||
         (flags & mask) != (expected & mask)) {
-        uart16550_write("[vmm] wrong permissions: ");
-        uart16550_write(what);
-        uart16550_write("\n");
+        console_write("[vmm] wrong permissions: ");
+        console_write(what);
+        console_write("\n");
         panic("VMM self-test: a kernel section has the wrong permissions");
     }
 }
@@ -469,9 +469,9 @@ static void alloc_self_test(void)
 
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
     format_hex_u64(hex, sizeof hex, first, 16);
-    uart16550_write("[vmm] allocator self-test: 3 pages at ");
-    uart16550_write(hex);
-    uart16550_write(" zeroed, guarded, written, freed and reused\n");
+    console_write("[vmm] allocator self-test: 3 pages at ");
+    console_write(hex);
+    console_write(" zeroed, guarded, written, freed and reused\n");
 }
 
 void vmm_self_test(void)
@@ -517,8 +517,8 @@ void vmm_self_test(void)
     }
     pmm_free_page(page);
 
-    uart16550_write("[vmm] self-test: CR3 in use, sections W^X, page mapped, written, "
-                    "read back and unmapped\n");
+    console_write("[vmm] self-test: CR3 in use, sections W^X, page mapped, written, "
+                  "read back and unmapped\n");
 
     alloc_self_test();
 }

@@ -2,10 +2,10 @@
  * kernel/panic.h - Unrecoverable error handling.
  *
  * panic() is the single exit path for errors the kernel cannot recover from.
- * It reports the reason on the serial console and stops the CPU. It never
- * returns, so callers need no error path after it. Callers with more detail
- * to report (such as an exception's register dump) print it first, then call
- * panic() with a short summary.
+ * It reports the reason on the console (serial, and in red on screen) and
+ * stops the CPU. It never returns, so callers need no error path after it.
+ * Callers with more detail to report (such as an exception's register dump)
+ * print it first, then call panic() with a short summary.
  */
 #ifndef AUREON_KERNEL_PANIC_H
 #define AUREON_KERNEL_PANIC_H
