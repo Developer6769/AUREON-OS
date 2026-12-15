@@ -168,7 +168,8 @@ Each segment is page-aligned, so no page is both writable and executable.
    load them into CR3, and test them. Then replace the early IST stacks
    with mapped ones that have guard pages. See
    [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md). Set up the kernel heap and
-   test it ([HEAP.md](HEAP.md)).
+   test it ([HEAP.md](HEAP.md)). Map the framebuffer and start the text
+   console on it ([FRAMEBUFFER.md](FRAMEBUFFER.md)).
 10. Map a 64 KiB kernel stack with an unmapped guard page below it, and
     continue on it in `kmain_on_kernel_stack()`.
 11. Free all bootloader-reclaimable memory. No Limine response is read
@@ -216,9 +217,10 @@ AUREON OS 0.1.0-dev
 [vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
 [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
 [heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
+[fb] 1280x800, 32 bpp: text console of 106x44 cells, 12x18 pixels each
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
 [pmm] reclaimed 42408 KiB of bootloader memory from 8 regions, free 254916 KiB
-[lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
+[lapic] registers at 0x00000000fee00000 mapped at 0xffffd800003ea000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
 [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
 [pit] self-test: 10 ticks received with interrupts enabled
 [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
@@ -250,5 +252,7 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `drivers/timer/pit.c` | 100 Hz timer tick |
 | `drivers/input/i8042.c`, `keyboard.c`, `scancode.c` | PS/2 controller, keyboard driver, scancode decoding |
 | `kernel/shell.c`, `lib/args.c` | The shell and its argument splitting |
+| `drivers/video/framebuffer.c`, `font.c`, `text_grid.c`, `fb_console.c` | Framebuffer, font, and the text console on screen |
+| `kernel/console.c` | The shell's output to serial and screen |
 | `drivers/serial/uart16550.c` | COM1 output |
 | `Makefile` | Builds the ELF and the ISO |
