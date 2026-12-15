@@ -142,6 +142,44 @@ static inline uint16_t cpu_read_task_register(void)
     return selector;
 }
 
+/* Allow maskable interrupts (STI). */
+static inline void cpu_enable_interrupts(void)
+{
+    __asm__ volatile("sti" : : : "memory");
+}
+
+/* Mask maskable interrupts (CLI). */
+static inline void cpu_disable_interrupts(void)
+{
+    __asm__ volatile("cli" : : : "memory");
+}
+
+#define CPU_RFLAGS_IF (1ull << 9) /* maskable interrupts enabled */
+
+static inline uint64_t cpu_read_rflags(void)
+{
+    uint64_t value;
+    __asm__ volatile("pushfq\n\t"
+                     "pop %0"
+                     : "=r"(value));
+    return value;
+}
+
+/* The time-stamp counter: counts at a constant rate since reset. */
+static inline uint64_t cpu_read_tsc(void)
+{
+    uint32_t low;
+    uint32_t high;
+    __asm__ volatile("rdtsc" : "=a"(low), "=d"(high));
+    return ((uint64_t)high << 32) | low;
+}
+
+/* Hint to the CPU that this is a spin-wait loop. */
+static inline void cpu_pause(void)
+{
+    __asm__ volatile("pause" : : : "memory");
+}
+
 /*
  * Stop this CPU permanently.
  *

@@ -59,6 +59,7 @@ KERNEL_SRCS := \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
 	arch/x86_64/idt.c \
+	arch/x86_64/pic.c \
 	arch/x86_64/exceptions.c \
 	drivers/serial/uart16550.c \
 	mm/memmap.c \
