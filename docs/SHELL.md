@@ -10,7 +10,7 @@ an environment for programs. The user-mode shell comes with Milestone 0.10.
 | Component | Status |
 |-----------|--------|
 | Argument splitting with quotes (`lib/args.c`) | **Implemented and unit-tested** |
-| Line editing and history (`lib/line_editor.c`) | **Implemented and unit-tested** |
+| Line editing, history and Tab completion (`lib/line_editor.c`) | **Implemented and unit-tested** |
 | Command table (`kernel/shell.c`) | **Implemented and verified by a typed session in QEMU** |
 
 ## Using it
