@@ -4,9 +4,12 @@
 #include "kernel/shell.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/cpuid.h"
+#include "arch/x86_64/cpuid_decode.h"
 #include "arch/x86_64/irq.h"
 #include "drivers/input/keyboard.h"
 #include "drivers/pci/pci.h"
+#include "drivers/rtc/rtc.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
 #include "kernel/version.h"
@@ -48,6 +51,9 @@ static void write_dec_padded(uint64_t value, unsigned int digits)
     }
     console_write(number);
 }
+
+/* Kept for the whole session, so the history lasts. */
+static struct line_editor editor;
 
 static void command_help(size_t argc, char **argv);
 
@@ -134,6 +140,87 @@ static void command_pci(size_t argc, char **argv)
     }
 }
 
+static void command_date(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    struct rtc_date date;
+    if (rtc_read(&date) != 0) {
+        console_write("the clock holds no valid date\n");
+        return;
+    }
+    char text[RTC_DATE_TEXT_SIZE];
+    rtc_format(&date, text);
+    console_write(text);
+    console_write(" (CMOS clock)\n");
+}
+
+static void command_cpu(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    const struct cpuid_result leaf0 = cpuid(0);
+    char vendor[CPUID_VENDOR_SIZE];
+    cpuid_vendor(leaf0.ebx, leaf0.edx, leaf0.ecx, vendor);
+    console_write("vendor    ");
+    console_write(vendor);
+    console_putc('\n');
+
+    if (cpuid(0x80000000u).eax >= 0x80000004u) {
+        uint32_t registers[12];
+        for (uint32_t i = 0; i < 3; i++) {
+            const struct cpuid_result r = cpuid(0x80000002u + i);
+            registers[4 * i] = r.eax;
+            registers[4 * i + 1] = r.ebx;
+            registers[4 * i + 2] = r.ecx;
+            registers[4 * i + 3] = r.edx;
+        }
+        char brand[CPUID_BRAND_SIZE];
+        cpuid_brand(registers, brand);
+        console_write("model     ");
+        console_write(brand);
+        console_putc('\n');
+    }
+    if (leaf0.eax >= 1) {
+        const struct cpuid_result leaf1 = cpuid(1);
+        const struct cpuid_signature signature = cpuid_decode_signature(leaf1.eax);
+        console_write("family    ");
+        write_dec(signature.family);
+        console_write(", model ");
+        write_dec(signature.model);
+        console_write(", stepping ");
+        write_dec(signature.stepping);
+        console_putc('\n');
+        char features[160];
+        cpuid_features(leaf1.edx, leaf1.ecx, features, sizeof features);
+        console_write("features  ");
+        console_write(features);
+        console_putc('\n');
+    }
+}
+
+static void command_history(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    const size_t count = line_editor_history_count(&editor);
+    for (size_t age = count; age >= 1; age--) {
+        const size_t number = count - age + 1;
+        console_write(number < 10 ? "   " : "  ");
+        write_dec(number);
+        console_write("  ");
+        console_write(line_editor_history(&editor, age));
+        console_putc('\n');
+    }
+}
+
+static void command_clear(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    console_clear();
+}
+
 static const struct command commands[] = {
     {"help", "", "list the commands", 0, command_help},
     {"echo", "[text ...]", "print the arguments", SHELL_ARGS_MAX, command_echo},
@@ -142,6 +229,10 @@ static const struct command commands[] = {
     {"mem", "", "physical memory and heap use", 0, command_mem},
     {"stats", "", "interrupt and keyboard counters", 0, command_stats},
     {"pci", "", "list the PCI devices found at boot", 0, command_pci},
+    {"cpu", "", "the processor: vendor, model, features", 0, command_cpu},
+    {"date", "", "the date and time from the CMOS clock", 0, command_date},
+    {"history", "", "the lines typed so far", 0, command_history},
+    {"clear", "", "clear the screen", 0, command_clear},
 };
 
 #define COMMAND_COUNT (sizeof commands / sizeof commands[0])
@@ -234,9 +325,6 @@ static void editor_putc(void *context, char c)
     (void)context;
     console_putc(c);
 }
-
-/* Kept for the whole session, so the history lasts. */
-static struct line_editor editor;
 
 /* The command names, for Tab completion. */
 static const char *command_names[COMMAND_COUNT];

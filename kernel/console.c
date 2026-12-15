@@ -62,3 +62,10 @@ void console_set_prompt(bool on)
     prompt = on;
     set_resting_color();
 }
+
+void console_clear(void)
+{
+    uart16550_write("\x1b[2J\x1b[H");
+    fb_console_clear();
+    line_styler_init(&styler);
+}

@@ -28,6 +28,9 @@
  */
 bool fb_console_init(void);
 
+/* Blank every cell and put the cursor at the top left. */
+void fb_console_clear(void);
+
 /* Whether fb_console_init() succeeded. */
 bool fb_console_ready(void);
 

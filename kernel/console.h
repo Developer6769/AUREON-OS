@@ -32,4 +32,10 @@ void console_set_alert(bool alert);
  */
 void console_set_prompt(bool prompt);
 
+/*
+ * Clear the screen and put the cursor at its top left. The serial port gets
+ * the ANSI sequence that does the same on a terminal, ESC [2J ESC [H.
+ */
+void console_clear(void);
+
 #endif /* AUREON_KERNEL_CONSOLE_H */

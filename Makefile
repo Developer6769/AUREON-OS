@@ -70,6 +70,9 @@ KERNEL_SRCS := \
 	drivers/input/scancode.c \
 	drivers/pci/pci.c \
 	drivers/pci/pci_class.c \
+	drivers/rtc/rtc.c \
+	drivers/rtc/rtc_decode.c \
+	arch/x86_64/cpuid_decode.c \
 	drivers/serial/uart16550.c \
 	drivers/timer/pit.c \
 	drivers/video/fb_console.c \

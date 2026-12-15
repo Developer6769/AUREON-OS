@@ -176,3 +176,18 @@ uint32_t fb_console_cell_height(void)
 {
     return ready ? CELL_HEIGHT : 0;
 }
+
+void fb_console_clear(void)
+{
+    if (!ready) {
+        return;
+    }
+    if (depth >= 2) {
+        ready = false;
+        return;
+    }
+    depth++;
+    text_grid_clear(&grid);
+    update_cursor();
+    depth--;
+}
