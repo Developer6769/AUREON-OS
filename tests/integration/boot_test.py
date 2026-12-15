@@ -167,7 +167,17 @@ SELFTEST_CASES: dict[str, list[str]] = {
     ],
 }
 
-CASES = ("normal", *SELFTEST_CASES)
+# Boots that end with a shell command turning the machine off or restarting
+# it: the message the command prints. QEMU runs with -no-reboot, so either
+# must make it exit with status 0.
+POWER_CASES: dict[str, str] = {
+    "shutdown": "[power] powering off",
+    "reboot": "[power] restarting",
+}
+# How long QEMU may take to exit after the message.
+POWER_EXIT_SECONDS = 10
+
+CASES = ("normal", *POWER_CASES, *SELFTEST_CASES)
 
 
 def keys_for(text: str) -> tuple[str, ...]:
@@ -218,6 +228,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  date            the date and time from the CMOS clock"),
         lit("  history         the lines typed so far"),
         lit("  clear           clear the screen"),
+        lit("  about           about this system"),
+        lit("  reboot          restart the computer"),
+        lit("  shutdown        power the computer off"),
     ]),
     # Shift, a shifted digit, punctuation, and a typo fixed with Backspace.
     (keys_for("echo Hellp") + ("backspace",) + keys_for("o, World!") + ("ret",), [
@@ -254,9 +267,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}uptime now"),
         lit("uptime: too many arguments"),
     ]),
-    (keys_for("reboot") + ("ret",), [
-        lit(f"{PROMPT}reboot"),
-        lit("unknown command: reboot (type 'help' for a list)"),
+    (keys_for("launch") + ("ret",), [
+        lit(f"{PROMPT}launch"),
+        lit("unknown command: launch (type 'help' for a list)"),
     ]),
     (keys_for('echo "oops') + ("ret",), [
         lit(f'{PROMPT}echo "oops'),
@@ -294,7 +307,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # again; Tab after "upt" completes it, with a space.
     (("tab",) + keys_for("upt") + ("tab", "ret"), [
         lit(PROMPT.rstrip()),
-        lit("help  echo  version  uptime  mem  stats  pci  cpu  date  history  clear"),
+        lit("help  echo  version  uptime  mem  stats  pci  cpu  date  history  clear  about  "
+            "reboot  shutdown"),
         lit(f"{PROMPT}uptime"),
         r"up [0-9]+\.[0-9]{2} s \([1-9][0-9]* timer ticks\)",
     ]),
@@ -327,6 +341,16 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         r"family    [0-9]+, model [0-9]+, stepping [0-9]+",
         r"features  fpu( \S+)*",
     ]),
+    (keys_for("about") + ("ret",), [
+        lit(f"{PROMPT}about"),
+        lit("AUREON OS 0.1.0-dev, a 64-bit hobby operating system"),
+        lit("  kernel   C17 and NASM, booted by Limine through UEFI"),
+        r"  cpu      \S.*",
+        r"  memory   [1-9][0-9]* MiB tracked, [1-9][0-9]* MiB free",
+        lit("  screen   1280x800, text console of 106x44 cells"),
+        lit("  devices  6 PCI functions"),
+        r"  uptime   [0-9]+ s",
+    ]),
     # "h" is the start of help and history: Tab lists both.
     (("h", "tab", "i", "tab", "ret"), [
         lit("help  history"),
@@ -350,6 +374,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  date            the date and time from the CMOS clock"),
         lit("  history         the lines typed so far"),
         lit("  clear           clear the screen"),
+        lit("  about           about this system"),
+        lit("  reboot          restart the computer"),
+        lit("  shutdown        power the computer off"),
     ]),
     (("ret",) + keys_for("echo scrolled") + ("ret",), [
         lit(PROMPT.rstrip()),
@@ -514,7 +541,7 @@ def expected_lines(case: str) -> list[str]:
     """Patterns, in order, that the serial output must match for `case`."""
     name = read_define(VERSION_HEADER, "AUREON_NAME")
     version = read_define(VERSION_HEADER, "AUREON_VERSION_STRING")
-    cmdline = "" if case == "normal" else f"selftest={case}"
+    cmdline = f"selftest={case}" if case in SELFTEST_CASES else ""
     common = [
         lit(f"{name} {version}"),
         lit("[boot] Limine base revision 6 accepted"),
@@ -584,6 +611,14 @@ def expected_lines(case: str) -> list[str]:
         for _keys, step_lines in SHELL_SESSION:
             lines.extend(step_lines)
         return lines
+    if case in POWER_CASES:
+        return [
+            *common,
+            lit("[boot] early initialization complete"),
+            lit("[shell] AUREON OS shell; type 'help' for commands"),
+            lit(f"{PROMPT}{case}"),
+            lit(POWER_CASES[case]),
+        ]
     return [
         *common,
         lit(f"[selftest] triggering {case}"),
@@ -595,6 +630,8 @@ def expected_lines(case: str) -> list[str]:
 def typing_points(case: str) -> dict[int, tuple[str, ...]]:
     """Keys to type just before waiting for the expected line at each index:
     the start of every shell session step, in a normal boot."""
+    if case in POWER_CASES:
+        return {len(expected_lines(case)) - 2: keys_for(case) + ("ret",)}
     if case != "normal":
         return {}
     points = {}
@@ -699,7 +736,15 @@ def run(args: argparse.Namespace) -> int:
                 failure = f"kernel reported an unexpected fatal error: {line!r}"
                 break
 
-        if failure is None:
+        if failure is None and args.case in POWER_CASES:
+            try:
+                status = process.wait(timeout=POWER_EXIT_SECONDS)
+                if status != 0:
+                    failure = f"QEMU exited with status {status} after {args.case}"
+            except subprocess.TimeoutExpired:
+                failure = (f"QEMU still running {POWER_EXIT_SECONDS}s after {args.case}: "
+                           "the machine did not turn off or restart")
+        elif failure is None:
             time.sleep(HALT_STABILITY_SECONDS)
             if process.poll() is not None:
                 failure = (f"QEMU exited (status {process.returncode}) after the final line; "
@@ -748,8 +793,11 @@ def run(args: argparse.Namespace) -> int:
     if failure is not None:
         print(f"FAIL [{args.case}]: {failure}")
         return 1
-    print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; VM kept running; "
-          "screen matches serial")
+    if args.case in POWER_CASES:
+        print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; QEMU exited")
+    else:
+        print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; VM kept running; "
+              "screen matches serial")
     return 0
 
 
