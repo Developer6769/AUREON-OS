@@ -101,6 +101,8 @@ bool fb_console_init(void)
     }
     palette[FB_CONSOLE_NORMAL] = framebuffer_color(0xd0, 0xd0, 0xd0);
     palette[FB_CONSOLE_ALERT] = framebuffer_color(0xff, 0x50, 0x50);
+    palette[FB_CONSOLE_TAG] = framebuffer_color(0x60, 0xb0, 0xff);
+    palette[FB_CONSOLE_PROMPT] = framebuffer_color(0x60, 0xe0, 0x80);
     background = framebuffer_color(0, 0, 0);
     text_grid_init(&grid, cells, attributes, columns, rows, draw_cell, redraw_all, NULL);
     ready = true;
@@ -140,9 +142,19 @@ void fb_console_putc(char c)
 
 void fb_console_set_color(enum fb_console_color color)
 {
-    if (ready && color < FB_CONSOLE_COLOR_COUNT) {
-        text_grid_set_attribute(&grid, (uint8_t)color);
+    if (!ready || color >= FB_CONSOLE_COLOR_COUNT || grid.attribute == color) {
+        return;
     }
+    /* The cursor is redrawn in the new color: drawing, so guarded as in
+     * fb_console_putc(). */
+    if (depth >= 2) {
+        ready = false;
+        return;
+    }
+    depth++;
+    text_grid_set_attribute(&grid, (uint8_t)color);
+    update_cursor();
+    depth--;
 }
 
 uint32_t fb_console_columns(void)
