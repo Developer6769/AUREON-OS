@@ -16,9 +16,11 @@
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/gdt_descriptor.h"
 #include "arch/x86_64/idt.h"
+#include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pic.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/serial/uart16550.h"
+#include "drivers/timer/pit.h"
 #include "kernel/cmdline.h"
 #include "kernel/panic.h"
 #include "kernel/selftest.h"
@@ -377,6 +379,84 @@ static void init_virtual_memory(void)
     kheap_self_test();
 }
 
+/*
+ * Put the local APIC in virtual wire mode, so the PIC's interrupts reach
+ * the CPU: the firmware leaves its LINT0 input masked.
+ */
+static void init_lapic(void)
+{
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+
+    lapic_init();
+    uart16550_write("[lapic] registers at ");
+    format_hex_u64(hex, sizeof hex, lapic_physical_base(), 16);
+    uart16550_write(hex);
+    uart16550_write(" mapped at ");
+    format_hex_u64(hex, sizeof hex, lapic_virtual_base(), 16);
+    uart16550_write(hex);
+    uart16550_write(", virtual wire mode: LINT0 ExtINT, LINT1 NMI\n");
+}
+
+/* The timer rate: 100 Hz, a 10 ms tick. */
+#define TIMER_HZ 100
+
+/* Ticks the timer self-test waits for: 100 ms at 100 Hz. */
+#define TIMER_SELF_TEST_TICKS 10
+
+/*
+ * TSC cycles the self-test waits for those ticks before it gives up: 2^34,
+ * over 5 seconds at 3 GHz, far more than 100 ms even under emulation. Without
+ * the bound, a timer that never fires would hang the boot instead of
+ * reporting it.
+ */
+#define TIMER_SELF_TEST_TSC_LIMIT (1ull << 34)
+
+/*
+ * Start the PIT on IRQ 0, check that only that line was unmasked, and enable
+ * interrupts.
+ */
+static void init_timer(void)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+
+    pit_init(TIMER_HZ);
+    if (pic_read_masks() != 0xfffe) {
+        panic("IRQ 0 is not the only unmasked PIC line");
+    }
+    uart16550_write("[pit] channel 0 at 100 Hz: divisor ");
+    format_dec_u64(number, sizeof number, pit_divisor());
+    uart16550_write(number);
+    uart16550_write(", tick ");
+    format_dec_u64(number, sizeof number, pit_tick_length_ns());
+    uart16550_write(number);
+    uart16550_write(" ns, IRQ 0 unmasked\n");
+
+    cpu_enable_interrupts();
+    if ((cpu_read_rflags() & CPU_RFLAGS_IF) == 0) {
+        panic("interrupts are still disabled after STI");
+    }
+}
+
+/*
+ * Wait for timer ticks with interrupts enabled. Each tick is a real hardware
+ * interrupt through the PIC, the IDT gate, the stub and the dispatcher, so
+ * this proves the whole IRQ path, including the end of interrupt: without
+ * it the PIC would deliver only the first tick.
+ */
+static void timer_self_test(void)
+{
+    const uint64_t start_tick = pit_ticks();
+    const uint64_t start_tsc = cpu_read_tsc();
+
+    while (pit_ticks() - start_tick < TIMER_SELF_TEST_TICKS) {
+        if (cpu_read_tsc() - start_tsc > TIMER_SELF_TEST_TSC_LIMIT) {
+            panic("timer self-test: the timer interrupts stopped or never started");
+        }
+        cpu_pause();
+    }
+    uart16550_write("[pit] self-test: 10 ticks received with interrupts enabled\n");
+}
+
 /* The command line copy, for the code that runs on the kernel stack. */
 static const char *kernel_cmdline = "";
 
@@ -401,6 +481,10 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
 
     /* Nothing uses Limine's memory any more: no response is read past here. */
     pmm_reclaim_bootloader_memory(memmap_request.response);
+
+    init_lapic();
+    init_timer();
+    timer_self_test();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);

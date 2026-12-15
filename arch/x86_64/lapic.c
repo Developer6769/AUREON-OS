@@ -1,0 +1,88 @@
+/*
+ * arch/x86_64/lapic.c - The local APIC, in virtual wire mode. See lapic.h.
+ */
+#include "arch/x86_64/lapic.h"
+
+#include "arch/x86_64/cpu.h"
+#include "kernel/panic.h"
+#include "mm/vmm.h"
+
+#include <stdint.h>
+
+/* IA32_APIC_BASE: the LAPIC's physical base and its enable bits. */
+#define MSR_APIC_BASE           0x1bu
+#define APIC_BASE_X2APIC_ENABLE (1ull << 10)
+#define APIC_BASE_GLOBAL_ENABLE (1ull << 11)
+#define APIC_BASE_ADDRESS_MASK  0x000ffffffffff000ull
+
+/* Register offsets in the MMIO page. Each register is 32 bits wide, at a
+ * 16-byte-aligned offset. */
+#define LAPIC_REG_TPR       0x080 /* task priority */
+#define LAPIC_REG_SPURIOUS  0x0f0 /* spurious vector, software enable */
+#define LAPIC_REG_LVT_TIMER 0x320
+#define LAPIC_REG_LVT_LINT0 0x350
+#define LAPIC_REG_LVT_LINT1 0x360
+#define LAPIC_REG_LVT_ERROR 0x370
+
+/* Local vector table entry fields. */
+#define LVT_MASKED          (1u << 16)
+#define LVT_DELIVERY_NMI    (0x4u << 8)
+#define LVT_DELIVERY_EXTINT (0x7u << 8)
+#define LVT_WRITABLE_BITS   0x0001a7ffu /* mask, trigger, polarity, mode, vector */
+
+#define SPURIOUS_APIC_ENABLE (1u << 8)
+#define SPURIOUS_VECTOR      0xffu
+
+static uint64_t physical_base;
+static volatile uint32_t *registers;
+
+static uint32_t read_register(uint32_t offset)
+{
+    return registers[offset / sizeof(uint32_t)];
+}
+
+static void write_register(uint32_t offset, uint32_t value)
+{
+    registers[offset / sizeof(uint32_t)] = value;
+}
+
+void lapic_init(void)
+{
+    const uint64_t apic_base = cpu_read_msr(MSR_APIC_BASE);
+
+    if ((apic_base & APIC_BASE_GLOBAL_ENABLE) == 0) {
+        panic("lapic_init: the local APIC is disabled");
+    }
+    if ((apic_base & APIC_BASE_X2APIC_ENABLE) != 0) {
+        panic("lapic_init: the local APIC is in x2APIC mode, which is not supported yet");
+    }
+    physical_base = apic_base & APIC_BASE_ADDRESS_MASK;
+    registers = (volatile uint32_t *)(uintptr_t)vmm_map_mmio(physical_base, 1);
+
+    /* Accept interrupts of every priority. */
+    write_register(LAPIC_REG_TPR, 0);
+    /* Keep the LAPIC's own interrupt sources masked. */
+    write_register(LAPIC_REG_LVT_TIMER, LVT_MASKED);
+    write_register(LAPIC_REG_LVT_ERROR, LVT_MASKED);
+    /* Virtual wire: the PIC's INTR on LINT0 as ExtINT, NMI on LINT1. */
+    write_register(LAPIC_REG_LVT_LINT0, LVT_DELIVERY_EXTINT);
+    write_register(LAPIC_REG_LVT_LINT1, LVT_DELIVERY_NMI);
+    /* Software-enable the LAPIC. */
+    write_register(LAPIC_REG_SPURIOUS, SPURIOUS_APIC_ENABLE | SPURIOUS_VECTOR);
+
+    if ((read_register(LAPIC_REG_LVT_LINT0) & LVT_WRITABLE_BITS) != LVT_DELIVERY_EXTINT ||
+        (read_register(LAPIC_REG_LVT_LINT1) & LVT_WRITABLE_BITS) != LVT_DELIVERY_NMI ||
+        (read_register(LAPIC_REG_SPURIOUS) & SPURIOUS_APIC_ENABLE) == 0) {
+        panic("lapic_init: the local APIC did not take virtual wire mode");
+    }
+}
+
+uint64_t lapic_physical_base(void)
+{
+    return physical_base;
+}
+
+uint64_t lapic_virtual_base(void)
+{
+    return (uint64_t)(uintptr_t)registers;
+}
