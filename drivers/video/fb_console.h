@@ -10,7 +10,8 @@
  *
  * The glyph's top left pixel is FB_CONSOLE_SCALE pixels below the cell's.
  * The cursor is a bar in the blank row under the glyph, so it never
- * touches a character's pixels. Text is light gray on black.
+ * touches a character's pixels. Text is light gray on black unless
+ * fb_console_set_color() changes it; the cursor bar takes the current color.
  */
 #ifndef AUREON_DRIVERS_VIDEO_FB_CONSOLE_H
 #define AUREON_DRIVERS_VIDEO_FB_CONSOLE_H
@@ -29,6 +30,18 @@ bool fb_console_init(void);
 
 /* Whether fb_console_init() succeeded. */
 bool fb_console_ready(void);
+
+enum fb_console_color {
+    FB_CONSOLE_NORMAL, /* light gray, the starting color */
+    FB_CONSOLE_ALERT,  /* red, for fatal errors */
+    FB_CONSOLE_COLOR_COUNT,
+};
+
+/*
+ * Draw the characters written from now on in `color`. Characters already on
+ * screen keep theirs, also when they scroll.
+ */
+void fb_console_set_color(enum fb_console_color color);
 
 /* Write a character, with text_grid_putc()'s handling of control
  * characters. Does nothing before fb_console_init() succeeds. */

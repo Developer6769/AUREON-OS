@@ -3,8 +3,8 @@
  *
  * The recorder below plays the owner of the grid: it keeps its own "screen"
  * built only from the draw_cell and redraw_all calls. After every write the
- * screen must equal the grid's cells, so a change the grid forgot to report
- * would show up as a difference.
+ * screen must equal the grid's cells and attributes, so a change the grid
+ * forgot to report would show up as a difference.
  */
 #include "drivers/video/text_grid.h"
 #include "unit_test.h"
@@ -19,16 +19,18 @@
 struct recorder {
     struct text_grid *grid;
     char screen[COLS * ROWS];
+    uint8_t screen_attributes[COLS * ROWS];
     unsigned int cell_draws;
     unsigned int redraws;
 };
 
-static void record_cell(void *context, uint32_t x, uint32_t y, char c)
+static void record_cell(void *context, uint32_t x, uint32_t y, char c, uint8_t attribute)
 {
     struct recorder *r = context;
     CHECK_EQ(x < COLS && y < ROWS, true);
     if (x < COLS && y < ROWS) {
         r->screen[y * COLS + x] = c;
+        r->screen_attributes[y * COLS + x] = attribute;
     }
     r->cell_draws++;
 }
@@ -37,11 +39,13 @@ static void record_redraw(void *context)
 {
     struct recorder *r = context;
     memcpy(r->screen, r->grid->cells, sizeof r->screen);
+    memcpy(r->screen_attributes, r->grid->attributes, sizeof r->screen_attributes);
     r->redraws++;
 }
 
 struct fixture {
     char cells[COLS * ROWS];
+    uint8_t attributes[COLS * ROWS];
     struct text_grid grid;
     struct recorder recorder;
 };
@@ -50,9 +54,9 @@ static void setup(struct fixture *f)
 {
     memset(f, 0, sizeof *f);
     f->recorder.grid = &f->grid;
-    CHECK_EQ(
-        text_grid_init(&f->grid, f->cells, COLS, ROWS, record_cell, record_redraw, &f->recorder),
-        true);
+    CHECK_EQ(text_grid_init(&f->grid, f->cells, f->attributes, COLS, ROWS, record_cell,
+                            record_redraw, &f->recorder),
+             true);
 }
 
 static void write_text(struct fixture *f, const char *text)
@@ -61,6 +65,7 @@ static void write_text(struct fixture *f, const char *text)
         text_grid_putc(&f->grid, *p);
         /* The owner's screen always matches the grid. */
         CHECK_EQ(memcmp(f->recorder.screen, f->cells, sizeof f->cells), 0);
+        CHECK_EQ(memcmp(f->recorder.screen_attributes, f->attributes, sizeof f->attributes), 0);
         CHECK_EQ(f->grid.cursor_x <= COLS && f->grid.cursor_y < ROWS, true);
     }
 }
@@ -98,8 +103,11 @@ static void test_init(void)
 
     struct text_grid grid;
     char cells[1];
-    CHECK_EQ(text_grid_init(&grid, cells, 0, 1, record_cell, record_redraw, NULL), false);
-    CHECK_EQ(text_grid_init(&grid, cells, 1, 0, record_cell, record_redraw, NULL), false);
+    uint8_t attributes[1];
+    CHECK_EQ(text_grid_init(&grid, cells, attributes, 0, 1, record_cell, record_redraw, NULL),
+             false);
+    CHECK_EQ(text_grid_init(&grid, cells, attributes, 1, 0, record_cell, record_redraw, NULL),
+             false);
 }
 
 static void test_text_and_newlines(void)
@@ -211,10 +219,45 @@ static void test_clear_and_cell(void)
     CHECK_EQ(memcmp(f.recorder.screen, f.cells, sizeof f.cells), 0);
 }
 
+static void test_attributes(void)
+{
+    struct fixture f;
+    setup(&f);
+    CHECK_EQ(f.grid.attribute, TEXT_GRID_DEFAULT_ATTRIBUTE);
+    write_text(&f, "ab");
+    text_grid_set_attribute(&f.grid, 7);
+    write_text(&f, "cd\nef");
+    CHECK_EQ(text_grid_attribute(&f.grid, 1, 0), TEXT_GRID_DEFAULT_ATTRIBUTE);
+    CHECK_EQ(text_grid_attribute(&f.grid, 2, 0), 7);
+    CHECK_EQ(text_grid_attribute(&f.grid, 1, 1), 7);
+    /* Cells never written keep the default. */
+    CHECK_EQ(text_grid_attribute(&f.grid, 9, 0), TEXT_GRID_DEFAULT_ATTRIBUTE);
+    CHECK_EQ(text_grid_attribute(&f.grid, COLS, 0), TEXT_GRID_DEFAULT_ATTRIBUTE);
+
+    /* Scrolling moves attributes with their characters and blanks the new
+     * row with the default, whatever the current attribute. */
+    write_text(&f, "\ngh\nij");
+    check_row(&f, 0, "ef");
+    CHECK_EQ(text_grid_attribute(&f.grid, 0, 0), 7);
+    CHECK_EQ(text_grid_attribute(&f.grid, 5, 2), TEXT_GRID_DEFAULT_ATTRIBUTE);
+    text_grid_set_attribute(&f.grid, TEXT_GRID_DEFAULT_ATTRIBUTE);
+    write_text(&f, "\nk");
+    CHECK_EQ(text_grid_attribute(&f.grid, 0, 1), 7); /* "ij" moved up */
+    CHECK_EQ(text_grid_attribute(&f.grid, 0, 2), TEXT_GRID_DEFAULT_ATTRIBUTE);
+
+    /* Clearing resets every cell but keeps the current attribute. */
+    text_grid_set_attribute(&f.grid, 3);
+    text_grid_clear(&f.grid);
+    CHECK_EQ(text_grid_attribute(&f.grid, 0, 1), TEXT_GRID_DEFAULT_ATTRIBUTE);
+    write_text(&f, "x");
+    CHECK_EQ(text_grid_attribute(&f.grid, 0, 0), 3);
+}
+
 static void test_random_text(void)
 {
     /* Random characters, including every control character handled, keep the
-     * owner's screen and the cursor consistent (checked in write_text). */
+     * owner's screen and the cursor consistent (checked in write_text), with
+     * the attribute changing now and then. */
     struct fixture f;
     setup(&f);
     srand(1);
@@ -222,6 +265,9 @@ static void test_random_text(void)
     char text[2];
     text[1] = '\0';
     for (int i = 0; i < 20000; i++) {
+        if (rand() % 50 == 0) {
+            text_grid_set_attribute(&f.grid, (uint8_t)(rand() % 3));
+        }
         text[0] = choices[rand() % (int)(sizeof choices - 1)];
         write_text(&f, text);
     }
@@ -236,6 +282,7 @@ int main(void)
     test_backspace();
     test_tabs();
     test_clear_and_cell();
+    test_attributes();
     test_random_text();
     UNIT_TEST_MAIN_END("text_grid");
 }
