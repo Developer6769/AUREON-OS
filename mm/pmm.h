@@ -48,6 +48,10 @@ void pmm_free_page(uint64_t physical_address);
  */
 void pmm_reclaim_bootloader_memory(const struct limine_memmap_response *map);
 
+/* Pages the PMM tracks: every page from 0 to the end of the highest usable
+ * region, including reserved holes, which stay marked used. */
+uint64_t pmm_tracked_page_count(void);
+
 /* Pages currently free. */
 uint64_t pmm_free_page_count(void);
 
