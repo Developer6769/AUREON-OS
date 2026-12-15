@@ -28,6 +28,7 @@ aureon> help
   uptime          time since the timer started
   mem             physical memory and heap use
   stats           interrupt and keyboard counters
+  pci             list the PCI devices found at boot
 aureon> echo "a  b"   c
 a  b c
 aureon> uptime
@@ -50,6 +51,7 @@ spurious IRQs: 0
 | `uptime` | Time since the timer started, to 1/100 s, from the tick count and the PIT's real tick length (10000151 ns, see [TIMER.md](TIMER.md)) |
 | `mem` | Free and tracked physical memory, and the heap's live allocations, bytes in use and size. "Tracked" includes the reserved holes below the top of RAM |
 | `stats` | Timer ticks, key events (presses and releases), keys dropped because the keyboard queue was full, spurious IRQs |
+| `pci` | The PCI functions found at boot: `bus:device.function vendor:device class` (see [PCI.md](PCI.md)) |
 
 Commands that take no arguments refuse them (`uptime: too many arguments`);
 an unknown name gives `unknown command: <name> (type 'help' for a list)`.
@@ -80,7 +82,7 @@ line again. On an empty line it lists every command:
 
 ```
 aureon>
-help  echo  version  uptime  mem  stats
+help  echo  version  uptime  mem  stats  pci
 aureon> upt
 ```
 
@@ -132,7 +134,7 @@ and checks every line of output:
 
 | Typed | Checks |
 |-------|--------|
-| `help` | All six lines, exactly |
+| `help` | All seven lines, exactly |
 | `echo Hellp`, Backspace, `o, World!` | Shift, a shifted digit, punctuation, the Backspace correction |
 | `echo "a  b"   c` | Quoting keeps two spaces; separators collapse |
 | `version`, `uptime`, `mem`, `stats` | Each output's format; no keys dropped |
@@ -144,8 +146,9 @@ and checks every line of output:
 | Up, Enter | The last line runs again |
 | `echo wrld`, Left three times, `o`, End, `!` | Insertion in the middle: `echo world!` |
 | Up twice, Home, Delete four times, `echo all` | A recalled line rewritten at its start: `echo all done` |
-| Tab on an empty line, `upt`, Tab | All six commands listed, then `uptime` completed |
+| Tab on an empty line, `upt`, Tab | All seven commands listed, then `uptime` completed |
 | `v`, Tab | `version` completed |
+| `p`, Tab | `pci` completed; the six q35 functions listed |
 | `help`, Enter, `echo scrolled` | More output, so the screen has scrolled well past the boot log |
 
 The test matches each line as a terminal shows it: a backspace moves the
