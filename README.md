@@ -81,6 +81,13 @@ AUREON OS 0.1.0-dev
 [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
 [pit] self-test: 10 ticks received with interrupts enabled
 [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
+[pci] 6 functions found
+[pci]   00:00.0 8086:29c0 host bridge
+[pci]   00:01.0 1234:1111 VGA controller
+[pci]   00:02.0 8086:10d3 Ethernet controller
+[pci]   00:1f.0 8086:2918 ISA bridge
+[pci]   00:1f.2 8086:2922 SATA controller
+[pci]   00:1f.3 8086:2930 SMBus controller
 [boot] early initialization complete
 [shell] AUREON OS shell; type 'help' for commands
 aureon> uptime
@@ -150,6 +157,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `drivers/timer/` | 8254 PIT driver |
 | `drivers/input/` | i8042 PS/2 controller, keyboard driver, scancode decoder |
+| `drivers/pci/` | PCI bus scan through the configuration ports, class names |
 | `drivers/video/` | Framebuffer, bitmap font, text grid and the text console on screen |
 | `lib/` | Freestanding runtime support (`memcpy`, `strlen` and friends, number formatting, a ring buffer, argument splitting, a line editor with history and completion) |
 | `tests/unit/` | Host-side unit tests |
@@ -168,6 +176,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 - [Kernel heap](docs/HEAP.md)
 - [Timer](docs/TIMER.md)
 - [Keyboard](docs/KEYBOARD.md)
+- [PCI](docs/PCI.md)
 - [Shell](docs/SHELL.md)
 - [Framebuffer text output](docs/FRAMEBUFFER.md)
 - [Testing](docs/TESTING.md)
@@ -181,7 +190,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.3 | Physical memory manager | **Done** (multi-page allocations deferred until needed) |
 | 0.4 | Virtual memory, paging | **Done** (kernel page tables, W^X, guarded stacks, kernel address allocator, MMIO mappings) |
 | 0.5 | Kernel heap | **Done** (`kmalloc`/`kzalloc`/`kfree` with corruption checks) |
-| 0.6 | Timer, framebuffer, keyboard, PCI | In progress (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard, framebuffer text console, kernel shell with line editing) |
+| 0.6 | Timer, framebuffer, keyboard, PCI | Done (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard, framebuffer text console, PCI bus scan, kernel shell with line editing and completion) |
 | 0.7 | Threads, scheduler, synchronization | Planned |
 | 0.8 | User mode, system calls | Planned |
 | 0.9 | VFS, initramfs | Planned |
