@@ -317,6 +317,8 @@ static void test_typed_bytes(void)
     check_extended_typed_byte(&d, 0x47, KEY_CODE_HOME);
     check_extended_typed_byte(&d, 0x4f, KEY_CODE_END);
     check_extended_typed_byte(&d, 0x53, KEY_CODE_DELETE);
+    check_extended_typed_byte(&d, 0x49, KEY_CODE_PAGE_UP);
+    check_extended_typed_byte(&d, 0x51, KEY_CODE_PAGE_DOWN);
 
     /* Without the prefix these are keypad digits, which type nothing. */
     const uint8_t keypad[] = {0x48, 0x50, 0x4b, 0x4d, 0x47, 0x4f, 0x53};

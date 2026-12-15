@@ -21,6 +21,9 @@
 
 #define FB_CONSOLE_SCALE 2
 
+/* Rows kept after they scroll off the top, for PageUp. */
+#define FB_CONSOLE_SCROLLBACK_ROWS 500
+
 /*
  * Set up the console on the framebuffer from framebuffer_init(), with as
  * many cells as fit. Needs the kernel heap. Returns false if there is no
@@ -30,6 +33,11 @@ bool fb_console_init(void);
 
 /* Blank every cell and put the cursor at the top left. */
 void fb_console_clear(void);
+
+/* Move the view `delta` rows back into the scrollback (positive) or
+ * forward (negative). The next character written returns it to the
+ * bottom. */
+void fb_console_scroll_view(int32_t delta);
 
 /* Whether fb_console_init() succeeded. */
 bool fb_console_ready(void);

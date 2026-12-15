@@ -11,6 +11,7 @@
 #define AUREON_KERNEL_CONSOLE_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Write one character. */
 void console_putc(char c);
@@ -37,5 +38,9 @@ void console_set_prompt(bool prompt);
  * the ANSI sequence that does the same on a terminal, ESC [2J ESC [H.
  */
 void console_clear(void);
+
+/* Move the screen's view `delta` rows back into what scrolled off the top
+ * (positive) or forward (negative). Writing returns it to the bottom. */
+void console_scroll_view(int32_t delta);
 
 #endif /* AUREON_KERNEL_CONSOLE_H */

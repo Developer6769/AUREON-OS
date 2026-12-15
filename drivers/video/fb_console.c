@@ -52,7 +52,10 @@ static void redraw_all(void *context)
 {
     for (uint32_t y = 0; y < grid.rows; y++) {
         for (uint32_t x = 0; x < grid.columns; x++) {
-            draw_cell(context, x, y, text_grid_cell(&grid, x, y), text_grid_attribute(&grid, x, y));
+            char ch;
+            uint8_t attribute;
+            text_grid_visible(&grid, x, y, &ch, &attribute);
+            draw_cell(context, x, y, ch, attribute);
         }
     }
     /* Every cell was redrawn, the cursor's included. */
@@ -69,11 +72,13 @@ static void draw_cursor_bar(uint32_t x, uint32_t y, uint32_t color)
  * cursor is past the last column, and no bar is drawn. */
 static void update_cursor(void)
 {
-    if (cursor_shown && (cursor_x != grid.cursor_x || cursor_y != grid.cursor_y)) {
+    if (cursor_shown &&
+        (cursor_x != grid.cursor_x || cursor_y != grid.cursor_y || grid.view_offset != 0)) {
         draw_cursor_bar(cursor_x, cursor_y, background);
         cursor_shown = false;
     }
-    if (!cursor_shown && grid.cursor_x < grid.columns) {
+    /* No bar while the view is moved back: the cursor is below it. */
+    if (!cursor_shown && grid.cursor_x < grid.columns && grid.view_offset == 0) {
         cursor_x = grid.cursor_x;
         cursor_y = grid.cursor_y;
         draw_cursor_bar(cursor_x, cursor_y, palette[grid.attribute]);
@@ -105,6 +110,15 @@ bool fb_console_init(void)
     palette[FB_CONSOLE_PROMPT] = framebuffer_color(0x60, 0xe0, 0x80);
     background = framebuffer_color(0, 0, 0);
     text_grid_init(&grid, cells, attributes, columns, rows, draw_cell, redraw_all, NULL);
+    /* Scrollback is a nicety: without the memory for it, go on without. */
+    char *back_cells = kmalloc((size_t)columns * FB_CONSOLE_SCROLLBACK_ROWS);
+    uint8_t *back_attributes = kmalloc((size_t)columns * FB_CONSOLE_SCROLLBACK_ROWS);
+    if (back_cells != NULL && back_attributes != NULL) {
+        text_grid_set_scrollback(&grid, back_cells, back_attributes, FB_CONSOLE_SCROLLBACK_ROWS);
+    } else {
+        kfree(back_cells);
+        kfree(back_attributes);
+    }
     ready = true;
     update_cursor();
     return true;
@@ -188,6 +202,21 @@ void fb_console_clear(void)
     }
     depth++;
     text_grid_clear(&grid);
+    update_cursor();
+    depth--;
+}
+
+void fb_console_scroll_view(int32_t delta)
+{
+    if (!ready) {
+        return;
+    }
+    if (depth >= 2) {
+        ready = false;
+        return;
+    }
+    depth++;
+    text_grid_scroll_view(&grid, delta);
     update_cursor();
     depth--;
 }

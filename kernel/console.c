@@ -69,3 +69,8 @@ void console_clear(void)
     fb_console_clear();
     line_styler_init(&styler);
 }
+
+void console_scroll_view(int32_t delta)
+{
+    fb_console_scroll_view(delta);
+}

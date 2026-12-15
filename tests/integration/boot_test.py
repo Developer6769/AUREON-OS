@@ -25,6 +25,7 @@ Exit status: 0 on success, 1 on test failure, 2 on usage/setup errors.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime
 import queue
 import re
@@ -137,9 +138,11 @@ SELFTEST_CASES: dict[str, list[str]] = {
     "vmm-alloc-guard": [
         lit("[exception] #PF Page Fault (vector 0x0e)"),
         # Error 0x2: the page is not present, and the access was a write.
-        # The heap's 64 KiB chunk and its guard page take the first 17 pages
-        # of the area, so this allocation is at 0xffffd00000012000.
-        lit("[exception] error=0x0000000000000002 cr2=0xffffd00000011ff8"),
+        # The write is 8 bytes below the allocation, in the guard page under
+        # it: the address ends in ff8. Where in the area the allocation lands
+        # depends on how many 64 KiB chunks (each with its guard page) the
+        # heap has taken before it.
+        r"\[exception\] error=0x0000000000000002 cr2=0xffffd0000[0-9a-f]{4}ff8",
         EXCEPTION_PANIC,
     ],
     "vmm-bad-free": [
@@ -205,9 +208,14 @@ PROMPT = "aureon> "
 # What the clear command writes to serial: erase the screen, cursor home.
 CLEAR = "\x1b[2J\x1b[H"
 
-# A session step that starts with this checks the screen before typing,
-# expecting only a prompt: the previous step must end with a clear.
-SCREEN_CHECK = "check-screen-after-clear"
+@dataclasses.dataclass(frozen=True)
+class ScreenCheck:
+    """At the start of a session step: press `keys`, then check the screen
+    before typing the step's own keys. `pending` is the unfinished line the
+    serial output ends with (it may start with CLEAR). "pgup" and "pgdn" in
+    `keys` move the view back and forward half a screen."""
+    pending: str
+    keys: tuple[str, ...] = ()
 
 # The UTC date yesterday, today and tomorrow: the clock's date must be one.
 HOST_DATES = [(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=d))
@@ -320,7 +328,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # what follows it. The steps after it print enough to scroll again.
     (keys_for("clear") + ("ret",), [lit(f"{PROMPT}clear")]),
     # "p" and Tab complete to pci, which lists what the boot scan found.
-    ((SCREEN_CHECK, "p", "tab", "ret"), [
+    # Right after the clear, the screen holds only the prompt.
+    ((ScreenCheck(CLEAR + PROMPT), "p", "tab", "ret"), [
         lit(f"{PROMPT}pci"),
         lit("00:00.0 8086:29c0 host bridge"),
         lit("00:01.0 1234:1111 VGA controller"),
@@ -378,7 +387,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  reboot          restart the computer"),
         lit("  shutdown        power the computer off"),
     ]),
-    (("ret",) + keys_for("echo scrolled") + ("ret",), [
+    # PageUp and PageDown move the view, stopping at the oldest row kept and
+    # at the bottom; while it is moved back there is no cursor. Typing
+    # returns it to the bottom.
+    ((ScreenCheck(PROMPT, ("pgup", "pgup", "pgdn", "pgup")), "ret") + keys_for("echo scrolled")
+     + ("ret",), [
         lit(PROMPT.rstrip()),
         lit(f"{PROMPT}echo scrolled"),
         lit("scrolled"),
@@ -447,6 +460,8 @@ def monitor_command(monitor: Path, command: str) -> None:
 FB_LINE = re.compile(r"\[fb\] [0-9]+x[0-9]+, 32 bpp: text console of ([0-9]+)x([0-9]+) cells, "
                      r"12x18 pixels each")
 # The console's text colors (drivers/video/fb_console.c).
+# Rows the console keeps after they scroll off (FB_CONSOLE_SCROLLBACK_ROWS).
+SCROLLBACK_ROWS = 500
 NORMAL_COLOR = (0xd0, 0xd0, 0xd0)
 ALERT_COLOR = (0xff, 0x50, 0x50)
 TAG_COLOR = (0x60, 0xb0, 0xff)
@@ -471,8 +486,8 @@ def line_colors(text: str) -> list[tuple[int, int, int]]:
     return colors
 
 
-def check_screen(monitor: Path, captured: list[str],
-                 pending: str) -> tuple[str | None, list[str]]:
+def check_screen(monitor: Path, captured: list[str], pending: str,
+                 keys: tuple[str, ...] = ()) -> tuple[str | None, list[str]]:
     """Check that the screen shows what the kernel wrote to serial.
 
     Takes a screenshot through the monitor and reads its text with
@@ -514,8 +529,15 @@ def check_screen(monitor: Path, captured: list[str],
         rows_text = screen_text.wrap_lines([text], columns)
         expected.extend((row, colors[i * columns:(i + 1) * columns])
                         for i, row in enumerate(rows_text))
-    visible = expected[-rows:]
-    cursor = (len(as_shown(pending)), len(visible) - 1)
+    # PageUp moves the view back half a screen at a time, as far as the
+    # scrollback goes; the cursor bar is not drawn while it is moved.
+    oldest = min(max(len(expected) - rows, 0), SCROLLBACK_ROWS)
+    back = 0
+    for key in keys:
+        step = {"pgup": rows // 2, "pgdn": -(rows // 2)}.get(key, 0)
+        back = min(max(back + step, 0), oldest)
+    visible = expected[max(len(expected) - rows - back, 0):len(expected) - back]
+    cursor = (len(as_shown(pending)), len(visible) - 1) if back == 0 else None
     wanted = [text for text, _colors in visible]
     while wanted and wanted[-1] == "":
         wanted.pop()
@@ -706,11 +728,15 @@ def run(args: argparse.Namespace) -> int:
     try:
         while next_index < len(wanted):
             keys = to_type.pop(next_index, None)
-            if keys is not None and keys[0] == SCREEN_CHECK:
-                time.sleep(1)  # for the prompt after the clear
-                failure, screen_rows = check_screen(args.monitor, captured, CLEAR + PROMPT)
+            if keys is not None and isinstance(keys[0], ScreenCheck):
+                check = keys[0]
+                if check.keys:
+                    type_keys(args.monitor, check.keys)
+                time.sleep(1)  # for the drawing to finish
+                failure, screen_rows = check_screen(args.monitor, captured, check.pending,
+                                                    check.keys)
                 if failure is not None:
-                    failure = "after clear: " + failure
+                    failure = f"mid-session screen check ({check}): {failure}"
                     break
                 keys = keys[1:]
             if keys is not None:

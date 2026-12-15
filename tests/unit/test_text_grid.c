@@ -37,9 +37,14 @@ static void record_cell(void *context, uint32_t x, uint32_t y, char c, uint8_t a
 
 static void record_redraw(void *context)
 {
+    /* Redraw what the view shows, as fb_console.c does. */
     struct recorder *r = context;
-    memcpy(r->screen, r->grid->cells, sizeof r->screen);
-    memcpy(r->screen_attributes, r->grid->attributes, sizeof r->screen_attributes);
+    for (uint32_t y = 0; y < ROWS; y++) {
+        for (uint32_t x = 0; x < COLS; x++) {
+            text_grid_visible(r->grid, x, y, &r->screen[y * COLS + x],
+                              &r->screen_attributes[y * COLS + x]);
+        }
+    }
     r->redraws++;
 }
 
@@ -273,6 +278,108 @@ static void test_random_text(void)
     }
 }
 
+/* The owner's screen, row `y`, trimmed, must equal `expected`. */
+static void check_shown(const struct fixture *f, uint32_t y, const char *expected)
+{
+    char row[COLS + 1];
+    memcpy(row, &f->recorder.screen[y * COLS], COLS);
+    row[COLS] = '\0';
+    for (int i = COLS - 1; i >= 0 && row[i] == ' '; i--) {
+        row[i] = '\0';
+    }
+    if (strcmp(row, expected) != 0) {
+        fprintf(stderr, "    shown row %u is \"%s\", expected \"%s\"\n", y, row, expected);
+    }
+    CHECK_EQ(strcmp(row, expected), 0);
+}
+
+static void test_scrollback(void)
+{
+    struct fixture f;
+    setup(&f);
+    char back_cells[4 * COLS];
+    uint8_t back_attributes[4 * COLS];
+    /* Without scrollback the view cannot move. */
+    write_text(&f, "a\nb\nc\nd");
+    CHECK_EQ(text_grid_scroll_view(&f.grid, 1), 0);
+
+    text_grid_set_scrollback(&f.grid, back_cells, back_attributes, 4);
+    text_grid_clear(&f.grid);
+    write_text(&f, "l0\nl1\nl2\nl3\n");
+    text_grid_set_attribute(&f.grid, 2);
+    write_text(&f, "l4");
+    text_grid_set_attribute(&f.grid, 0);
+    write_text(&f, "\nl5\nl6\nl7");
+    /* l0 to l4 scrolled off; the ring keeps the newest four. */
+    CHECK_EQ(f.grid.scrollback_count, 4);
+    check_shown(&f, 0, "l5");
+    check_shown(&f, 2, "l7");
+
+    const unsigned int redraws = f.recorder.redraws;
+    CHECK_EQ(text_grid_scroll_view(&f.grid, 1), 1);
+    CHECK_EQ(f.recorder.redraws, redraws + 1);
+    check_shown(&f, 0, "l4");
+    check_shown(&f, 1, "l5");
+    check_shown(&f, 2, "l6");
+    CHECK_EQ(f.recorder.screen_attributes[0], 2); /* attributes are kept too */
+    CHECK_EQ(f.recorder.screen_attributes[COLS], 0);
+
+    /* Back past the oldest row stops there. */
+    CHECK_EQ(text_grid_scroll_view(&f.grid, 100), 4);
+    check_shown(&f, 0, "l1");
+    check_shown(&f, 1, "l2");
+    check_shown(&f, 2, "l3");
+    CHECK_EQ(text_grid_scroll_view(&f.grid, 1), 4);
+    CHECK_EQ(f.recorder.redraws, redraws + 2); /* no move, no redraw */
+
+    /* Forward again, not past the bottom. */
+    CHECK_EQ(text_grid_scroll_view(&f.grid, -3), 1);
+    check_shown(&f, 0, "l4");
+    CHECK_EQ(text_grid_scroll_view(&f.grid, -100), 0);
+    check_shown(&f, 0, "l5");
+
+    /* Writing returns to the bottom first (write_text checks the screen). */
+    text_grid_scroll_view(&f.grid, 2);
+    write_text(&f, "!");
+    CHECK_EQ(f.grid.view_offset, 0);
+    check_shown(&f, 2, "l7!");
+
+    /* A clear empties the scrollback. */
+    text_grid_clear(&f.grid);
+    CHECK_EQ(f.grid.scrollback_count, 0);
+    CHECK_EQ(text_grid_scroll_view(&f.grid, 1), 0);
+}
+
+static void test_random_scrollback(void)
+{
+    /* Random text and view moves: the owner's screen always shows the view. */
+    struct fixture f;
+    setup(&f);
+    char back_cells[5 * COLS];
+    uint8_t back_attributes[5 * COLS];
+    text_grid_set_scrollback(&f.grid, back_cells, back_attributes, 5);
+    srand(3);
+    const char choices[] = "abc \n\n\t\b";
+    char text[2] = {0, 0};
+    for (int i = 0; i < 20000; i++) {
+        if (rand() % 4 == 0) {
+            text_grid_scroll_view(&f.grid, rand() % 9 - 4);
+            CHECK_EQ(f.grid.view_offset <= f.grid.scrollback_count, true);
+            for (uint32_t y = 0; y < ROWS; y++) {
+                for (uint32_t x = 0; x < COLS; x++) {
+                    char c;
+                    uint8_t a;
+                    text_grid_visible(&f.grid, x, y, &c, &a);
+                    CHECK_EQ(f.recorder.screen[y * COLS + x], c);
+                }
+            }
+        } else {
+            text[0] = choices[rand() % (int)(sizeof choices - 1)];
+            write_text(&f, text);
+        }
+    }
+}
+
 int main(void)
 {
     test_init();
@@ -284,5 +391,7 @@ int main(void)
     test_clear_and_cell();
     test_attributes();
     test_random_text();
+    test_scrollback();
+    test_random_scrollback();
     UNIT_TEST_MAIN_END("text_grid");
 }
