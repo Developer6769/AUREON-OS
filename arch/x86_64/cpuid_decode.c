@@ -68,11 +68,10 @@ struct feature {
 };
 
 static const struct feature features[] = {
-    {"fpu", 0, 0},     {"tsc", 0, 4},    {"msr", 0, 5},     {"pae", 0, 6},
-    {"apic", 0, 9},    {"mmx", 0, 23},   {"sse", 0, 25},    {"sse2", 0, 26},
-    {"sse3", 1, 0},    {"ssse3", 1, 9},  {"sse4.1", 1, 19}, {"sse4.2", 1, 20},
-    {"x2apic", 1, 21}, {"popcnt", 1, 23}, {"aes", 1, 25},   {"avx", 1, 28},
-    {"hypervisor", 1, 31},
+    {"fpu", 0, 0},     {"tsc", 0, 4},         {"msr", 0, 5},     {"pae", 0, 6},     {"apic", 0, 9},
+    {"mmx", 0, 23},    {"sse", 0, 25},        {"sse2", 0, 26},   {"sse3", 1, 0},    {"ssse3", 1, 9},
+    {"sse4.1", 1, 19}, {"sse4.2", 1, 20},     {"x2apic", 1, 21}, {"popcnt", 1, 23}, {"aes", 1, 25},
+    {"avx", 1, 28},    {"hypervisor", 1, 31},
 };
 
 void cpuid_features(uint32_t edx, uint32_t ecx, char *out, size_t size)

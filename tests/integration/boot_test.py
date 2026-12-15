@@ -25,6 +25,7 @@ Exit status: 0 on success, 1 on test failure, 2 on usage/setup errors.
 from __future__ import annotations
 
 import argparse
+import datetime
 import queue
 import re
 import shlex
@@ -191,6 +192,18 @@ def keys_for(text: str) -> tuple[str, ...]:
 # command's output. The next prompt follows on the same line as the next
 # command, so each step starts with "aureon> ".
 PROMPT = "aureon> "
+# What the clear command writes to serial: erase the screen, cursor home.
+CLEAR = "\x1b[2J\x1b[H"
+
+# A session step that starts with this checks the screen before typing,
+# expecting only a prompt: the previous step must end with a clear.
+SCREEN_CHECK = "check-screen-after-clear"
+
+# The UTC date yesterday, today and tomorrow: the clock's date must be one.
+HOST_DATES = [(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=d))
+              .strftime("%Y-%m-%d") for d in (-1, 0, 1)]
+
+
 SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("help") + ("ret",), [
         lit(f"{PROMPT}help"),
@@ -201,6 +214,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  mem             physical memory and heap use"),
         lit("  stats           interrupt and keyboard counters"),
         lit("  pci             list the PCI devices found at boot"),
+        lit("  cpu             the processor: vendor, model, features"),
+        lit("  date            the date and time from the CMOS clock"),
+        lit("  history         the lines typed so far"),
+        lit("  clear           clear the screen"),
     ]),
     # Shift, a shifted digit, punctuation, and a typo fixed with Backspace.
     (keys_for("echo Hellp") + ("backspace",) + keys_for("o, World!") + ("ret",), [
@@ -277,7 +294,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # again; Tab after "upt" completes it, with a space.
     (("tab",) + keys_for("upt") + ("tab", "ret"), [
         lit(PROMPT.rstrip()),
-        lit("help  echo  version  uptime  mem  stats  pci"),
+        lit("help  echo  version  uptime  mem  stats  pci  cpu  date  history  clear"),
         lit(f"{PROMPT}uptime"),
         r"up [0-9]+\.[0-9]{2} s \([1-9][0-9]* timer ticks\)",
     ]),
@@ -285,8 +302,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}version"),
         rf"AUREON OS {re.escape('0.1.0-dev')}",
     ]),
+    # clear empties the screen; from here the screen check expects only
+    # what follows it. The steps after it print enough to scroll again.
+    (keys_for("clear") + ("ret",), [lit(f"{PROMPT}clear")]),
     # "p" and Tab complete to pci, which lists what the boot scan found.
-    (("p", "tab", "ret"), [
+    ((SCREEN_CHECK, "p", "tab", "ret"), [
         lit(f"{PROMPT}pci"),
         lit("00:00.0 8086:29c0 host bridge"),
         lit("00:01.0 1234:1111 VGA controller"),
@@ -294,6 +314,25 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("00:1f.0 8086:2918 ISA bridge"),
         lit("00:1f.2 8086:2922 SATA controller"),
         lit("00:1f.3 8086:2930 SMBus controller"),
+    ]),
+    (keys_for("date") + ("ret",), [
+        lit(f"{PROMPT}date"),
+        # QEMU starts the clock at the host's time in UTC.
+        rf"({'|'.join(HOST_DATES)}) [0-2][0-9]:[0-5][0-9]:[0-5][0-9] \(CMOS clock\)",
+    ]),
+    (keys_for("cpu") + ("ret",), [
+        lit(f"{PROMPT}cpu"),
+        r"vendor    [A-Za-z ]{12}",
+        r"model     \S.*",
+        r"family    [0-9]+, model [0-9]+, stepping [0-9]+",
+        r"features  fpu( \S+)*",
+    ]),
+    # "h" is the start of help and history: Tab lists both.
+    (("h", "tab", "i", "tab", "ret"), [
+        lit("help  history"),
+        lit(f"{PROMPT}history"),
+        r"   1  \S.*",
+        r" +(1[0-6]|[2-9])  history",
     ]),
     # More output, so the screen (44 rows at QEMU's default 1280x800) has
     # scrolled well past the boot log: the screen check expects its start
@@ -307,6 +346,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  mem             physical memory and heap use"),
         lit("  stats           interrupt and keyboard counters"),
         lit("  pci             list the PCI devices found at boot"),
+        lit("  cpu             the processor: vendor, model, features"),
+        lit("  date            the date and time from the CMOS clock"),
+        lit("  history         the lines typed so far"),
+        lit("  clear           clear the screen"),
     ]),
     (("ret",) + keys_for("echo scrolled") + ("ret",), [
         lit(PROMPT.rstrip()),
@@ -321,10 +364,11 @@ def as_shown(line: str) -> str:
     moves the cursor one place left without erasing, and each character is
     written at the cursor, over what is there. The line editor erases with
     backspace, space, backspace, and redraws the rest of the line after an
-    insertion or deletion in the middle."""
+    insertion or deletion in the middle. The clear command's ANSI sequence
+    is left out."""
     shown: list[str] = []
     cursor = 0
-    for c in line:
+    for c in line.replace(CLEAR, ""):
         if c == "\b":
             cursor = max(cursor - 1, 0)
         elif cursor < len(shown):
@@ -430,14 +474,21 @@ def check_screen(monitor: Path, captured: list[str],
 
     # (text, colors) for each screen row the serial output takes up.
     expected: list[tuple[str, list[tuple[int, int, int]]]] = []
-    for line in captured[start:] + [pending]:
+    lines = captured[start:] + [pending]
+    # After a clear, the screen holds only what was written after it.
+    for index in range(len(lines) - 1, -1, -1):
+        if CLEAR in lines[index]:
+            after = lines[index][lines[index].rindex(CLEAR) + len(CLEAR):]
+            lines = [after] + lines[index + 1:]
+            break
+    for line in lines:
         text = as_shown(line).rstrip()
         colors = line_colors(text)
         rows_text = screen_text.wrap_lines([text], columns)
         expected.extend((row, colors[i * columns:(i + 1) * columns])
                         for i, row in enumerate(rows_text))
     visible = expected[-rows:]
-    cursor = (len(pending), len(visible) - 1)
+    cursor = (len(as_shown(pending)), len(visible) - 1)
     wanted = [text for text, _colors in visible]
     while wanted and wanted[-1] == "":
         wanted.pop()
@@ -618,6 +669,13 @@ def run(args: argparse.Namespace) -> int:
     try:
         while next_index < len(wanted):
             keys = to_type.pop(next_index, None)
+            if keys is not None and keys[0] == SCREEN_CHECK:
+                time.sleep(1)  # for the prompt after the clear
+                failure, screen_rows = check_screen(args.monitor, captured, CLEAR + PROMPT)
+                if failure is not None:
+                    failure = "after clear: " + failure
+                    break
+                keys = keys[1:]
             if keys is not None:
                 type_keys(args.monitor, keys)
             remaining = deadline - time.monotonic()

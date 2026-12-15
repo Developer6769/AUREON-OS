@@ -35,11 +35,11 @@ static unsigned int days_in_month(unsigned int year, unsigned int month)
 int rtc_decode(const struct rtc_registers *registers, struct rtc_date *date)
 {
     const bool binary = (registers->status_b & RTC_B_BINARY) != 0;
-    const bool pm = (registers->status_b & RTC_B_24_HOUR) == 0 &&
-                    (registers->hour & RTC_HOUR_PM) != 0;
-    const uint8_t hour_value =
-        (registers->status_b & RTC_B_24_HOUR) != 0 ? registers->hour
-                                                   : (uint8_t)(registers->hour & ~RTC_HOUR_PM);
+    const bool pm =
+        (registers->status_b & RTC_B_24_HOUR) == 0 && (registers->hour & RTC_HOUR_PM) != 0;
+    const uint8_t hour_value = (registers->status_b & RTC_B_24_HOUR) != 0
+                                   ? registers->hour
+                                   : (uint8_t)(registers->hour & ~RTC_HOUR_PM);
     unsigned int hour = field(hour_value, binary);
     if ((registers->status_b & RTC_B_24_HOUR) == 0) {
         if (hour < 1 || hour > 12) {
