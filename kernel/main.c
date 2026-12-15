@@ -26,6 +26,7 @@
 #include "kernel/cmdline.h"
 #include "kernel/panic.h"
 #include "kernel/selftest.h"
+#include "kernel/shell.h"
 #include "kernel/version.h"
 #include "lib/format.h"
 #include "mm/kheap.h"
@@ -479,48 +480,6 @@ static bool init_keyboard(void)
     return true;
 }
 
-/* Longest line the echo loop keeps; further characters are ignored. */
-#define ECHO_LINE_MAX 120
-
-/*
- * The kernel's first use of input: collect typed characters into a line and
- * echo it to the serial port when Enter is pressed. Backspace deletes the
- * last character; other control characters are ignored. Between keys the
- * CPU sleeps until the next interrupt.
- */
-__attribute__((noreturn)) static void echo_typed_lines(void)
-{
-    char line[ECHO_LINE_MAX + 1];
-    size_t length = 0;
-
-    uart16550_write("[kbd] echoing typed lines; Enter ends a line\n");
-    for (;;) {
-        char c;
-        /* Check for a character with interrupts off, so a key cannot arrive
-         * between the check and the HLT and be left waiting. */
-        cpu_disable_interrupts();
-        if (!keyboard_read_char(&c)) {
-            cpu_enable_interrupts_and_wait();
-            continue;
-        }
-        cpu_enable_interrupts();
-
-        if (c == '\n') {
-            line[length] = '\0';
-            uart16550_write("[kbd] line: ");
-            uart16550_write(line);
-            uart16550_write("\n");
-            length = 0;
-        } else if (c == '\b') {
-            if (length > 0) {
-                length--;
-            }
-        } else if (c >= ' ' && c <= '~' && length < ECHO_LINE_MAX) {
-            line[length++] = c;
-        }
-    }
-}
-
 /* Sleep forever, waking only for interrupts (the timer keeps ticking). */
 __attribute__((noreturn)) static void idle_forever(void)
 {
@@ -565,7 +524,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
 
     uart16550_write("[boot] early initialization complete\n");
     if (have_keyboard) {
-        echo_typed_lines();
+        shell_run();
     }
     idle_forever();
 }
