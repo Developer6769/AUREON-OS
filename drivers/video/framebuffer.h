@@ -56,4 +56,10 @@ void framebuffer_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t heig
 /* Set one pixel; ignored outside the screen. */
 void framebuffer_put_pixel(uint32_t x, uint32_t y, uint32_t color);
 
+/*
+ * For the fb-fault self-test only: send every later pixel write to
+ * `virtual_address` instead, as if the mapping had gone, so drawing faults.
+ */
+void framebuffer_redirect_for_selftest(uint64_t virtual_address);
+
 #endif /* AUREON_DRIVERS_VIDEO_FRAMEBUFFER_H */

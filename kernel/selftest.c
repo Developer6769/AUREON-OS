@@ -10,6 +10,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/tss.h"
+#include "drivers/video/framebuffer.h"
 #include "kernel/cmdline.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
@@ -195,6 +196,21 @@ static void trigger_unhandled_irq(void)
     __asm__ volatile("int $0x23" : : : "memory");
 }
 
+/*
+ * Make the framebuffer console's drawing fault: every pixel write now goes
+ * to an unmapped address. The next character reaches the serial port, then
+ * faults while being drawn. The exception report draws once more (one
+ * nested call is allowed) and faults again; the report of that fault finds
+ * the console two calls deep, gives up the screen and goes to serial only.
+ * Without that limit, each report faults again before it prints anything:
+ * removing it on purpose left the serial port with no report at all.
+ */
+static void trigger_framebuffer_fault(void)
+{
+    framebuffer_redirect_for_selftest(UNMAPPED_ADDRESS);
+    console_write("[selftest] this line cannot be drawn\n");
+}
+
 struct selftest_case {
     const char *name;
     void (*trigger)(void);
@@ -217,6 +233,7 @@ static const struct selftest_case cases[] = {
     {"heap-bad-free", trigger_heap_bad_free},
     {"heap-overflow", trigger_heap_overflow},
     {"irq-unhandled", trigger_unhandled_irq},
+    {"fb-fault", trigger_framebuffer_fault},
 };
 
 void selftest_run_requested(const char *cmdline)
