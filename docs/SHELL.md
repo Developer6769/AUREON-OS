@@ -10,8 +10,9 @@ an environment for programs. The user-mode shell comes with Milestone 0.10.
 | Component | Status |
 |-----------|--------|
 | Argument splitting with quotes (`lib/args.c`) | **Implemented and unit-tested** |
-| Line editing, command table (`kernel/shell.c`) | **Implemented and verified by a typed session in QEMU** |
-| History, Tab completion, cursor movement | Planned |
+| Line editing and history (`lib/line_editor.c`) | **Implemented and unit-tested** |
+| Command table (`kernel/shell.c`) | **Implemented and verified by a typed session in QEMU** |
+| Tab completion | Planned |
 
 ## Using it
 
@@ -54,19 +55,41 @@ spurious IRQs: 0
 Commands that take no arguments refuse them (`uptime: too many arguments`);
 an unknown name gives `unknown command: <name> (type 'help' for a list)`.
 
-## Line editing
+## Line editing (`lib/line_editor.c`)
 
-- Printable characters are added to the line and echoed.
-- **Backspace** deletes the last character and erases it on the terminal
-  with backspace, space, backspace.
-- **Enter** runs the line; an empty line runs nothing.
-- **Ctrl+C** abandons the line, printing `^C`.
-- Lines are at most 120 characters; more are ignored. Other control
-  characters are ignored.
+| Key | Effect |
+|-----|--------|
+| Printable characters | Inserted at the cursor |
+| Backspace | Deletes the character before the cursor |
+| Delete | Deletes the character at the cursor |
+| Left, Right | Move the cursor |
+| Home or Ctrl+A, End or Ctrl+E | To the start or end of the line |
+| Up, Down | Step through the 16 most recent lines, newest first; Down past the newest returns to the line being typed |
+| Enter | Runs the whole line, wherever the cursor is; an empty line runs nothing |
+| Ctrl+C | Abandons the line, printing `^C` |
+
+Lines are at most 120 characters; more are ignored, as are other control
+characters. A line joins the history when Enter runs it, unless it is empty
+or the same as the newest entry; an abandoned line does not.
+
+The keyboard driver queues the editing keys as one-byte codes from 0x80 up
+(`lib/key_codes.h`), next to the ASCII characters (see
+[KEYBOARD.md](KEYBOARD.md)). The editor keeps the terminal showing the line
+with only printable characters, `\b` (cursor left, no erase) and `\n`. After
+an insertion or deletion it redraws from there to the end of the line,
+blanks what was left over, and moves back. So it works the same on the
+screen and on a serial terminal.
+
+`tests/unit/test_line_editor.c` sends the editor's output to a simulated
+terminal with those rules. After every key it checks that the terminal row
+is exactly the line, with only blanks after it, and that the cursors match.
+It covers each key, the length limit, history order, the 16-entry limit,
+skipped repeats and the kept draft, and 200000 random keys under the
+sanitizers. Not redrawing after an insertion caused 43367 failures; not
+blanking leftover characters caused 187620.
 
 Between keys the CPU sleeps with `sti; hlt`, checking the keyboard queue
-with interrupts disabled first, so no key can be missed (see
-[KEYBOARD.md](KEYBOARD.md)).
+with interrupts disabled first, so no key can be missed.
 
 ## Arguments (`lib/args.c`)
 
@@ -100,11 +123,16 @@ and checks every line of output:
 | `echo "oops` | `error: unterminated quote` |
 | `version`, Ctrl+C | `^C`, and nothing runs |
 | Enter, then `echo done` | An empty line runs nothing |
-| `help`, Enter, `echo scrolled` | Enough output to scroll the screen by one row |
+| Up, Enter | The last line runs again |
+| `echo wrld`, Left three times, `o`, End, `!` | Insertion in the middle: `echo world!` |
+| Up twice, Home, Delete four times, `echo all` | A recalled line rewritten at its start: `echo all done` |
+| `help`, Enter, `echo scrolled` | More output, so the screen has scrolled well past the boot log |
 
-The test matches each line as a terminal would show it, applying the
-backspaces. Removing the argument-count check on purpose made the test fail
-waiting for `uptime: too many arguments`.
+The test matches each line as a terminal shows it: a backspace moves the
+cursor left and characters overwrite what is there. Removing the
+argument-count check on purpose made the test fail waiting for
+`uptime: too many arguments`; making the keyboard drop the editing keys made
+it fail at the Up step.
 
 After the session the test takes a screenshot and reads the text on it. It
 must be the same as the serial output, with the cursor right after the last
@@ -112,6 +140,10 @@ prompt (see [FRAMEBUFFER.md](FRAMEBUFFER.md)).
 
 ## Known limitations
 
-- **No history, completion or cursor movement.** Arrow keys do nothing.
+- **No Tab completion.** Tab is ignored.
+- **Wrapped lines on serial.** On screen, Left and Backspace work back across
+  a line longer than the screen is wide. On a serial terminal `\b` usually
+  stops at the left edge, so editing a wrapped line there can look wrong.
+- **History lasts until reboot.** It is kept in memory only.
 - **Built-in commands only.** There is nothing else to run until there are
   user processes.
