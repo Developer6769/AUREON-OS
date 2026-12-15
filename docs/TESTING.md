@@ -50,7 +50,7 @@ that is pure computation, with no hardware access.
 | `test_scancode` | `drivers/input/scancode.c` | Make and break codes; every printable key with and without Shift; both Shifts; Caps Lock for letters only, inverted by Shift, toggled once while held; Ctrl+letter control characters and Alt; `0xe0` keys and their releases; Print Screen's fake Shift; the Pause sequence; controller replies ignored; every byte in every state under the sanitizers; the byte queued for each key (`scancode_typed_byte()`): the editing key codes, nothing for releases and keypad twins, no character byte at 0x80 or above |
 | `test_font` | `drivers/video/font.c` | Every glyph row 5 characters of `#` and `.`; only the space blank; no two glyphs alike; bit order; the box drawn for characters outside printable ASCII; rows out of range |
 | `test_text_grid` | `drivers/video/text_grid.c` | Newlines and carriage returns; deferred wrap (a full-width line then a newline leaves no blank line); scrolling, also from a wrap on the last row; Backspace, also across a wrapped line; tabs, also at the edge; clearing; attributes kept by each cell, moved when scrolling, default in blank cells; 20000 random characters with the attribute changing now and then. A screen built only from the draw and redraw requests must match the grid, attributes included, after every character |
-| `test_line_editor` | `lib/line_editor.c` | Typing, Backspace and Delete; Left, Right, Home, End, Ctrl+A and Ctrl+E; Enter and Ctrl+C with the cursor mid-line; the 120-character limit; history order, the 16-entry limit, skipped empty and repeated lines, the kept draft, editing a recalled line; 200000 random keys. The output goes to a simulated terminal, which must show exactly the line, cursor included, after every key |
+| `test_line_editor` | `lib/line_editor.c` | Typing, Backspace and Delete; Left, Right, Home, End, Ctrl+A and Ctrl+E; Enter and Ctrl+C with the cursor mid-line; the 120-character limit; history order, the 16-entry limit, skipped empty and repeated lines, the kept draft, editing a recalled line; Tab completion with one match, several, a word that starts another, no match, the cursor mid-word, and the line full; 200000 random keys, Tab included. The output goes to a simulated terminal, which must show exactly the line, cursor included, after every key |
 | `test_args` | `lib/args.c` | Blank lines; spaces and tabs; quotes at the start, middle and end of arguments, adjacent, empty and holding a tab; unterminated quotes and too many arguments leaving no arguments; zero room. Each input is an exact-size heap copy, so reading past its end aborts |
 | `test_ring_buffer` | `lib/ring_buffer.h` | Empty queue; first-in first-out order; a full queue dropping and counting new bytes, keeping the old ones; counters wrapping past 2^32; interleaved puts and gets |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
@@ -115,10 +115,10 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    temporary directory) and sends the step's keys with `sendkey`, 150 ms
    apart. It covers every command, quoting, a Backspace correction, an
    unknown command, too many arguments, an unterminated quote, Ctrl+C, an
-   empty line, history with Up, and editing in the middle of a line, and
-   prints enough to scroll the screen; [SHELL.md](SHELL.md) lists the
+   empty line, history with Up, editing in the middle of a line, and Tab
+   completion, and prints enough to scroll the screen; [SHELL.md](SHELL.md) lists the
    steps. Lines are matched as a terminal shows them: a backspace moves the
-   cursor left and characters overwrite. Typing the session takes about 17
+   cursor left and characters overwrite. Typing the session takes about 18
    seconds, which is why the limit is 60.
 2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
    that is not itself the next expected line fails the test immediately.
