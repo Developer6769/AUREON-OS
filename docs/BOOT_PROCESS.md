@@ -181,7 +181,8 @@ Each segment is page-aligned, so no page is both writable and executable.
 13. If the command line has `selftest=<case>`, disable interrupts and
     trigger that failure on purpose (`kernel/selftest.c`); it must end in
     the case's report and a panic. An unknown case also panics.
-14. Print the completion line. With a keyboard, echo each line typed;
+14. Print the completion line. With a keyboard, start the shell (see
+    [SHELL.md](SHELL.md));
     without one, idle. Either way the CPU sleeps with `sti; hlt` between
     interrupts, and the timer keeps ticking.
 
@@ -223,12 +224,14 @@ AUREON OS 0.1.0-dev
 [pit] self-test: 10 ticks received with interrupts enabled
 [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
 [boot] early initialization complete
-[kbd] echoing typed lines; Enter ends a line
-[kbd] line: Hello, World!
+[shell] AUREON OS shell; type 'help' for commands
+aureon> echo Hello, World!
+Hello, World!
 ```
 
-The last line is the one the test types on the virtual keyboard. The
-`BdsDxe` lines come from OVMF's boot manager selecting the virtual DVD.
+The last two lines show a command typed into the shell (the test types a
+whole session; see [SHELL.md](SHELL.md)). The `BdsDxe` lines come from
+OVMF's boot manager selecting the virtual DVD.
 Limine prints nothing because `timeout: 0` skips its menu.
 
 ## Files
@@ -247,5 +250,6 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `arch/x86_64/pic.c`, `lapic.c`, `irq.c` | Legacy PICs, local APIC virtual wire mode, IRQ dispatch |
 | `drivers/timer/pit.c` | 100 Hz timer tick |
 | `drivers/input/i8042.c`, `keyboard.c`, `scancode.c` | PS/2 controller, keyboard driver, scancode decoding |
+| `kernel/shell.c`, `lib/args.c` | The shell and its argument splitting |
 | `drivers/serial/uart16550.c` | COM1 output |
 | `Makefile` | Builds the ELF and the ISO |

@@ -112,8 +112,8 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    apart. It covers every command, quoting, a Backspace correction, an
    unknown command, too many arguments, an unterminated quote, Ctrl+C and
    an empty line; [SHELL.md](SHELL.md) lists the steps. Lines are matched
-   as a terminal shows them, with backspaces applied. The whole test may
-   take 60 seconds, most of it typing.
+   as a terminal shows them, with backspaces applied. Typing the session
+   takes about 10 seconds, which is why the limit is 60.
 2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
    that is not itself the next expected line fails the test immediately.
 3. **The kernel keeps running:** after the last line, the VM must still be
