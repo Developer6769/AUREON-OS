@@ -24,6 +24,8 @@ struct terminal {
     size_t cursor;
     char finished[TERMINAL_WIDTH + 1]; /* the row ended by the last '\n', trimmed */
     unsigned int newlines;
+    char log[16384]; /* every finished row, each followed by '\n' */
+    size_t log_length;
     bool bad_byte;
 };
 
@@ -39,6 +41,12 @@ static void terminal_putc(void *context, char c)
         }
         memcpy(t->finished, t->row, length);
         t->finished[length] = '\0';
+        if (t->log_length + length + 1 < sizeof t->log) {
+            memcpy(t->log + t->log_length, t->row, length);
+            t->log_length += length;
+            t->log[t->log_length++] = '\n';
+            t->log[t->log_length] = '\0';
+        }
         t->used = 0;
         t->cursor = 0;
         t->newlines++;
@@ -73,13 +81,29 @@ static const char *shown(const struct terminal *t)
 struct fixture {
     struct terminal terminal;
     struct line_editor editor;
+    const char *prompt;
 };
+
+/* Write the prompt, as the shell does, and start a line. */
+static void restart(struct fixture *f)
+{
+    for (const char *p = f->prompt; *p != '\0'; p++) {
+        terminal_putc(&f->terminal, *p);
+    }
+    line_editor_start(&f->editor, f->prompt);
+}
+
+static void setup_with_prompt(struct fixture *f, const char *prompt)
+{
+    memset(f, 0, sizeof *f);
+    f->prompt = prompt;
+    line_editor_init(&f->editor, terminal_putc, &f->terminal);
+    restart(f);
+}
 
 static void setup(struct fixture *f)
 {
-    memset(f, 0, sizeof *f);
-    line_editor_init(&f->editor, terminal_putc, &f->terminal);
-    line_editor_start(&f->editor);
+    setup_with_prompt(f, "");
 }
 
 static void check_consistent(struct fixture *f)
@@ -89,10 +113,12 @@ static void check_consistent(struct fixture *f)
     CHECK_EQ(strlen(e->line), e->length);
     CHECK_EQ(e->cursor <= e->length, true);
     CHECK_EQ(e->length <= LINE_EDITOR_MAX, true);
-    /* The row starts with the line, exactly, and has only blanks after it. */
+    /* The row is the prompt, then the line exactly, then only blanks. */
     const struct terminal *t = &f->terminal;
-    bool matches = t->used >= e->length && memcmp(t->row, e->line, e->length) == 0;
-    for (size_t i = e->length; matches && i < t->used; i++) {
+    const size_t p = strlen(f->prompt);
+    bool matches = t->used >= p + e->length && memcmp(t->row, f->prompt, p) == 0 &&
+                   memcmp(t->row + p, e->line, e->length) == 0;
+    for (size_t i = p + e->length; matches && i < t->used; i++) {
         matches = t->row[i] == ' ';
     }
     if (!matches) {
@@ -100,7 +126,7 @@ static void check_consistent(struct fixture *f)
                 e->line);
     }
     CHECK_EQ(matches, true);
-    CHECK_EQ(f->terminal.cursor, e->cursor);
+    CHECK_EQ(f->terminal.cursor, p + e->cursor);
 }
 
 /* Press each key in turn, checking after each; return the last result. */
@@ -141,9 +167,17 @@ static void enter(struct fixture *f, const char *expected)
 {
     CHECK_EQ(type(f, "\n"), LINE_EDITOR_DONE);
     CHECK_EQ(strcmp(line_editor_line(&f->editor), expected), 0);
-    /* The terminal row it ended shows the whole line. */
-    CHECK_EQ(strcmp(f->terminal.finished, expected), 0);
-    line_editor_start(&f->editor);
+    /* The terminal row it ended shows the prompt and the whole line. */
+    const size_t p = strlen(f->prompt);
+    CHECK_EQ(strncmp(f->terminal.finished, f->prompt, p), 0);
+    /* The finished row has its trailing blanks trimmed: so must `expected`. */
+    size_t length = strlen(expected);
+    while (length > 0 && expected[length - 1] == ' ') {
+        length--;
+    }
+    CHECK_EQ(strlen(f->terminal.finished + p), length);
+    CHECK_EQ(strncmp(f->terminal.finished + p, expected, length), 0);
+    restart(f);
     check_consistent(f);
 }
 
@@ -207,7 +241,7 @@ static void test_ctrl_c(void)
     /* The whole line stays visible, followed by ^C. */
     CHECK_EQ(strcmp(f.terminal.finished, "version^C"), 0);
     /* A cancelled line does not join the history. */
-    line_editor_start(&f.editor);
+    restart(&f);
     key(&f, KEY_CODE_UP);
     check_line(&f, "", 0);
 }
@@ -297,12 +331,115 @@ static void test_history_keeps_the_newest(void)
     check_line(&f, "cmd5", 4);
 }
 
+static const char *const words[] = {"help", "echo", "version", "verify", "very", "uptime", "up"};
+#define WORD_COUNT (sizeof words / sizeof words[0])
+
+static void tab(struct fixture *f)
+{
+    key(f, '\t');
+}
+
+static void test_completion(void)
+{
+    struct fixture f;
+    setup_with_prompt(&f, "> ");
+    line_editor_set_words(&f.editor, words, WORD_COUNT);
+
+    /* One match: completed, with a space after it. */
+    type(&f, "upt");
+    tab(&f);
+    check_line(&f, "uptime ", 7);
+    enter(&f, "uptime ");
+
+    /* A full word with one match still gets its space. */
+    type(&f, "help");
+    tab(&f);
+    check_line(&f, "help ", 5);
+    tab(&f); /* past the first word: nothing */
+    check_line(&f, "help ", 5);
+    enter(&f, "help ");
+
+    /* Several matches: extended to what they share ("ver"), then listed. */
+    type(&f, "v");
+    tab(&f);
+    check_line(&f, "ver", 3);
+    const size_t logged = f.terminal.log_length;
+    tab(&f);
+    check_line(&f, "ver", 3);
+    CHECK_EQ(strcmp(f.terminal.log + logged, "> ver\nversion  verify  very\n"), 0);
+    type(&f, "s");
+    tab(&f);
+    check_line(&f, "version ", 8);
+    enter(&f, "version ");
+
+    /* "up" is a word and the start of "uptime": listed, not completed. */
+    type(&f, "up");
+    tab(&f);
+    check_line(&f, "up", 2);
+    CHECK_EQ(strcmp(f.terminal.finished, "uptime  up"), 0);
+    enter(&f, "up");
+
+    /* An empty line lists every word. */
+    tab(&f);
+    CHECK_EQ(strcmp(f.terminal.finished, "help  echo  version  verify  very  uptime  up"), 0);
+    check_line(&f, "", 0);
+
+    /* No match, or the cursor inside a word: nothing happens. */
+    type(&f, "xyz");
+    const unsigned int newlines = f.terminal.newlines;
+    tab(&f);
+    check_line(&f, "xyz", 3);
+    type(&f, "\b\b\bupt");
+    key(&f, KEY_CODE_LEFT);
+    tab(&f);
+    check_line(&f, "upt", 2);
+    CHECK_EQ(f.terminal.newlines, newlines);
+
+    /* Completing before existing arguments steps over their space. */
+    key(&f, KEY_CODE_HOME);
+    type(&f, "\x05"); /* Ctrl+E */
+    type(&f, " now");
+    key(&f, KEY_CODE_HOME);
+    key(&f, KEY_CODE_RIGHT);
+    key(&f, KEY_CODE_RIGHT);
+    key(&f, KEY_CODE_RIGHT);
+    tab(&f);
+    check_line(&f, "uptime now", 7);
+
+    /* A listing with the cursor mid-line puts the cursor back. */
+    CHECK_EQ(type(&f, "\x03"), LINE_EDITOR_CANCELLED);
+    restart(&f);
+    type(&f, "v");
+    tab(&f);
+    type(&f, " x");
+    key(&f, KEY_CODE_LEFT);
+    key(&f, KEY_CODE_LEFT);
+    tab(&f);
+    check_line(&f, "ver x", 3);
+    CHECK_EQ(strcmp(f.terminal.finished, "version  verify  very"), 0);
+}
+
+static void test_completion_at_the_length_limit(void)
+{
+    struct fixture f;
+    setup(&f);
+    line_editor_set_words(&f.editor, words, WORD_COUNT);
+    for (int i = 0; i < LINE_EDITOR_MAX - 2; i++) {
+        type(&f, " ");
+    }
+    key(&f, KEY_CODE_HOME);
+    type(&f, "up");
+    tab(&f); /* no room for the rest: the line stays full and consistent */
+    CHECK_EQ(f.editor.length, LINE_EDITOR_MAX);
+}
+
 static void test_random_keys(void)
 {
     /* Random keys keep the terminal and the editor in step (checked after
      * every key) and stay within the buffers (checked by the sanitizers). */
     struct fixture f;
-    setup(&f);
+    setup_with_prompt(&f, "$ ");
+    line_editor_set_words(&f.editor, words, WORD_COUNT);
     srand(7);
     const uint8_t choices[] = {'a',
                                'b',
@@ -322,7 +459,11 @@ static void test_random_keys(void)
                                '\n',
                                0x03,
                                0xff,
-                               0x00};
+                               0x00,
+                               '\t',
+                               'v',
+                               'e',
+                               'u'};
     for (int i = 0; i < 200000; i++) {
         uint8_t k = choices[rand() % (int)sizeof choices];
         if (k == 'a' && rand() % 4 == 0) {
@@ -333,7 +474,7 @@ static void test_random_keys(void)
             continue;
         }
         if (keys(&f, &k, 1) != LINE_EDITOR_EDITING) {
-            line_editor_start(&f.editor);
+            restart(&f);
             check_consistent(&f);
         }
     }
@@ -347,6 +488,8 @@ int main(void)
     test_full_line();
     test_history();
     test_history_keeps_the_newest();
+    test_completion();
+    test_completion_at_the_length_limit();
     test_random_keys();
     UNIT_TEST_MAIN_END("line_editor");
 }

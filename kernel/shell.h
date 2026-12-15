@@ -2,8 +2,9 @@
  * kernel/shell.h - A minimal interactive shell.
  *
  * Reads lines from the keyboard with the line editor (lib/line_editor.h:
- * cursor movement, history with Up and Down, Ctrl+C to abandon a line),
- * splits them into arguments (see lib/args.h) and runs built-in commands.
+ * cursor movement, history with Up and Down, Tab to complete a command
+ * name, Ctrl+C to abandon a line), splits them into arguments (see
+ * lib/args.h) and runs built-in commands.
  * Output goes to the console, serial and screen. Type `help` for the list
  * of commands. Lines are at most LINE_EDITOR_MAX characters.
  */
