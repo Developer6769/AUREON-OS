@@ -224,15 +224,22 @@ static void editor_putc(void *context, char c)
 /* Kept for the whole session, so the history lasts. */
 static struct line_editor editor;
 
+/* The command names, for Tab completion. */
+static const char *command_names[COMMAND_COUNT];
+
 void shell_run(void)
 {
     char line[LINE_EDITOR_MAX + 1];
 
     line_editor_init(&editor, editor_putc, NULL);
+    for (size_t i = 0; i < COMMAND_COUNT; i++) {
+        command_names[i] = commands[i].name;
+    }
+    line_editor_set_words(&editor, command_names, COMMAND_COUNT);
     console_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
     for (;;) {
         console_write(PROMPT);
-        line_editor_start(&editor);
+        line_editor_start(&editor, PROMPT);
         enum line_editor_result result;
         do {
             result = line_editor_key(&editor, (uint8_t)wait_for_char());

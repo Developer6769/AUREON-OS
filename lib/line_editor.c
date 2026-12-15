@@ -61,11 +61,18 @@ static size_t line_length(const char *line)
 void line_editor_init(struct line_editor *editor, void (*putc)(void *context, char c),
                       void *context)
 {
-    *editor = (struct line_editor){.putc = putc, .context = context};
+    *editor = (struct line_editor){.putc = putc, .context = context, .prompt = ""};
 }
 
-void line_editor_start(struct line_editor *editor)
+void line_editor_set_words(struct line_editor *editor, const char *const *words, size_t count)
 {
+    editor->words = words;
+    editor->word_count = count;
+}
+
+void line_editor_start(struct line_editor *editor, const char *prompt)
+{
+    editor->prompt = prompt;
     editor->line[0] = '\0';
     editor->length = 0;
     editor->cursor = 0;
@@ -132,6 +139,100 @@ static void move_to_end(struct line_editor *editor)
     }
 }
 
+/* Whether `word` starts with the first `length` characters of `prefix`. */
+static int starts_with(const char *word, const char *prefix, size_t length)
+{
+    for (size_t i = 0; i < length; i++) {
+        if (word[i] != prefix[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Write the matches on a line of their own, then the prompt and the line
+ * again, with the cursor back where it was. */
+static void list_matches(struct line_editor *editor, size_t prefix_length)
+{
+    const size_t cursor = editor->cursor;
+    move_to_end(editor);
+    put(editor, '\n');
+    int first = 1;
+    for (size_t i = 0; i < editor->word_count; i++) {
+        const char *word = editor->words[i];
+        if (!starts_with(word, editor->line, prefix_length)) {
+            continue;
+        }
+        if (!first) {
+            put(editor, ' ');
+            put(editor, ' ');
+        }
+        first = 0;
+        for (const char *p = word; *p != '\0'; p++) {
+            put(editor, *p);
+        }
+    }
+    put(editor, '\n');
+    for (const char *p = editor->prompt; *p != '\0'; p++) {
+        put(editor, *p);
+    }
+    for (size_t i = 0; i < editor->length; i++) {
+        put(editor, editor->line[i]);
+    }
+    put_repeated(editor, '\b', editor->length - cursor);
+    editor->cursor = cursor;
+}
+
+static void complete(struct line_editor *editor)
+{
+    /* Only the first word, with the cursor at its end. */
+    const size_t prefix_length = editor->cursor;
+    for (size_t i = 0; i < prefix_length; i++) {
+        if (editor->line[i] == ' ') {
+            return;
+        }
+    }
+    if (editor->cursor < editor->length && editor->line[editor->cursor] != ' ') {
+        return;
+    }
+
+    const char *match = NULL;
+    size_t matches = 0;
+    size_t common = 0; /* length of the start all matches share */
+    for (size_t i = 0; i < editor->word_count; i++) {
+        const char *word = editor->words[i];
+        if (!starts_with(word, editor->line, prefix_length)) {
+            continue;
+        }
+        if (matches == 0) {
+            match = word;
+            common = line_length(word);
+        } else {
+            size_t shared = 0;
+            while (shared < common && word[shared] == match[shared]) {
+                shared++;
+            }
+            common = shared;
+        }
+        matches++;
+    }
+    if (matches == 0) {
+        return;
+    }
+    for (size_t i = prefix_length; i < common; i++) {
+        insert(editor, match[i]);
+    }
+    if (matches == 1) {
+        if (editor->cursor == editor->length) {
+            insert(editor, ' ');
+        } else {
+            put(editor, editor->line[editor->cursor++]); /* step over the space */
+        }
+    } else if (common == prefix_length) {
+        list_matches(editor, prefix_length);
+    }
+}
+
 static void remember(struct line_editor *editor)
 {
     if (editor->length == 0) {
@@ -174,6 +275,9 @@ enum line_editor_result line_editor_key(struct line_editor *editor, uint8_t key)
             editor->cursor--;
             delete_at_cursor(editor);
         }
+        break;
+    case '\t':
+        complete(editor);
         break;
     case KEY_CODE_DELETE:
         if (editor->cursor < editor->length) {
