@@ -1,18 +1,15 @@
 /*
  * kernel/shell.h - A minimal interactive shell.
  *
- * Reads lines from the keyboard, echoing what is typed to the serial port,
+ * Reads lines from the keyboard with the line editor (lib/line_editor.h:
+ * cursor movement, history with Up and Down, Ctrl+C to abandon a line),
  * splits them into arguments (see lib/args.h) and runs built-in commands.
- * Output goes to the serial port. Type `help` for the list of commands.
- *
- * Line editing: printable characters are added and echoed, Backspace
- * deletes the last one, Enter runs the line, Ctrl+C abandons it. Lines are
- * at most SHELL_LINE_MAX characters; further characters are ignored.
+ * Output goes to the console, serial and screen. Type `help` for the list
+ * of commands. Lines are at most LINE_EDITOR_MAX characters.
  */
 #ifndef AUREON_KERNEL_SHELL_H
 #define AUREON_KERNEL_SHELL_H
 
-#define SHELL_LINE_MAX 120
 #define SHELL_ARGS_MAX 16
 
 /* Run the shell forever. Needs the keyboard (keyboard_init() succeeded) and

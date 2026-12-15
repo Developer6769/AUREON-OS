@@ -187,7 +187,7 @@ def keys_for(text: str) -> tuple[str, ...]:
 
 # A normal boot ends in the shell. The test types each step's keys (QEMU
 # `sendkey` names) and expects its lines: first the prompt with the line as
-# echoed (after applying Backspaces, see apply_backspaces()), then the
+# echoed (as a terminal shows it, see as_shown()), then the
 # command's output. The next prompt follows on the same line as the next
 # command, so each step starts with "aureon> ".
 PROMPT = "aureon> "
@@ -254,9 +254,27 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}echo done"),
         lit("done"),
     ]),
-    # Enough output to scroll the screen (44 rows at QEMU's default
-    # 1280x800) by one row: the screen check then expects the banner gone
-    # off the top.
+    # Up recalls the last line.
+    (("up", "ret"), [
+        lit(f"{PROMPT}echo done"),
+        lit("done"),
+    ]),
+    # Editing in the middle of the line: Left three times, insert, End.
+    (keys_for("echo wrld") + ("left",) * 3 + keys_for("o") + ("end",) + keys_for("!")
+     + ("ret",), [
+        lit(f"{PROMPT}echo world!"),
+        lit("world!"),
+    ]),
+    # Up twice reaches the line before; a shorter one replaces a longer one.
+    # Home, then Delete four times removes "echo", and the new start goes in
+    # front of the rest.
+    (("up", "up", "home") + ("delete",) * 4 + keys_for("echo all") + ("ret",), [
+        lit(f"{PROMPT}echo all done"),
+        lit("all done"),
+    ]),
+    # More output, so the screen (44 rows at QEMU's default 1280x800) has
+    # scrolled well past the boot log: the screen check expects its start
+    # gone off the top.
     (keys_for("help") + ("ret",), [
         lit(f"{PROMPT}help"),
         lit("  help            list the commands"),
@@ -274,17 +292,23 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 ]
 
 
-def apply_backspaces(line: str) -> str:
-    """The line as a terminal shows it: each backspace removes the character
-    before it. The shell erases a character with backspace, space,
-    backspace."""
+def as_shown(line: str) -> str:
+    """The line as a terminal shows it, as the console draws it: a backspace
+    moves the cursor one place left without erasing, and each character is
+    written at the cursor, over what is there. The line editor erases with
+    backspace, space, backspace, and redraws the rest of the line after an
+    insertion or deletion in the middle."""
     shown: list[str] = []
+    cursor = 0
     for c in line:
         if c == "\b":
-            if shown:
-                shown.pop()
+            cursor = max(cursor - 1, 0)
+        elif cursor < len(shown):
+            shown[cursor] = c
+            cursor += 1
         else:
             shown.append(c)
+            cursor += 1
     return "".join(shown)
 
 # Seconds between keys. `sendkey` holds each key for 100 ms; waiting longer
@@ -363,7 +387,7 @@ def check_screen(monitor: Path, captured: list[str],
     # (text, drawn in red) for each screen row the serial output takes up.
     expected: list[tuple[str, bool]] = []
     for line in captured[start:] + [pending]:
-        text = apply_backspaces(line).rstrip()
+        text = as_shown(line).rstrip()
         red = text.startswith(("[exception]", "[panic]"))
         expected.extend((row, red) for row in screen_text.wrap_lines([text], columns))
     visible = expected[-rows:]
@@ -556,7 +580,7 @@ def run(args: argparse.Namespace) -> int:
                            f"{wanted[next_index].pattern!r}")
                 break
             captured.append(line)
-            if wanted[next_index].fullmatch(apply_backspaces(line).rstrip()):
+            if wanted[next_index].fullmatch(as_shown(line).rstrip()):
                 next_index += 1
             elif any(marker in line for marker in FATAL_MARKERS):
                 # An expected panic was matched above; any other is a failure.
