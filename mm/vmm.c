@@ -365,6 +365,35 @@ void vmm_free_pages(uint64_t address, unsigned int pages)
     }
 }
 
+/* The next free address in the MMIO area, guard page included. Mappings are
+ * never removed, so a bump pointer is all the area needs. */
+static uint64_t mmio_next = VMM_MMIO_AREA;
+
+uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages)
+{
+    /* The mask test rejects both an unaligned address and one beyond the
+     * 52-bit physical address space. */
+    if (pages == 0 || (physical_address & ~PTE_ADDRESS_MASK) != 0) {
+        panic("vmm_map_mmio: bad physical address or size");
+    }
+    const uint64_t range_size = ((uint64_t)pages + 1) * PAGING_PAGE_SIZE;
+    if (range_size > VMM_MMIO_AREA + VMM_MMIO_AREA_SIZE - mmio_next) {
+        panic("vmm_map_mmio: the MMIO area is full");
+    }
+    const uint64_t address = mmio_next + PAGING_PAGE_SIZE; /* above the guard page */
+    mmio_next += range_size;
+
+    for (unsigned int i = 0; i < pages; i++) {
+        const uint64_t offset = (uint64_t)i * PAGING_PAGE_SIZE;
+        if (vmm_map_page(address + offset, physical_address + offset,
+                         PTE_WRITABLE | PTE_CACHE_DISABLE | PTE_WRITE_THROUGH | PTE_NO_EXECUTE) !=
+            PAGE_TABLE_OK) {
+            panic("vmm_map_mmio: a fresh address was already mapped");
+        }
+    }
+    return address;
+}
+
 /* An unused kernel address: 64 TiB above the HHDM base, far past any RAM it
  * maps, and below the kernel image. */
 #define VMM_TEST_ADDRESS 0xffffc00000000000ull
