@@ -156,14 +156,107 @@ SELFTEST_CASES: dict[str, list[str]] = {
 
 CASES = ("normal", *SELFTEST_CASES)
 
-# A normal boot ends by echoing lines typed on the keyboard. Once it says so,
-# the test types TYPED_KEYS (QEMU `sendkey` names) and expects TYPED_LINE
-# back: shifted letters and a shifted digit, punctuation, a space, and a
-# typo corrected with Backspace.
-ECHO_READY = lit("[kbd] echoing typed lines; Enter ends a line")
-TYPED_KEYS = ("shift-h", "e", "l", "l", "p", "backspace", "o", "comma", "spc",
-              "shift-w", "o", "r", "l", "d", "shift-1", "ret")
-TYPED_LINE = "Hello, World!"
+
+def keys_for(text: str) -> tuple[str, ...]:
+    """QEMU `sendkey` names that type `text` (lowercase letters, digits and
+    the few symbols the session uses) on a US keyboard."""
+    names = {" ": "spc", ",": "comma", ".": "dot", "-": "minus",
+             '"': "shift-apostrophe", "!": "shift-1"}
+    keys = []
+    for c in text:
+        if c in names:
+            keys.append(names[c])
+        elif c.isupper():
+            keys.append(f"shift-{c.lower()}")
+        else:
+            keys.append(c)
+    return tuple(keys)
+
+
+# A normal boot ends in the shell. The test types each step's keys (QEMU
+# `sendkey` names) and expects its lines: first the prompt with the line as
+# echoed (after applying Backspaces, see apply_backspaces()), then the
+# command's output. The next prompt follows on the same line as the next
+# command, so each step starts with "aureon> ".
+PROMPT = "aureon> "
+SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("help") + ("ret",), [
+        lit(f"{PROMPT}help"),
+        lit("  help            list the commands"),
+        lit("  echo [text ...] print the arguments"),
+        lit("  version         print the kernel version"),
+        lit("  uptime          time since the timer started"),
+        lit("  mem             physical memory and heap use"),
+        lit("  stats           interrupt and keyboard counters"),
+    ]),
+    # Shift, a shifted digit, punctuation, and a typo fixed with Backspace.
+    (keys_for("echo Hellp") + ("backspace",) + keys_for("o, World!") + ("ret",), [
+        lit(f"{PROMPT}echo Hello, World!"),
+        lit("Hello, World!"),
+    ]),
+    # Quotes keep the two spaces inside one argument.
+    (keys_for('echo "a  b"   c') + ("ret",), [
+        lit(f'{PROMPT}echo "a  b"   c'),
+        lit("a  b c"),
+    ]),
+    (keys_for("version") + ("ret",), [
+        lit(f"{PROMPT}version"),
+        rf"AUREON OS {re.escape('0.1.0-dev')}",
+    ]),
+    (keys_for("uptime") + ("ret",), [
+        lit(f"{PROMPT}uptime"),
+        r"up [0-9]+\.[0-9]{2} s \([1-9][0-9]* timer ticks\)",
+    ]),
+    (keys_for("mem") + ("ret",), [
+        lit(f"{PROMPT}mem"),
+        r"physical: [1-9][0-9]* KiB free of [1-9][0-9]* KiB tracked",
+        r"heap: [0-9]+ allocations, [0-9]+ bytes used of [0-9]+ KiB",
+    ]),
+    (keys_for("stats") + ("ret",), [
+        lit(f"{PROMPT}stats"),
+        r"timer ticks: [1-9][0-9]*",
+        # At least the keys typed so far, pressed and released.
+        r"key events: [1-9][0-9]+",
+        lit("keys dropped: 0"),
+        r"spurious IRQs: [0-9]+",
+    ]),
+    (keys_for("uptime now") + ("ret",), [
+        lit(f"{PROMPT}uptime now"),
+        lit("uptime: too many arguments"),
+    ]),
+    (keys_for("reboot") + ("ret",), [
+        lit(f"{PROMPT}reboot"),
+        lit("unknown command: reboot (type 'help' for a list)"),
+    ]),
+    (keys_for('echo "oops') + ("ret",), [
+        lit(f'{PROMPT}echo "oops'),
+        lit("error: unterminated quote"),
+    ]),
+    # Ctrl+C abandons the line: nothing runs.
+    (keys_for("version") + ("ctrl-c",), [
+        lit(f"{PROMPT}version^C"),
+    ]),
+    # An empty line runs nothing either; the next prompt follows.
+    (("ret",) + keys_for("echo done") + ("ret",), [
+        lit(PROMPT.rstrip()),  # "aureon> " with its trailing space removed
+        lit(f"{PROMPT}echo done"),
+        lit("done"),
+    ]),
+]
+
+
+def apply_backspaces(line: str) -> str:
+    """The line as a terminal shows it: each backspace removes the character
+    before it. The shell erases a character with backspace, space,
+    backspace."""
+    shown: list[str] = []
+    for c in line:
+        if c == "\b":
+            if shown:
+                shown.pop()
+        else:
+            shown.append(c)
+    return "".join(shown)
 
 # Seconds between keys. `sendkey` holds each key for 100 ms; waiting longer
 # than that keeps every press and release in order.
@@ -247,19 +340,33 @@ def expected_lines(case: str) -> list[str]:
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
     ]
     if case == "normal":
-        return [
+        lines = [
             *common,
             lit("[boot] early initialization complete"),
-            ECHO_READY,
-            # The keys in TYPED_KEYS, typed once ECHO_READY is seen.
-            lit(f"[kbd] line: {TYPED_LINE}"),
+            lit("[shell] AUREON OS shell; type 'help' for commands"),
         ]
+        for _keys, step_lines in SHELL_SESSION:
+            lines.extend(step_lines)
+        return lines
     return [
         *common,
         lit(f"[selftest] triggering {case}"),
         *SELFTEST_CASES[case],
         lit("[panic] system halted"),
     ]
+
+
+def typing_points(case: str) -> dict[int, tuple[str, ...]]:
+    """Keys to type just before waiting for the expected line at each index:
+    the start of every shell session step, in a normal boot."""
+    if case != "normal":
+        return {}
+    points = {}
+    index = len(expected_lines(case)) - sum(len(lines) for _keys, lines in SHELL_SESSION)
+    for keys, step_lines in SHELL_SESSION:
+        points[index] = keys
+        index += len(step_lines)
+    return points
 
 
 def build_command(args: argparse.Namespace) -> list[str]:
@@ -303,6 +410,7 @@ def run(args: argparse.Namespace) -> int:
             return 2
 
     wanted = [re.compile(pattern) for pattern in expected_lines(args.case)]
+    to_type = typing_points(args.case)
     command = build_command(args)
     print("boot_test: " + " ".join(shlex.quote(part) for part in command))
 
@@ -323,6 +431,9 @@ def run(args: argparse.Namespace) -> int:
 
     try:
         while next_index < len(wanted):
+            keys = to_type.pop(next_index, None)
+            if keys is not None:
+                type_keys(args.monitor, keys)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 failure = (f"timed out after {args.timeout}s waiting for: "
@@ -337,9 +448,7 @@ def run(args: argparse.Namespace) -> int:
                            f"{wanted[next_index].pattern!r}")
                 break
             captured.append(line)
-            if wanted[next_index].fullmatch(line.strip()):
-                if wanted[next_index].pattern == ECHO_READY:
-                    type_keys(args.monitor, TYPED_KEYS)
+            if wanted[next_index].fullmatch(apply_backspaces(line).rstrip()):
                 next_index += 1
             elif any(marker in line for marker in FATAL_MARKERS):
                 # An expected panic was matched above; any other is a failure.
@@ -411,8 +520,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--ovmf-vars", required=True, type=Path,
                         help="OVMF variable store to start from; it is never modified, "
                              "each run boots with a private copy")
-    parser.add_argument("--timeout", type=float, default=30.0,
-                        help="seconds to wait for all expected lines (default: 30)")
+    parser.add_argument("--timeout", type=float, default=60.0,
+                        help="seconds to wait for all expected lines (default: 60)")
     parser.add_argument("--log", default=None,
                         help="file to save the captured serial output to "
                              "(default: build/boot_test_<case>.log; '' to disable)")

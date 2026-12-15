@@ -1,0 +1,260 @@
+/*
+ * kernel/shell.c - A minimal interactive shell. See shell.h.
+ */
+#include "kernel/shell.h"
+
+#include "arch/x86_64/cpu.h"
+#include "arch/x86_64/irq.h"
+#include "drivers/input/keyboard.h"
+#include "drivers/serial/uart16550.h"
+#include "drivers/timer/pit.h"
+#include "kernel/version.h"
+#include "lib/args.h"
+#include "lib/format.h"
+#include "lib/string.h"
+#include "mm/kheap.h"
+#include "mm/pmm.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define PROMPT "aureon> "
+
+#define CHAR_CTRL_C 0x03
+
+struct command {
+    const char *name;
+    const char *usage; /* arguments, for help; "" if none */
+    const char *summary;
+    size_t max_args; /* not counting the command name */
+    void (*run)(size_t argc, char **argv);
+};
+
+static void write_dec(uint64_t value)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, value);
+    uart16550_write(number);
+}
+
+/* Write `value` with exactly `digits` digits, padded with leading zeros. */
+static void write_dec_padded(uint64_t value, unsigned int digits)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    const size_t length = format_dec_u64(number, sizeof number, value);
+    for (size_t i = length; i < digits; i++) {
+        uart16550_putc('0');
+    }
+    uart16550_write(number);
+}
+
+static void command_help(size_t argc, char **argv);
+
+static void command_echo(size_t argc, char **argv)
+{
+    for (size_t i = 1; i < argc; i++) {
+        if (i > 1) {
+            uart16550_putc(' ');
+        }
+        uart16550_write(argv[i]);
+    }
+    uart16550_putc('\n');
+}
+
+static void command_version(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    uart16550_write(AUREON_NAME " " AUREON_VERSION_STRING "\n");
+}
+
+static void command_uptime(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    const uint64_t ticks = pit_ticks();
+    const uint64_t nanoseconds = ticks * pit_tick_length_ns();
+    const uint64_t hundredths = nanoseconds / 10000000u;
+
+    uart16550_write("up ");
+    write_dec(hundredths / 100);
+    uart16550_putc('.');
+    write_dec_padded(hundredths % 100, 2);
+    uart16550_write(" s (");
+    write_dec(ticks);
+    uart16550_write(" timer ticks)\n");
+}
+
+static void command_mem(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    const uint64_t page_kib = 4;
+    const struct kheap_stats heap = kheap_stats();
+
+    uart16550_write("physical: ");
+    write_dec(pmm_free_page_count() * page_kib);
+    uart16550_write(" KiB free of ");
+    write_dec(pmm_tracked_page_count() * page_kib);
+    uart16550_write(" KiB tracked\n");
+    uart16550_write("heap: ");
+    write_dec(heap.allocation_count);
+    uart16550_write(" allocations, ");
+    write_dec(heap.used_bytes);
+    uart16550_write(" bytes used of ");
+    write_dec(heap.chunk_bytes / 1024);
+    uart16550_write(" KiB\n");
+}
+
+static void command_stats(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    uart16550_write("timer ticks: ");
+    write_dec(pit_ticks());
+    uart16550_write("\nkey events: ");
+    write_dec(keyboard_event_count());
+    uart16550_write("\nkeys dropped: ");
+    write_dec(keyboard_dropped_count());
+    uart16550_write("\nspurious IRQs: ");
+    write_dec(irq_spurious_count());
+    uart16550_putc('\n');
+}
+
+static const struct command commands[] = {
+    {"help", "", "list the commands", 0, command_help},
+    {"echo", "[text ...]", "print the arguments", SHELL_ARGS_MAX, command_echo},
+    {"version", "", "print the kernel version", 0, command_version},
+    {"uptime", "", "time since the timer started", 0, command_uptime},
+    {"mem", "", "physical memory and heap use", 0, command_mem},
+    {"stats", "", "interrupt and keyboard counters", 0, command_stats},
+};
+
+#define COMMAND_COUNT (sizeof commands / sizeof commands[0])
+
+/* Width of the "name usage" column in help. */
+#define HELP_COLUMN 18
+
+static void command_help(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    for (size_t i = 0; i < COMMAND_COUNT; i++) {
+        size_t width = 2;
+        uart16550_write("  ");
+        uart16550_write(commands[i].name);
+        width += strlen(commands[i].name);
+        if (commands[i].usage[0] != '\0') {
+            uart16550_putc(' ');
+            uart16550_write(commands[i].usage);
+            width += 1 + strlen(commands[i].usage);
+        }
+        do {
+            uart16550_putc(' ');
+            width++;
+        } while (width < HELP_COLUMN);
+        uart16550_write(commands[i].summary);
+        uart16550_putc('\n');
+    }
+}
+
+static const struct command *find_command(const char *name)
+{
+    for (size_t i = 0; i < COMMAND_COUNT; i++) {
+        if (strcmp(commands[i].name, name) == 0) {
+            return &commands[i];
+        }
+    }
+    return NULL;
+}
+
+void shell_execute(char *line)
+{
+    char *argv[SHELL_ARGS_MAX + 1];
+    size_t argc;
+
+    const enum args_result result = args_split(line, argv, SHELL_ARGS_MAX + 1, &argc);
+    if (result != ARGS_OK) {
+        uart16550_write("error: ");
+        uart16550_write(args_result_name(result));
+        uart16550_putc('\n');
+        return;
+    }
+    if (argc == 0) {
+        return;
+    }
+    const struct command *command = find_command(argv[0]);
+    if (command == NULL) {
+        uart16550_write("unknown command: ");
+        uart16550_write(argv[0]);
+        uart16550_write(" (type 'help' for a list)\n");
+        return;
+    }
+    if (argc - 1 > command->max_args) {
+        uart16550_write(command->name);
+        uart16550_write(": too many arguments\n");
+        return;
+    }
+    command->run(argc, argv);
+}
+
+/* Wait for the next typed character, sleeping with interrupts enabled. */
+static char wait_for_char(void)
+{
+    for (;;) {
+        char c;
+        /* Check with interrupts off, so a key cannot arrive between the
+         * check and the HLT and be left waiting. */
+        cpu_disable_interrupts();
+        if (keyboard_read_char(&c)) {
+            cpu_enable_interrupts();
+            return c;
+        }
+        cpu_enable_interrupts_and_wait();
+    }
+}
+
+/*
+ * Read one line into `line` (SHELL_LINE_MAX + 1 bytes), echoing it. Returns
+ * true when Enter ends it, false when Ctrl+C abandons it.
+ */
+static bool read_line(char *line)
+{
+    size_t length = 0;
+
+    for (;;) {
+        const char c = wait_for_char();
+        if (c == '\n') {
+            uart16550_putc('\n');
+            line[length] = '\0';
+            return true;
+        }
+        if (c == CHAR_CTRL_C) {
+            uart16550_write("^C\n");
+            return false;
+        }
+        if (c == '\b') {
+            if (length > 0) {
+                length--;
+                uart16550_write("\b \b"); /* erase it on the terminal */
+            }
+        } else if (c >= ' ' && c <= '~' && length < SHELL_LINE_MAX) {
+            line[length++] = c;
+            uart16550_putc(c);
+        }
+    }
+}
+
+void shell_run(void)
+{
+    char line[SHELL_LINE_MAX + 1];
+
+    uart16550_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
+    for (;;) {
+        uart16550_write(PROMPT);
+        if (read_line(line)) {
+            shell_execute(line);
+        }
+    }
+}

@@ -56,6 +56,7 @@ KERNEL_SRCS := \
 	kernel/panic.c \
 	kernel/cmdline.c \
 	kernel/selftest.c \
+	kernel/shell.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
 	arch/x86_64/idt.c \
