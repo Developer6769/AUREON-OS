@@ -31,6 +31,7 @@
 #ifndef AUREON_LIB_LINE_EDITOR_H
 #define AUREON_LIB_LINE_EDITOR_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -59,6 +60,8 @@ struct line_editor {
     const char *const *words;
     size_t word_count;
     const char *prompt;
+    /* Called with true before the prompt is drawn again, false after. */
+    void (*prompt_hook)(void *context, bool prompt);
     void (*putc)(void *context, char c);
     void *context;
 };
@@ -69,6 +72,12 @@ void line_editor_init(struct line_editor *editor, void (*putc)(void *context, ch
 
 /* The words Tab completes (none at first). They must stay valid. */
 void line_editor_set_words(struct line_editor *editor, const char *const *words, size_t count);
+
+/* Have `hook` called around each redraw of the prompt, as (context, true)
+ * before it and (context, false) after: the shell uses it to color the
+ * prompt. None at first. */
+void line_editor_set_prompt_hook(struct line_editor *editor,
+                                 void (*hook)(void *context, bool prompt));
 
 /*
  * Start a new, empty line. `prompt` is what the caller has already written

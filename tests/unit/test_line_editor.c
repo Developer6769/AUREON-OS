@@ -419,6 +419,47 @@ static void test_completion(void)
     CHECK_EQ(strcmp(f.terminal.finished, "version  verify  very"), 0);
 }
 
+/* Where the terminal's cursor was at each prompt hook call. */
+static size_t hook_cursors[8];
+static bool hook_states[8];
+static size_t hook_calls = 0;
+
+static void record_hook(void *context, bool prompt)
+{
+    const struct terminal *t = context;
+    if (hook_calls < 8) {
+        hook_cursors[hook_calls] = t->cursor;
+        hook_states[hook_calls] = prompt;
+    }
+    hook_calls++;
+}
+
+static void test_prompt_hook(void)
+{
+    struct fixture f;
+    setup_with_prompt(&f, "> ");
+    line_editor_set_words(&f.editor, words, WORD_COUNT);
+    line_editor_set_prompt_hook(&f.editor, record_hook);
+    hook_calls = 0;
+
+    /* Completing, editing and Enter do not draw the prompt: no calls. */
+    type(&f, "upt");
+    tab(&f);
+    type(&f, "x\b");
+    enter(&f, "uptime ");
+    CHECK_EQ(hook_calls, 0);
+
+    /* A listing draws it again, between the two calls. */
+    type(&f, "v");
+    tab(&f);
+    tab(&f);
+    CHECK_EQ(hook_calls, 2);
+    CHECK_EQ(hook_states[0], true);
+    CHECK_EQ(hook_cursors[0], 0);
+    CHECK_EQ(hook_states[1], false);
+    CHECK_EQ(hook_cursors[1], 2);
+    check_line(&f, "ver", 3);
+}
 static void test_completion_at_the_length_limit(void)
 {
     struct fixture f;
@@ -490,6 +531,7 @@ int main(void)
     test_history_keeps_the_newest();
     test_completion();
     test_completion_at_the_length_limit();
+    test_prompt_hook();
     test_random_keys();
     UNIT_TEST_MAIN_END("line_editor");
 }

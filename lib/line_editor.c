@@ -70,6 +70,12 @@ void line_editor_set_words(struct line_editor *editor, const char *const *words,
     editor->word_count = count;
 }
 
+void line_editor_set_prompt_hook(struct line_editor *editor,
+                                 void (*hook)(void *context, bool prompt))
+{
+    editor->prompt_hook = hook;
+}
+
 void line_editor_start(struct line_editor *editor, const char *prompt)
 {
     editor->prompt = prompt;
@@ -173,8 +179,14 @@ static void list_matches(struct line_editor *editor, size_t prefix_length)
         }
     }
     put(editor, '\n');
+    if (editor->prompt_hook != NULL) {
+        editor->prompt_hook(editor->context, true);
+    }
     for (const char *p = editor->prompt; *p != '\0'; p++) {
         put(editor, *p);
+    }
+    if (editor->prompt_hook != NULL) {
+        editor->prompt_hook(editor->context, false);
     }
     for (size_t i = 0; i < editor->length; i++) {
         put(editor, editor->line[i]);
