@@ -8,10 +8,10 @@ developed and tested in QEMU.
 
 ## Status
 
-**Milestones 0.1 (first boot), 0.2 (CPU foundations) and 0.3 (physical
-memory manager) are complete; Milestone 0.4 (virtual memory) is in
-progress.** AUREON OS boots through UEFI firmware and Limine into its own C
-kernel, which:
+**Milestones 0.1 (first boot), 0.2 (CPU foundations), 0.3 (physical
+memory manager), 0.4 (virtual memory) and 0.5 (kernel heap) are complete;
+Milestone 0.6 (devices) is in progress.** AUREON OS boots through UEFI
+firmware and Limine into its own C kernel, which:
 
 - initializes the COM1 serial port, with a loopback self-test;
 - prints its name and version;
@@ -22,9 +22,9 @@ kernel, which:
   the CPU's segment registers back, that it is in effect;
 - installs a TSS with dedicated stacks for the double fault, NMI and machine
   check handlers, and confirms that the CPU accepted it;
-- installs an IDT with handlers for all 32 CPU exceptions, then tests the
-  whole exception path with a breakpoint that must return with every
-  register intact;
+- installs an IDT with handlers for all 32 CPU exceptions and 16 hardware
+  interrupts, then tests the whole exception path with a breakpoint that
+  must return with every register intact;
 - reports any other exception with its name, error code and full register
   dump, then panics;
 - reads the physical memory map and the higher-half direct map offset from
@@ -41,6 +41,9 @@ kernel, which:
   and tests allocating, freeing and reusing a range;
 - sets up a kernel heap (`kmalloc`/`kfree`) that catches double frees, bad
   pointers and overwritten block headers, and tests it;
+- moves the legacy PICs' interrupts off the exception vectors, puts the local
+  APIC in virtual wire mode, starts a 100 Hz timer and checks, with
+  interrupts enabled, that it ticks;
 - halts the CPU safely.
 
 Serial output from QEMU:
@@ -51,14 +54,15 @@ AUREON OS 0.1.0-dev
 [boot] command line: ""
 [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
 [tss] loaded: tr=0x28 type=busy
-[idt] loaded: 32 exception gates, limit=0x0fff
+[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff
+[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked
 [idt] self-test: int3 handled, execution resumed, registers preserved
 [boot] HHDM offset 0xffff800000000000
 [memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
 [memmap] 0x0000000000001000-0x000000000009ffff 636 KiB usable
-...                                   (29 regions in QEMU with 256 MiB)
-[memmap] 29 regions, usable 213280 KiB
-[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213272 KiB
+...                                   (31 regions in QEMU with 256 MiB)
+[memmap] 31 regions, usable 213264 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213256 KiB
 [pmm] self-test: 2 pages allocated, written, verified and freed
 [vmm] switched to kernel page tables, cr3=0x0000000000003000
 [vmm] kernel image 100 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
@@ -67,18 +71,22 @@ AUREON OS 0.1.0-dev
 [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
 [heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
-[pmm] reclaimed 42392 KiB of bootloader memory from 7 regions, free 254916 KiB
+[pmm] reclaimed 42408 KiB of bootloader memory from 8 regions, free 254916 KiB
+[lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
+[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
+[pit] self-test: 10 ticks received with interrupts enabled
 [boot] early initialization complete, halting
 ```
 
 This is verified automatically on every push: CI runs host-side unit tests,
-builds the kernel and boots it in QEMU. It also boots it fifteen more times with
+builds the kernel and boots it in QEMU. It also boots it sixteen more times with
 `selftest=<case>` on the command line, which makes the kernel deliberately
 trigger a divide error, invalid opcode, general protection fault, page fault,
 double fault, a double free of a physical page, a write to its own code, a
 jump into its data, an overflow of the kernel stack or the double fault
 stack, a write into an allocation's guard page, a bad free of kernel
-memory, or a heap double free, bad free or overflow, and checks each report
+handler, and checks each report and panic (see
+[docs/TESTING.md](docs/TESTING.md)).
 and panic (see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
@@ -86,7 +94,9 @@ and panic (see [docs/TESTING.md](docs/TESTING.md)).
 - Tested only in QEMU (q35 + OVMF). Not tested on real hardware.
 - UEFI boot only; legacy BIOS boot is not supported.
 - Every CPU exception except the breakpoint is fatal: it is reported and the
-  kernel panics. No hardware interrupts (timer, keyboard) are handled yet.
+  kernel panics.
+- Hardware interrupts come only through the legacy PICs (no I/O APIC yet),
+  and the timer is the only device that uses them; no keyboard yet.
 - The exception (IST) stacks get guard pages only once the kernel's page
   tables are in use; during early boot they are unguarded.
 - Serial output only (COM1, polled); no framebuffer output.
@@ -108,10 +118,11 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | Path | Contents |
 |------|----------|
 | `boot/` | Limine bootloader configuration |
-| `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception entry and reporting, port I/O, CPU control |
+| `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception and IRQ entry and dispatch, PICs, local APIC, port I/O, CPU control |
 | `kernel/` | Kernel entry point, version information, panic, command line parsing, fault-injection self-tests |
-| `mm/` | Memory map, page bitmap, physical memory manager, page tables, virtual memory manager |
+| `mm/` | Memory map, page bitmap, physical memory manager, page tables, virtual memory manager, kernel heap |
 | `drivers/serial/` | 16550 UART (COM1) driver |
+| `drivers/timer/` | 8254 PIT driver |
 | `lib/` | Freestanding runtime support (`memcpy` and friends, hex formatting) |
 | `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot and fault-injection tests |
@@ -127,6 +138,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 - [Physical memory](docs/MEMORY.md)
 - [Virtual memory](docs/VIRTUAL_MEMORY.md)
 - [Kernel heap](docs/HEAP.md)
+- [Timer](docs/TIMER.md)
 - [Testing](docs/TESTING.md)
 
 ## Roadmap
@@ -136,9 +148,9 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.1 | First boot, serial output | **Done** |
 | 0.2 | GDT, IDT, exception handling | **Done** |
 | 0.3 | Physical memory manager | **Done** (multi-page allocations deferred until needed) |
-| 0.4 | Virtual memory, paging | In progress (kernel page tables, W^X, guarded kernel and IST stacks, bootloader memory reclaimed, kernel address allocator) |
-| 0.5 | Kernel heap | In progress (`kmalloc`/`kzalloc`/`kfree` with corruption checks) |
-| 0.6 | Timer, framebuffer, keyboard, PCI | Planned |
+| 0.4 | Virtual memory, paging | **Done** (kernel page tables, W^X, guarded stacks, kernel address allocator, MMIO mappings) |
+| 0.5 | Kernel heap | **Done** (`kmalloc`/`kzalloc`/`kfree` with corruption checks) |
+| 0.6 | Timer, framebuffer, keyboard, PCI | In progress (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer) |
 | 0.7 | Threads, scheduler, synchronization | Planned |
 | 0.8 | User mode, system calls | Planned |
 | 0.9 | VFS, initramfs | Planned |
