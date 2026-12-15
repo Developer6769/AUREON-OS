@@ -179,6 +179,7 @@ Each segment is page-aligned, so no page is both writable and executable.
     10 ticks, panicking if they do not come. See [TIMER.md](TIMER.md).
     Then set up the PS/2 controller and keyboard on IRQ 1; without one,
     boot logs why and goes on. See [KEYBOARD.md](KEYBOARD.md).
+    Scan the PCI bus and list each function found ([PCI.md](PCI.md)).
 13. If the command line has `selftest=<case>`, disable interrupts and
     trigger that failure on purpose (`kernel/selftest.c`); it must end in
     the case's report and a panic. An unknown case also panics.
@@ -224,6 +225,13 @@ AUREON OS 0.1.0-dev
 [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
 [pit] self-test: 10 ticks received with interrupts enabled
 [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
+[pci] 6 functions found
+[pci]   00:00.0 8086:29c0 host bridge
+[pci]   00:01.0 1234:1111 VGA controller
+[pci]   00:02.0 8086:10d3 Ethernet controller
+[pci]   00:1f.0 8086:2918 ISA bridge
+[pci]   00:1f.2 8086:2922 SATA controller
+[pci]   00:1f.3 8086:2930 SMBus controller
 [boot] early initialization complete
 [shell] AUREON OS shell; type 'help' for commands
 aureon> echo Hello, World!
@@ -251,6 +259,7 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `arch/x86_64/pic.c`, `lapic.c`, `irq.c` | Legacy PICs, local APIC virtual wire mode, IRQ dispatch |
 | `drivers/timer/pit.c` | 100 Hz timer tick |
 | `drivers/input/i8042.c`, `keyboard.c`, `scancode.c` | PS/2 controller, keyboard driver, scancode decoding |
+| `drivers/pci/pci.c`, `pci_class.c` | PCI bus scan, class names and descriptions |
 | `kernel/shell.c`, `lib/args.c` | The shell and its argument splitting |
 | `drivers/video/framebuffer.c`, `font.c`, `text_grid.c`, `fb_console.c` | Framebuffer, font, and the text console on screen |
 | `kernel/console.c` | The shell's output to serial and screen |
