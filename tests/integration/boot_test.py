@@ -27,6 +27,7 @@ import queue
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -154,6 +155,42 @@ SELFTEST_CASES: dict[str, list[str]] = {
 
 CASES = ("normal", *SELFTEST_CASES)
 
+# A normal boot ends by echoing lines typed on the keyboard. Once it says so,
+# the test types TYPED_KEYS (QEMU `sendkey` names) and expects TYPED_LINE
+# back: shifted letters and a shifted digit, punctuation, a space, and a
+# typo corrected with Backspace.
+ECHO_READY = lit("[kbd] echoing typed lines; Enter ends a line")
+TYPED_KEYS = ("shift-h", "e", "l", "l", "p", "backspace", "o", "comma", "spc",
+              "shift-w", "o", "r", "l", "d", "shift-1", "ret")
+TYPED_LINE = "Hello, World!"
+
+# Seconds between keys. `sendkey` holds each key for 100 ms; waiting longer
+# than that keeps every press and release in order.
+KEY_INTERVAL_SECONDS = 0.15
+MONITOR_PROMPT = b"(qemu) "
+
+
+def read_until_prompt(connection: socket.socket) -> None:
+    """Read monitor output up to and including the next prompt."""
+    received = b""
+    while not received.endswith(MONITOR_PROMPT):
+        chunk = connection.recv(4096)
+        if not chunk:
+            raise ConnectionError("QEMU monitor closed the connection")
+        received += chunk
+
+
+def type_keys(monitor: Path, keys: tuple[str, ...]) -> None:
+    """Press and release each key on the VM's keyboard via the QEMU monitor."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(10)
+        connection.connect(str(monitor))
+        read_until_prompt(connection)  # the greeting
+        for key in keys:
+            connection.sendall(f"sendkey {key}\n".encode("ascii"))
+            read_until_prompt(connection)
+            time.sleep(KEY_INTERVAL_SECONDS)
+
 
 def expected_lines(case: str) -> list[str]:
     """Patterns, in order, that the serial output must match for `case`."""
@@ -206,9 +243,16 @@ def expected_lines(case: str) -> list[str]:
         # 1193182 Hz / 100 = 11931.82, rounded to 11932; 11932 / 1193182 s.
         lit("[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked"),
         lit("[pit] self-test: 10 ticks received with interrupts enabled"),
+        lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
     ]
     if case == "normal":
-        return [*common, lit("[boot] early initialization complete, halting")]
+        return [
+            *common,
+            lit("[boot] early initialization complete"),
+            ECHO_READY,
+            # The keys in TYPED_KEYS, typed once ECHO_READY is seen.
+            lit(f"[kbd] line: {TYPED_LINE}"),
+        ]
     return [
         *common,
         lit(f"[selftest] triggering {case}"),
@@ -224,7 +268,9 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "-m", "256M",
         "-no-reboot",
         "-display", "none",
-        "-monitor", "none",
+        # The monitor, on a Unix socket, is how the test types on the
+        # virtual keyboard.
+        "-monitor", f"unix:{args.monitor},server=on,wait=off",
         "-serial", "stdio",
         "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code}",
         "-drive", f"if=pflash,format=raw,file={args.ovmf_vars}",
@@ -291,6 +337,8 @@ def run(args: argparse.Namespace) -> int:
                 break
             captured.append(line)
             if wanted[next_index].fullmatch(line.strip()):
+                if wanted[next_index].pattern == ECHO_READY:
+                    type_keys(args.monitor, TYPED_KEYS)
                 next_index += 1
             elif any(marker in line for marker in FATAL_MARKERS):
                 # An expected panic was matched above; any other is a failure.
@@ -346,7 +394,9 @@ def run_with_fresh_vars(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="aureon-boot-test-") as scratch:
         private_vars = Path(scratch) / "ovmf_vars.fd"
         shutil.copyfile(template, private_vars)
-        return run(argparse.Namespace(**{**vars(args), "ovmf_vars": private_vars}))
+        monitor = Path(scratch) / "monitor.sock"
+        return run(argparse.Namespace(**{**vars(args), "ovmf_vars": private_vars,
+                                         "monitor": monitor}))
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

@@ -154,6 +154,18 @@ static inline void cpu_disable_interrupts(void)
     __asm__ volatile("cli" : : : "memory");
 }
 
+/*
+ * Enable interrupts and sleep until the next one, without a gap in which an
+ * interrupt could slip by unnoticed. STI takes effect only after the next
+ * instruction, so nothing can arrive between STI and HLT: an interrupt that
+ * is already pending wakes the HLT at once. Call with interrupts disabled,
+ * after checking there is nothing to do; returns with interrupts enabled.
+ */
+static inline void cpu_enable_interrupts_and_wait(void)
+{
+    __asm__ volatile("sti; hlt" : : : "memory");
+}
+
 #define CPU_RFLAGS_IF (1ull << 9) /* maskable interrupts enabled */
 
 static inline uint64_t cpu_read_rflags(void)

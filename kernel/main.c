@@ -19,6 +19,8 @@
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pic.h"
 #include "arch/x86_64/tss.h"
+#include "drivers/input/i8042.h"
+#include "drivers/input/keyboard.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/timer/pit.h"
 #include "kernel/cmdline.h"
@@ -457,6 +459,77 @@ static void timer_self_test(void)
     uart16550_write("[pit] self-test: 10 ticks received with interrupts enabled\n");
 }
 
+/*
+ * Set up the PS/2 keyboard on IRQ 1. A machine without one still boots: the
+ * reason is logged and the kernel goes on without keyboard input.
+ */
+static bool init_keyboard(void)
+{
+    const enum i8042_result result = keyboard_init();
+    if (result != I8042_OK) {
+        uart16550_write("[kbd] not available: ");
+        uart16550_write(i8042_result_name(result));
+        uart16550_write("\n");
+        return false;
+    }
+    if (pic_read_masks() != 0xfffc) {
+        panic("IRQ 0 and 1 are not the only unmasked PIC lines");
+    }
+    uart16550_write("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout\n");
+    return true;
+}
+
+/* Longest line the echo loop keeps; further characters are ignored. */
+#define ECHO_LINE_MAX 120
+
+/*
+ * The kernel's first use of input: collect typed characters into a line and
+ * echo it to the serial port when Enter is pressed. Backspace deletes the
+ * last character; other control characters are ignored. Between keys the
+ * CPU sleeps until the next interrupt.
+ */
+__attribute__((noreturn)) static void echo_typed_lines(void)
+{
+    char line[ECHO_LINE_MAX + 1];
+    size_t length = 0;
+
+    uart16550_write("[kbd] echoing typed lines; Enter ends a line\n");
+    for (;;) {
+        char c;
+        /* Check for a character with interrupts off, so a key cannot arrive
+         * between the check and the HLT and be left waiting. */
+        cpu_disable_interrupts();
+        if (!keyboard_read_char(&c)) {
+            cpu_enable_interrupts_and_wait();
+            continue;
+        }
+        cpu_enable_interrupts();
+
+        if (c == '\n') {
+            line[length] = '\0';
+            uart16550_write("[kbd] line: ");
+            uart16550_write(line);
+            uart16550_write("\n");
+            length = 0;
+        } else if (c == '\b') {
+            if (length > 0) {
+                length--;
+            }
+        } else if (c >= ' ' && c <= '~' && length < ECHO_LINE_MAX) {
+            line[length++] = c;
+        }
+    }
+}
+
+/* Sleep forever, waking only for interrupts (the timer keeps ticking). */
+__attribute__((noreturn)) static void idle_forever(void)
+{
+    for (;;) {
+        cpu_disable_interrupts();
+        cpu_enable_interrupts_and_wait();
+    }
+}
+
 /* The command line copy, for the code that runs on the kernel stack. */
 static const char *kernel_cmdline = "";
 
@@ -485,12 +558,16 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     init_lapic();
     init_timer();
     timer_self_test();
+    const bool have_keyboard = init_keyboard();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);
 
-    uart16550_write("[boot] early initialization complete, halting\n");
-    cpu_halt_forever();
+    uart16550_write("[boot] early initialization complete\n");
+    if (have_keyboard) {
+        echo_typed_lines();
+    }
+    idle_forever();
 }
 
 /* Entry point. Must never return: the return address Limine pushed is 0. */
