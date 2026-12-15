@@ -154,9 +154,11 @@ Each segment is page-aligned, so no page is both writable and executable.
    and machine check handlers. Then confirm the CPU accepted it: the task
    register must read `0x28`, and the CPU must have marked the TSS
    descriptor busy. Otherwise panic.
-7. Install the IDT (`idt_init`) with gates for the 32 CPU exceptions, and
-   confirm with `SIDT` that the CPU uses it. Then run `INT3` once and check
-   that the handler ran and that registers survived the round trip. See
+7. Install the IDT (`idt_init`) with gates for the 32 CPU exceptions and
+   the 16 IRQ vectors, and confirm with `SIDT` that the CPU uses it. Move
+   the legacy PICs' IRQs to vectors `0x20`–`0x2f`, all masked, and check
+   the mask registers. Then run `INT3` once and check that the handler ran
+   and that registers survived the round trip. See
    [INTERRUPTS.md](INTERRUPTS.md).
 8. Log the HHDM offset and the memory map, set up the physical memory
    manager, then allocate, write, verify and free two pages. A missing memory
@@ -171,10 +173,13 @@ Each segment is page-aligned, so no page is both writable and executable.
     continue on it in `kmain_on_kernel_stack()`.
 11. Free all bootloader-reclaimable memory. No Limine response is read
     after this.
-12. If the command line has `selftest=<case>`, trigger that failure on
-    purpose (`kernel/selftest.c`); it must end in the case's report and a
-    panic. An unknown case also panics.
-13. Print the completion line and halt with `cli; hlt` in a loop.
+12. Put the local APIC in virtual wire mode, so PIC interrupts reach the
+    CPU; start the PIT at 100 Hz on IRQ 0; enable interrupts and wait for
+    10 ticks, panicking if they do not come. See [TIMER.md](TIMER.md).
+13. If the command line has `selftest=<case>`, disable interrupts and
+    trigger that failure on purpose (`kernel/selftest.c`); it must end in
+    the case's report and a panic. An unknown case also panics.
+14. Print the completion line and halt with `cli; hlt` in a loop.
 
 A *panic* (`kernel/panic.c`) prints `[panic] KERNEL PANIC: <reason>` and
 `[panic] system halted`, then halts the CPU for good.
@@ -192,13 +197,14 @@ AUREON OS 0.1.0-dev
 [boot] command line: ""
 [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
 [tss] loaded: tr=0x28 type=busy
-[idt] loaded: 32 exception gates, limit=0x0fff
+[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff
+[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked
 [idt] self-test: int3 handled, execution resumed, registers preserved
 [boot] HHDM offset 0xffff800000000000
 [memmap] 0x0000000000000000-0x0000000000000fff 4 KiB bootloader-reclaimable
 ...
-[memmap] 29 regions, usable 213280 KiB
-[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213272 KiB
+[memmap] 31 regions, usable 213264 KiB
+[pmm] tracking 65268 pages, bitmap 8 KiB at 0x0000000000001000, free 213256 KiB
 [pmm] self-test: 2 pages allocated, written, verified and freed
 [vmm] switched to kernel page tables, cr3=0x0000000000003000
 [vmm] kernel image 100 KiB mapped W^X, HHDM 65312 pages, 134 page tables, NX on
@@ -207,7 +213,10 @@ AUREON OS 0.1.0-dev
 [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
 [heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
 [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
-[pmm] reclaimed 42392 KiB of bootloader memory from 7 regions, free 254916 KiB
+[pmm] reclaimed 42408 KiB of bootloader memory from 8 regions, free 254916 KiB
+[lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
+[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
+[pit] self-test: 10 ticks received with interrupts enabled
 [boot] early initialization complete, halting
 ```
 
@@ -227,5 +236,7 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `mm/memmap.c` | Memory map logging |
 | `mm/pmm.c`, `mm/page_bitmap.c` | Physical page allocator |
 | `mm/vmm.c`, `mm/page_table.c` | Kernel page tables and kernel stack |
+| `arch/x86_64/pic.c`, `lapic.c`, `irq.c` | Legacy PICs, local APIC virtual wire mode, IRQ dispatch |
+| `drivers/timer/pit.c` | 100 Hz timer tick |
 | `drivers/serial/uart16550.c` | COM1 output |
 | `Makefile` | Builds the ELF and the ISO |
