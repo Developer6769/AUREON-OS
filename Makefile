@@ -83,6 +83,7 @@ KERNEL_SRCS := \
 	mm/heap.c \
 	mm/kheap.c \
 	lib/args.c \
+	lib/line_editor.c \
 	lib/format.c \
 	lib/string.c
 

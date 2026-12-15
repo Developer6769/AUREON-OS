@@ -11,6 +11,7 @@
 #include "kernel/version.h"
 #include "lib/args.h"
 #include "lib/format.h"
+#include "lib/line_editor.h"
 #include "lib/string.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
@@ -20,8 +21,6 @@
 #include <stdint.h>
 
 #define PROMPT "aureon> "
-
-#define CHAR_CTRL_C 0x03
 
 struct command {
     const char *name;
@@ -215,45 +214,37 @@ static char wait_for_char(void)
     }
 }
 
-/*
- * Read one line into `line` (SHELL_LINE_MAX + 1 bytes), echoing it. Returns
- * true when Enter ends it, false when Ctrl+C abandons it.
- */
-static bool read_line(char *line)
+/* The line editor's output goes to the console. */
+static void editor_putc(void *context, char c)
 {
-    size_t length = 0;
-
-    for (;;) {
-        const char c = wait_for_char();
-        if (c == '\n') {
-            console_putc('\n');
-            line[length] = '\0';
-            return true;
-        }
-        if (c == CHAR_CTRL_C) {
-            console_write("^C\n");
-            return false;
-        }
-        if (c == '\b') {
-            if (length > 0) {
-                length--;
-                console_write("\b \b"); /* erase it on the terminal */
-            }
-        } else if (c >= ' ' && c <= '~' && length < SHELL_LINE_MAX) {
-            line[length++] = c;
-            console_putc(c);
-        }
-    }
+    (void)context;
+    console_putc(c);
 }
+
+/* Kept for the whole session, so the history lasts. */
+static struct line_editor editor;
 
 void shell_run(void)
 {
-    char line[SHELL_LINE_MAX + 1];
+    char line[LINE_EDITOR_MAX + 1];
 
+    line_editor_init(&editor, editor_putc, NULL);
     console_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
     for (;;) {
         console_write(PROMPT);
-        if (read_line(line)) {
+        line_editor_start(&editor);
+        enum line_editor_result result;
+        do {
+            result = line_editor_key(&editor, (uint8_t)wait_for_char());
+        } while (result == LINE_EDITOR_EDITING);
+        if (result == LINE_EDITOR_DONE) {
+            /* shell_execute() splits the line in place: give it a copy. */
+            const char *typed = line_editor_line(&editor);
+            size_t i = 0;
+            for (; typed[i] != '\0'; i++) {
+                line[i] = typed[i];
+            }
+            line[i] = '\0';
             shell_execute(line);
         }
     }
