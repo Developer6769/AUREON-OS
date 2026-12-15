@@ -386,6 +386,15 @@ which:
 IRQs use interrupt gates without an IST, so a handler runs with interrupts
 disabled, on the stack of the code it interrupted. Handlers must be short.
 
+Lines in use:
+
+| IRQ | Vector | Device | Driver |
+|-----|--------|--------|--------|
+| 0 | `0x20` | PIT channel 0 | `drivers/timer/pit.c`, see [TIMER.md](TIMER.md) |
+| 1 | `0x21` | PS/2 keyboard | `drivers/input/keyboard.c`, see [KEYBOARD.md](KEYBOARD.md) |
+
+Every other line stays masked.
+
 ### Verification
 
 - **The whole path, with real interrupts.** Boot enables interrupts and
@@ -393,6 +402,9 @@ disabled, on the stack of the code it interrupted. Handlers must be short.
   through the PIT, the PIC, the LAPIC, the IDT gate, the stub and the
   dispatcher. Without the end of interrupt the PIC delivers only the first
   tick; removing it on purpose made the self-test panic.
+- **A second device.** The boot test types a line on the virtual keyboard
+  and expects it echoed back, which needs IRQ 1 delivered and acknowledged
+  once per byte while the timer keeps interrupting too.
 - **The unhandled path.** The `irq-unhandled` self-test case raises vector
   `0x23` (IRQ 3, which has no handler) with `INT`, and must end in:
 
