@@ -245,6 +245,23 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}echo done"),
         lit("done"),
     ]),
+    # Enough output to scroll the screen (44 rows at QEMU's default
+    # 1280x800) by one row: the screen check then expects the banner gone
+    # off the top.
+    (keys_for("help") + ("ret",), [
+        lit(f"{PROMPT}help"),
+        lit("  help            list the commands"),
+        lit("  echo [text ...] print the arguments"),
+        lit("  version         print the kernel version"),
+        lit("  uptime          time since the timer started"),
+        lit("  mem             physical memory and heap use"),
+        lit("  stats           interrupt and keyboard counters"),
+    ]),
+    (("ret",) + keys_for("echo scrolled") + ("ret",), [
+        lit(PROMPT.rstrip()),
+        lit(f"{PROMPT}echo scrolled"),
+        lit("scrolled"),
+    ]),
 ]
 
 
