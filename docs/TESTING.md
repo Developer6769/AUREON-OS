@@ -48,6 +48,8 @@ that is pure computation, with no hardware access.
 | `test_va_range` | `mm/va_range.c` | Rejected areas; first-fit allocation to exhaustion; frees merging with the range before, after and both; reuse of freed space; double frees, overlaps and out-of-area frees changing nothing; a full free list refusing a new hole but allowing merges; a long mixed sequence. The free list's invariants are checked after every operation |
 | `test_pit_divisor` | `drivers/timer/pit_divisor.h` | Divisors for 100 Hz, 1 kHz and the fastest rates; refusal of 0 Hz, of rates too slow for 16 bits and faster than the input clock; round-to-nearest for every rate from 19 Hz to 20 kHz; tick lengths in nanoseconds; 65536 written as 0 |
 | `test_scancode` | `drivers/input/scancode.c` | Make and break codes; every printable key with and without Shift; both Shifts; Caps Lock for letters only, inverted by Shift, toggled once while held; Ctrl+letter control characters and Alt; `0xe0` keys and their releases; Print Screen's fake Shift; the Pause sequence; controller replies ignored; every byte in every state under the sanitizers |
+| `test_font` | `drivers/video/font.c` | Every glyph row 5 characters of `#` and `.`; only the space blank; no two glyphs alike; bit order; the box drawn for characters outside printable ASCII; rows out of range |
+| `test_text_grid` | `drivers/video/text_grid.c` | Newlines and carriage returns; deferred wrap (a full-width line then a newline leaves no blank line); scrolling, also from a wrap on the last row; Backspace, also across a wrapped line; tabs, also at the edge; clearing; 20000 random characters. A screen built only from the draw and redraw requests must match the grid after every character |
 | `test_args` | `lib/args.c` | Blank lines; spaces and tabs; quotes at the start, middle and end of arguments, adjacent, empty and holding a tab; unterminated quotes and too many arguments leaving no arguments; zero room. Each input is an exact-size heap copy, so reading past its end aborts |
 | `test_ring_buffer` | `lib/ring_buffer.h` | Empty queue; first-in first-out order; a full queue dropping and counting new bytes, keeping the old ones; counters wrapping past 2^32; interleaved puts and gets |
 | `test_cmdline` | `kernel/cmdline.c` | `key=value` lookup; bare flags and empty values; no prefix, suffix or value matches; extra spaces and duplicate keys (first wins); invalid arguments; exact value comparison; no read past `CMDLINE_MAX_LENGTH` in unterminated input |
@@ -89,9 +91,10 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
    [tss] IST stacks moved to guarded mappings: 0xffffe00000025000 0xffffe00000045000 0xffffe00000065000
    [heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, large chunk returned, 64 KiB kept
+   [fb] <w>x<h>, 32 bpp: text console of <n>x<n> cells, 12x18 pixels each
    [vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, guard page below
    [pmm] reclaimed <n> KiB of bootloader memory from <n> regions, free <n> KiB
-   [lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, virtual wire mode: LINT0 ExtINT, LINT1 NMI
+   [lapic] registers at 0x00000000fee00000 mapped at 0xffffd8<10 hex digits>, virtual wire mode: LINT0 ExtINT, LINT1 NMI
    [pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked
    [pit] self-test: 10 ticks received with interrupts enabled
    [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
@@ -111,14 +114,22 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    temporary directory) and sends the step's keys with `sendkey`, 150 ms
    apart. It covers every command, quoting, a Backspace correction, an
    unknown command, too many arguments, an unterminated quote, Ctrl+C and
-   an empty line; [SHELL.md](SHELL.md) lists the steps. Lines are matched
-   as a terminal shows them, with backspaces applied. Typing the session
-   takes about 10 seconds, which is why the limit is 60.
+   an empty line, and prints enough to scroll the screen;
+   [SHELL.md](SHELL.md) lists the steps. Lines are matched as a terminal
+   shows them, with backspaces applied. Typing the session takes about 12
+   seconds, which is why the limit is 60.
 2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
    that is not itself the next expected line fails the test immediately.
 3. **The kernel keeps running:** after the last line, the VM must still be
    running 2 seconds later. QEMU runs with `-no-reboot`, so a CPU reset,
    such as a triple fault, makes QEMU exit and the test fail.
+4. **The screen shows the same text** (normal boot only): the test takes a
+   `screendump` through the monitor and reads the text off it by matching
+   every 12x18 cell exactly against the glyphs parsed from
+   `drivers/video/font.c` (`tests/integration/screen_text.py`). It must
+   equal the serial output from the shell banner on, as the console lays it
+   out, with the cursor bar right after the last prompt. See
+   [FRAMEBUFFER.md](FRAMEBUFFER.md).
 
 Each run boots with a private, temporary copy of the OVMF variable store,
 deleted afterwards. The firmware writes to the store on every boot, and a
