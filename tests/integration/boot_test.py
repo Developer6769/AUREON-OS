@@ -325,6 +325,9 @@ def expected_lines(case: str) -> list[str]:
         # chunk stays.
         lit("[heap] self-test: blocks of 24 to 100000 bytes written, checked and freed, "
             "large chunk returned, 64 KiB kept"),
+        # The firmware picks the resolution; the cells are 12x18 pixels.
+        r"\[fb\] [1-9][0-9]*x[1-9][0-9]*, 32 bpp: text console of [1-9][0-9]*x[1-9][0-9]* "
+        r"cells, 12x18 pixels each",
         lit("[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, "
             "guard page below"),
         # Limine always leaves some reclaimable memory (at least its page
@@ -332,9 +335,9 @@ def expected_lines(case: str) -> list[str]:
         r"\[pmm\] reclaimed [1-9][0-9]* KiB of bootloader memory from [1-9][0-9]* regions, "
         r"free [1-9][0-9]* KiB",
         # The LAPIC's registers are at the architectural default address;
-        # the first MMIO mapping sits right above one guard page.
-        lit("[lapic] registers at 0x00000000fee00000 mapped at 0xffffd80000001000, "
-            "virtual wire mode: LINT0 ExtINT, LINT1 NMI"),
+        # it is mapped in the MMIO area, after the framebuffer.
+        rf"\[lapic\] registers at 0x00000000fee00000 mapped at 0xffffd8[0-9a-f]{{10}}, "
+        r"virtual wire mode: LINT0 ExtINT, LINT1 NMI",
         # 1193182 Hz / 100 = 11931.82, rounded to 11932; 11932 / 1193182 s.
         lit("[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked"),
         lit("[pit] self-test: 10 ticks received with interrupts enabled"),

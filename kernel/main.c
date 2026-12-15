@@ -23,6 +23,8 @@
 #include "drivers/input/keyboard.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/timer/pit.h"
+#include "drivers/video/fb_console.h"
+#include "drivers/video/framebuffer.h"
 #include "kernel/cmdline.h"
 #include "kernel/panic.h"
 #include "kernel/selftest.h"
@@ -93,6 +95,13 @@ static volatile struct limine_hhdm_request hhdm_request = {
 LIMINE_REQUEST_IN(".limine_requests")
 static volatile struct limine_executable_address_request executable_address_request = {
     .id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID,
+    .revision = 0,
+};
+
+/* The framebuffer the firmware set up, for text on screen. */
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_framebuffer_request framebuffer_request = {
+    .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
     .revision = 0,
 };
 
@@ -383,6 +392,50 @@ static void init_virtual_memory(void)
 }
 
 /*
+ * Map the framebuffer and start the text console on it. A machine without
+ * one still boots: the reason is logged and the shell uses serial only.
+ * Must run before bootloader memory is reclaimed: Limine's response is there.
+ */
+static void init_framebuffer(void)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+
+    const struct limine_framebuffer_response *response = framebuffer_request.response;
+    const enum framebuffer_result result =
+        framebuffer_init(response, hhdm_request.response->offset);
+    if (result != FRAMEBUFFER_OK) {
+        uart16550_write("[fb] not available: ");
+        uart16550_write(framebuffer_result_name(result));
+        uart16550_write("\n");
+        return;
+    }
+    if (!fb_console_init()) {
+        uart16550_write("[fb] not available: too small for a text console\n");
+        return;
+    }
+    const struct framebuffer_info *fb = framebuffer_get();
+    uart16550_write("[fb] ");
+    format_dec_u64(number, sizeof number, fb->width);
+    uart16550_write(number);
+    uart16550_write("x");
+    format_dec_u64(number, sizeof number, fb->height);
+    uart16550_write(number);
+    uart16550_write(", 32 bpp: text console of ");
+    format_dec_u64(number, sizeof number, fb_console_columns());
+    uart16550_write(number);
+    uart16550_write("x");
+    format_dec_u64(number, sizeof number, fb_console_rows());
+    uart16550_write(number);
+    uart16550_write(" cells, ");
+    format_dec_u64(number, sizeof number, fb_console_cell_width());
+    uart16550_write(number);
+    uart16550_write("x");
+    format_dec_u64(number, sizeof number, fb_console_cell_height());
+    uart16550_write(number);
+    uart16550_write(" pixels each\n");
+}
+
+/*
  * Put the local APIC in virtual wire mode, so the PIC's interrupts reach
  * the CPU: the firmware leaves its LINT0 input masked.
  */
@@ -559,6 +612,7 @@ __attribute__((noreturn)) void kmain(void)
     init_memory_info();
     pmm_self_test();
     init_virtual_memory();
+    init_framebuffer();
 
     kernel_cmdline = cmdline;
     cpu_switch_stack(vmm_map_stack(VMM_BOOT_STACK_SLOT, VMM_BOOT_STACK_PAGES),
