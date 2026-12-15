@@ -84,9 +84,21 @@ dropping the extended-key bit (7 failures).
 ## The driver (`drivers/input/keyboard.c`)
 
 The IRQ 1 handler reads every byte the controller holds (at most 16 per
-interrupt), decodes them, and puts the character of each key press that
-types one into a 256-byte ring buffer. `keyboard_read_char()` takes the
-oldest one, without waiting.
+interrupt), decodes them, and puts one byte per key press into a 256-byte
+ring buffer: the character the key types, or for the editing keys a code
+from `lib/key_codes.h`, 0x80 and up:
+
+| Key | Code |
+|-----|------|
+| Up, Down, Left, Right | `0x80`-`0x83` |
+| Home, End | `0x84`, `0x85` |
+| Delete | `0x86` |
+
+Only the `0xe0`-prefixed keys count; their keypad twins still type nothing.
+`scancode_typed_byte()` chooses the byte, and `tests/unit/test_scancode.c`
+checks each code, its release, the keypad twins, and that no character byte
+is 0x80 or above. `keyboard_read_char()` takes the oldest byte, without
+waiting. The shell's line editor uses the codes (see [SHELL.md](SHELL.md)).
 
 The ring buffer (`lib/ring_buffer.h`) needs no lock: the handler only
 writes its `head` and the reader only its `tail`, both free-running 32-bit
