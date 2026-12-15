@@ -6,9 +6,10 @@
  * Vectors 0-31 are reserved for CPU exceptions; 32-255 are for hardware and
  * software interrupts.
  *
- * Currently only the 32 exception vectors have gates. The others are left
- * non-present: delivering one raises a general protection fault, which is
- * reported like any other unexpected exception.
+ * Currently the 32 exception vectors and the 16 legacy PIC IRQ vectors
+ * (0x20-0x2f, see pic.h) have gates. The others are left non-present:
+ * delivering one raises a general protection fault, which is reported like
+ * any other unexpected exception.
  */
 #ifndef AUREON_ARCH_X86_64_IDT_H
 #define AUREON_ARCH_X86_64_IDT_H
@@ -17,11 +18,15 @@
 
 #define IDT_VECTOR_COUNT    256
 #define IDT_EXCEPTION_COUNT 32
+#define IDT_IRQ_BASE        32 /* the first IRQ vector, PIC_MASTER_VECTOR */
+#define IDT_IRQ_COUNT       16
+#define IDT_STUB_COUNT      (IDT_IRQ_BASE + IDT_IRQ_COUNT)
 
 /*
- * Fill in the exception gates and load the IDT with LIDT. Requires the GDT
- * (for the kernel code selector) and the TSS (for the IST stacks used by the
- * double fault, NMI and machine check gates). Run once, interrupts disabled.
+ * Fill in the exception and IRQ gates and load the IDT with LIDT. Requires
+ * the GDT (for the kernel code selector) and the TSS (for the IST stacks used
+ * by the double fault, NMI and machine check gates). Run once, interrupts
+ * disabled.
  */
 void idt_init(void);
 

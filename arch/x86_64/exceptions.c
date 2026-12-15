@@ -6,6 +6,7 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/idt.h"
 #include "arch/x86_64/interrupt_frame.h"
+#include "arch/x86_64/irq.h"
 #include "drivers/serial/uart16550.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
@@ -132,6 +133,10 @@ static void report_exception(const struct interrupt_frame *frame)
 
 void interrupt_dispatch(struct interrupt_frame *frame)
 {
+    if (frame->vector >= IDT_IRQ_BASE && frame->vector < IDT_IRQ_BASE + IDT_IRQ_COUNT) {
+        irq_dispatch(frame);
+        return;
+    }
     if (frame->vector == EXCEPTION_VECTOR_BREAKPOINT) {
         /* INT3 is a trap: the saved RIP already points past the instruction,
          * so returning simply resumes execution. */

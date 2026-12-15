@@ -16,7 +16,7 @@
 #define VECTOR_MACHINE_CHECK 18
 
 /* Addresses of the per-vector entry stubs, defined in isr_stubs.asm. */
-extern const uint64_t isr_stub_table[IDT_EXCEPTION_COUNT];
+extern const uint64_t isr_stub_table[IDT_STUB_COUNT];
 
 _Static_assert(sizeof(struct idt_gate_descriptor) == 16, "an IDT gate is 16 bytes");
 
@@ -40,11 +40,12 @@ static uint8_t ist_for_vector(unsigned int vector)
 void idt_init(void)
 {
     /*
-     * Interrupt gates (not trap gates) for all exceptions: they clear IF on
-     * entry, so no maskable interrupt can run on top of a half-handled fault.
+     * Interrupt gates (not trap gates) for all exceptions and IRQs: they clear
+     * IF on entry, so no maskable interrupt can run on top of a half-handled
+     * fault or interrupt.
      * DPL 0: user code (later) may not raise these vectors with INT n.
      */
-    for (unsigned int vector = 0; vector < IDT_EXCEPTION_COUNT; vector++) {
+    for (unsigned int vector = 0; vector < IDT_STUB_COUNT; vector++) {
         idt[vector] =
             idt_make_gate(isr_stub_table[vector], GDT_KERNEL_CODE_SELECTOR, ist_for_vector(vector),
                           IDT_GATE_TYPE_INTERRUPT, IDT_GATE_DPL_KERNEL);

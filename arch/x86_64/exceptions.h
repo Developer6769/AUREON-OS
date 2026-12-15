@@ -2,12 +2,13 @@
  * arch/x86_64/exceptions.h - CPU exception reporting.
  *
  * interrupt_dispatch() (declared in interrupt_frame.h) receives every
- * exception. Policy for now:
+ * exception and interrupt. Policy for now:
  *
  *   - #BP (breakpoint, from INT3) is counted and returns: the interrupted code
  *     continues at the next instruction. The boot self-test relies on this.
  *   - Every other exception is unexpected: its name, error code, faulting
  *     address and all registers are printed, then the kernel panics.
+ *   - Vectors 0x20-0x2f are hardware interrupts, passed to irq_dispatch().
  */
 #ifndef AUREON_ARCH_X86_64_EXCEPTIONS_H
 #define AUREON_ARCH_X86_64_EXCEPTIONS_H
