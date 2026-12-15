@@ -37,6 +37,8 @@ import threading
 import time
 from pathlib import Path
 
+import screen_text
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSION_HEADER = REPO_ROOT / "kernel" / "version.h"
 
@@ -287,6 +289,61 @@ def type_keys(monitor: Path, keys: tuple[str, ...]) -> None:
             time.sleep(KEY_INTERVAL_SECONDS)
 
 
+def monitor_command(monitor: Path, command: str) -> None:
+    """Run one QEMU monitor command and wait for it to finish."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(30)
+        connection.connect(str(monitor))
+        read_until_prompt(connection)  # the greeting
+        connection.sendall(f"{command}\n".encode("ascii"))
+        read_until_prompt(connection)
+
+
+FB_LINE = re.compile(r"\[fb\] [0-9]+x[0-9]+, 32 bpp: text console of ([0-9]+)x([0-9]+) cells, "
+                     r"12x18 pixels each")
+SHELL_BANNER = "[shell] AUREON OS shell; type 'help' for commands"
+
+
+def check_screen(monitor: Path, captured: list[str]) -> tuple[str | None, list[str]]:
+    """Check that the screen shows what the shell wrote to serial.
+
+    Takes a screenshot through the monitor, reads its text with screen_text,
+    and compares it with the serial output from the shell's banner on, plus
+    the prompt the shell is waiting at (not yet a whole serial line), as the
+    console would lay it out. Returns a failure message or None, and the
+    screen's rows for the log."""
+    geometry = next((m for m in map(FB_LINE.fullmatch, captured) if m), None)
+    if geometry is None:
+        return "the boot log has no [fb] line, so the screen cannot be read", []
+    columns, rows = int(geometry.group(1)), int(geometry.group(2))
+
+    dump = monitor.parent / "screen.ppm"
+    monitor_command(monitor, f"screendump {dump}")
+    screen = screen_text.read_screen(screen_text.read_ppm(dump), columns, rows,
+                                     REPO_ROOT / "drivers" / "video" / "font.c")
+    shown = [row.rstrip() for row in screen.rows]
+    if screen.problems:
+        return "the screen does not look like console text: " + "; ".join(
+            screen.problems[:5]), shown
+
+    shell_output = [apply_backspaces(line).rstrip()
+                    for line in captured[captured.index(SHELL_BANNER):]]
+    expected = screen_text.wrap_lines(shell_output, columns) + [PROMPT.rstrip()]
+    visible = expected[-rows:]
+    while shown and shown[-1] == "":
+        shown.pop()
+    if shown != visible:
+        for index, (got, wanted) in enumerate(zip(shown, visible)):
+            if got != wanted:
+                return (f"screen row {index} is {got!r}, serial says {wanted!r}"), shown
+        return (f"the screen has {len(shown)} rows of text, serial says "
+                f"{len(visible)}"), shown
+    if screen.cursor != (len(PROMPT), len(visible) - 1):
+        return (f"the cursor is at {screen.cursor}, expected after the prompt at "
+                f"{(len(PROMPT), len(visible) - 1)}"), shown
+    return None, shown
+
+
 def expected_lines(case: str) -> list[str]:
     """Patterns, in order, that the serial output must match for `case`."""
     name = read_define(VERSION_HEADER, "AUREON_NAME")
@@ -429,6 +486,7 @@ def run(args: argparse.Namespace) -> int:
     threading.Thread(target=pump_lines, args=(process.stdout, lines), daemon=True).start()
 
     captured: list[str] = []
+    screen_rows: list[str] = []
     next_index = 0
     failure: str | None = None
     deadline = time.monotonic() + args.timeout
@@ -464,6 +522,8 @@ def run(args: argparse.Namespace) -> int:
             if process.poll() is not None:
                 failure = (f"QEMU exited (status {process.returncode}) after the final line; "
                            "the kernel did not keep running (possible triple fault)")
+            if failure is None and args.case == "normal":
+                failure, screen_rows = check_screen(args.monitor, captured)
     finally:
         stop(process)
 
@@ -485,11 +545,17 @@ def run(args: argparse.Namespace) -> int:
     for line in captured:
         print(line)
     print("-----------------------")
+    if screen_rows:
+        print("---- screen ----")
+        for row in screen_rows:
+            print(row)
+        print("----------------")
 
     if failure is not None:
         print(f"FAIL [{args.case}]: {failure}")
         return 1
-    print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; VM kept running")
+    screen = "; screen matches serial" if args.case == "normal" else ""
+    print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; VM kept running{screen}")
     return 0
 
 
