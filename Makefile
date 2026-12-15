@@ -108,6 +108,7 @@ UNIT_TEST_LINK_test_scancode := drivers/input/scancode.c
 UNIT_TEST_LINK_test_ring_buffer :=
 UNIT_TEST_LINK_test_args := lib/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
+UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
