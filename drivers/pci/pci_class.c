@@ -58,3 +58,48 @@ const char *pci_class_name(uint8_t class_code, uint8_t subclass)
     }
     return class_only != NULL ? class_only : "unknown device";
 }
+
+/* Append to `out` (with `*used` characters so far) without overflowing. */
+static void append(char *out, size_t size, size_t *used, const char *text)
+{
+    for (const char *p = text; *p != '\0' && *used + 1 < size; p++) {
+        out[(*used)++] = *p;
+    }
+    out[*used] = '\0';
+}
+
+/* `digits` lowercase hex digits of `value`, into `text`. */
+static void hex(char *text, uint32_t value, unsigned int digits)
+{
+    static const char hex_digits[] = "0123456789abcdef";
+    for (unsigned int i = 0; i < digits; i++) {
+        text[i] = hex_digits[(value >> (4 * (digits - 1 - i))) & 0xf];
+    }
+    text[digits] = '\0';
+}
+
+void pci_describe(const struct pci_function *function, char *out, size_t size)
+{
+    if (out == NULL || size == 0) {
+        return;
+    }
+    char text[5];
+    size_t used = 0;
+    out[0] = '\0';
+    hex(text, function->bus, 2);
+    append(out, size, &used, text);
+    append(out, size, &used, ":");
+    hex(text, function->device, 2);
+    append(out, size, &used, text);
+    append(out, size, &used, ".");
+    hex(text, function->function, 1);
+    append(out, size, &used, text);
+    append(out, size, &used, " ");
+    hex(text, function->vendor_id, 4);
+    append(out, size, &used, text);
+    append(out, size, &used, ":");
+    hex(text, function->device_id, 4);
+    append(out, size, &used, text);
+    append(out, size, &used, " ");
+    append(out, size, &used, pci_class_name(function->class_code, function->subclass));
+}

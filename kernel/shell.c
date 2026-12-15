@@ -6,6 +6,7 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/irq.h"
 #include "drivers/input/keyboard.h"
+#include "drivers/pci/pci.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
 #include "kernel/version.h"
@@ -121,6 +122,18 @@ static void command_stats(size_t argc, char **argv)
     console_putc('\n');
 }
 
+static void command_pci(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    char line[PCI_DESCRIPTION_SIZE];
+    for (size_t i = 0; i < pci_function_count(); i++) {
+        pci_describe(pci_function_at(i), line, sizeof line);
+        console_write(line);
+        console_putc('\n');
+    }
+}
+
 static const struct command commands[] = {
     {"help", "", "list the commands", 0, command_help},
     {"echo", "[text ...]", "print the arguments", SHELL_ARGS_MAX, command_echo},
@@ -128,6 +141,7 @@ static const struct command commands[] = {
     {"uptime", "", "time since the timer started", 0, command_uptime},
     {"mem", "", "physical memory and heap use", 0, command_mem},
     {"stats", "", "interrupt and keyboard counters", 0, command_stats},
+    {"pci", "", "list the PCI devices found at boot", 0, command_pci},
 };
 
 #define COMMAND_COUNT (sizeof commands / sizeof commands[0])

@@ -200,6 +200,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  uptime          time since the timer started"),
         lit("  mem             physical memory and heap use"),
         lit("  stats           interrupt and keyboard counters"),
+        lit("  pci             list the PCI devices found at boot"),
     ]),
     # Shift, a shifted digit, punctuation, and a typo fixed with Backspace.
     (keys_for("echo Hellp") + ("backspace",) + keys_for("o, World!") + ("ret",), [
@@ -276,13 +277,23 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # again; Tab after "upt" completes it, with a space.
     (("tab",) + keys_for("upt") + ("tab", "ret"), [
         lit(PROMPT.rstrip()),
-        lit("help  echo  version  uptime  mem  stats"),
+        lit("help  echo  version  uptime  mem  stats  pci"),
         lit(f"{PROMPT}uptime"),
         r"up [0-9]+\.[0-9]{2} s \([1-9][0-9]* timer ticks\)",
     ]),
     (("v", "tab", "ret"), [
         lit(f"{PROMPT}version"),
         rf"AUREON OS {re.escape('0.1.0-dev')}",
+    ]),
+    # "p" and Tab complete to pci, which lists what the boot scan found.
+    (("p", "tab", "ret"), [
+        lit(f"{PROMPT}pci"),
+        lit("00:00.0 8086:29c0 host bridge"),
+        lit("00:01.0 1234:1111 VGA controller"),
+        lit("00:02.0 8086:10d3 Ethernet controller"),
+        lit("00:1f.0 8086:2918 ISA bridge"),
+        lit("00:1f.2 8086:2922 SATA controller"),
+        lit("00:1f.3 8086:2930 SMBus controller"),
     ]),
     # More output, so the screen (44 rows at QEMU's default 1280x800) has
     # scrolled well past the boot log: the screen check expects its start
@@ -295,6 +306,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  uptime          time since the timer started"),
         lit("  mem             physical memory and heap use"),
         lit("  stats           interrupt and keyboard counters"),
+        lit("  pci             list the PCI devices found at boot"),
     ]),
     (("ret",) + keys_for("echo scrolled") + ("ret",), [
         lit(PROMPT.rstrip()),
@@ -481,6 +493,15 @@ def expected_lines(case: str) -> list[str]:
         lit("[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked"),
         lit("[pit] self-test: 10 ticks received with interrupts enabled"),
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
+        # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,
+        # SATA and SMBus controllers, the standard VGA and the e1000e NIC.
+        lit("[pci] 6 functions found"),
+        lit("[pci]   00:00.0 8086:29c0 host bridge"),
+        lit("[pci]   00:01.0 1234:1111 VGA controller"),
+        lit("[pci]   00:02.0 8086:10d3 Ethernet controller"),
+        lit("[pci]   00:1f.0 8086:2918 ISA bridge"),
+        lit("[pci]   00:1f.2 8086:2922 SATA controller"),
+        lit("[pci]   00:1f.3 8086:2930 SMBus controller"),
     ]
     if case == "normal":
         lines = [

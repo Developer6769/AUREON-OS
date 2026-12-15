@@ -69,9 +69,60 @@ static void test_class_names(void)
     }
 }
 
+static void test_describe(void)
+{
+    const struct pci_function sata = {.bus = 0,
+                                      .device = 0x1f,
+                                      .function = 2,
+                                      .vendor_id = 0x8086,
+                                      .device_id = 0x2922,
+                                      .class_code = 0x01,
+                                      .subclass = 0x06};
+    char out[PCI_DESCRIPTION_SIZE];
+    pci_describe(&sata, out, sizeof out);
+    CHECK_EQ(strcmp(out, "00:1f.2 8086:2922 SATA controller"), 0);
+
+    const struct pci_function high = {.bus = 0xab,
+                                      .device = 0x0c,
+                                      .function = 7,
+                                      .vendor_id = 0xfeed,
+                                      .device_id = 0x0001,
+                                      .class_code = 0x99,
+                                      .subclass = 0x00};
+    pci_describe(&high, out, sizeof out);
+    CHECK_EQ(strcmp(out, "ab:0c.7 feed:0001 unknown device"), 0);
+
+    /* Too small: truncated, still terminated, never past `size`. */
+    char small[9];
+    memset(small, 'x', sizeof small);
+    pci_describe(&sata, small, 8);
+    CHECK_EQ(strcmp(small, "00:1f.2"), 0);
+    CHECK_EQ(small[8], 'x');
+    pci_describe(&sata, small, 1);
+    CHECK_EQ(small[0], '\0');
+    pci_describe(&sata, NULL, 10); /* ignored */
+
+    /* The longest name fits in PCI_DESCRIPTION_SIZE. */
+    for (unsigned int c = 0; c < 256; c++) {
+        for (unsigned int s = 0; s < 256; s++) {
+            const struct pci_function f = {.bus = 0xff,
+                                           .device = 0x1f,
+                                           .function = 7,
+                                           .vendor_id = 0xffff,
+                                           .device_id = 0xffff,
+                                           .class_code = (uint8_t)c,
+                                           .subclass = (uint8_t)s};
+            char big[128];
+            pci_describe(&f, big, sizeof big);
+            CHECK_EQ(strlen(big) < PCI_DESCRIPTION_SIZE, 1);
+        }
+    }
+}
+
 int main(void)
 {
     test_config_address();
     test_class_names();
+    test_describe();
     UNIT_TEST_MAIN_END("pci");
 }

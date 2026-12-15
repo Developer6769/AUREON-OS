@@ -68,6 +68,8 @@ KERNEL_SRCS := \
 	drivers/input/i8042.c \
 	drivers/input/keyboard.c \
 	drivers/input/scancode.c \
+	drivers/pci/pci.c \
+	drivers/pci/pci_class.c \
 	drivers/serial/uart16550.c \
 	drivers/timer/pit.c \
 	drivers/video/fb_console.c \
