@@ -85,9 +85,9 @@ trigger a divide error, invalid opcode, general protection fault, page fault,
 double fault, a double free of a physical page, a write to its own code, a
 jump into its data, an overflow of the kernel stack or the double fault
 stack, a write into an allocation's guard page, a bad free of kernel
+memory, a heap double free, bad free or overflow, or an interrupt with no
 handler, and checks each report and panic (see
 [docs/TESTING.md](docs/TESTING.md)).
-and panic (see [docs/TESTING.md](docs/TESTING.md)).
 
 ### Known limitations
 
