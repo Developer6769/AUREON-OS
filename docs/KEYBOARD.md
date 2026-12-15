@@ -77,7 +77,7 @@ Shift, both Shifts together, Caps Lock with and without Shift and while
 held, Ctrl and Alt, extended keys and their releases, the fake Shift, Pause,
 controller replies, and every byte in every state under the sanitizers
 (1183 checks). Two deliberate bugs were caught: toggling Caps Lock on every
-repeated make (7 failures once the test used an even number of repeats;
+repeated make (1 failure once the test used an even number of repeats;
 with three, the bug ended in the right state and went unnoticed), and
 dropping the extended-key bit (7 failures).
 
