@@ -54,7 +54,7 @@
  *
  * Interrupt cases:
  *
- *   irq-unhandled  raise IRQ 1's vector (0x21) with INT, with no handler
+ *   irq-unhandled  raise IRQ 3's vector (0x23) with INT, with no handler
  *                  registered -> irq_dispatch() reports it and panics
  */
 #ifndef AUREON_KERNEL_SELFTEST_H

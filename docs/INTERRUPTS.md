@@ -394,10 +394,10 @@ disabled, on the stack of the code it interrupted. Handlers must be short.
   dispatcher. Without the end of interrupt the PIC delivers only the first
   tick; removing it on purpose made the self-test panic.
 - **The unhandled path.** The `irq-unhandled` self-test case raises vector
-  `0x21` (IRQ 1, which has no handler) with `INT`, and must end in:
+  `0x23` (IRQ 3, which has no handler) with `INT`, and must end in:
 
   ```
-  [irq] unexpected IRQ 0x01 (vector 0x21) at rip=0x...
+  [irq] unexpected IRQ 0x03 (vector 0x23) at rip=0x...
   [panic] KERNEL PANIC: unhandled IRQ
   ```
 
