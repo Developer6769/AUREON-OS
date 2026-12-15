@@ -8,14 +8,15 @@ COM1 attached to a pipe and checks that:
      regular expression that must match the whole line);
   2. no other line reports a fatal error;
   3. after the final line the virtual machine is still running, i.e. the
-     kernel halted in place instead of faulting. With -no-reboot, a triple
-     fault makes QEMU exit, which this check detects.
+     kernel is idling or halted instead of faulting. With -no-reboot, a
+     triple fault makes QEMU exit, which this check detects.
 
---case selects what is expected. "normal" is a regular boot. The fault-*
-cases, and the other self-test cases, boot an image whose kernel command
-line contains selftest=<case> (see kernel/selftest.h): they expect the
-matching report and kernel panic, and still require the VM to stay halted
-afterwards.
+--case selects what is expected. "normal" is a regular boot, which ends by
+echoing lines typed on the keyboard: the test types one through the QEMU
+monitor (a Unix socket) and expects it back. The fault-* cases, and the
+other self-test cases, boot an image whose kernel command line contains
+selftest=<case> (see kernel/selftest.h): they expect the matching report
+and kernel panic, and still require the VM to keep running afterwards.
 
 Exit status: 0 on success, 1 on test failure, 2 on usage/setup errors.
 """
@@ -349,7 +350,7 @@ def run(args: argparse.Namespace) -> int:
             time.sleep(HALT_STABILITY_SECONDS)
             if process.poll() is not None:
                 failure = (f"QEMU exited (status {process.returncode}) after the final line; "
-                           "the kernel did not stay halted (possible triple fault)")
+                           "the kernel did not keep running (possible triple fault)")
     finally:
         stop(process)
 
@@ -375,7 +376,7 @@ def run(args: argparse.Namespace) -> int:
     if failure is not None:
         print(f"FAIL [{args.case}]: {failure}")
         return 1
-    print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; kernel stayed halted")
+    print(f"PASS [{args.case}]: all {len(wanted)} expected lines seen; VM kept running")
     return 0
 
 
