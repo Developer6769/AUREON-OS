@@ -7,28 +7,32 @@
 #include <stddef.h>
 #include <stdint.h>
 
-static char *cell_at(const struct text_grid *grid, uint32_t x, uint32_t y)
+static size_t index_of(const struct text_grid *grid, uint32_t x, uint32_t y)
 {
-    return &grid->cells[(size_t)y * grid->columns + x];
+    return (size_t)y * grid->columns + x;
 }
 
-static void fill_spaces(char *start, size_t count)
+/* Blank `count` cells from `start`: spaces with the default attribute. */
+static void blank(struct text_grid *grid, size_t start, size_t count)
 {
-    for (size_t i = 0; i < count; i++) {
-        start[i] = ' ';
+    for (size_t i = start; i < start + count; i++) {
+        grid->cells[i] = ' ';
+        grid->attributes[i] = TEXT_GRID_DEFAULT_ATTRIBUTE;
     }
 }
 
 void text_grid_clear(struct text_grid *grid)
 {
-    fill_spaces(grid->cells, (size_t)grid->columns * grid->rows);
+    blank(grid, 0, (size_t)grid->columns * grid->rows);
     grid->cursor_x = 0;
     grid->cursor_y = 0;
     grid->redraw_all(grid->context);
 }
 
-bool text_grid_init(struct text_grid *grid, char *cells, uint32_t columns, uint32_t rows,
-                    void (*draw_cell)(void *context, uint32_t x, uint32_t y, char c),
+bool text_grid_init(struct text_grid *grid, char *cells, uint8_t *attributes, uint32_t columns,
+                    uint32_t rows,
+                    void (*draw_cell)(void *context, uint32_t x, uint32_t y, char c,
+                                      uint8_t attribute),
                     void (*redraw_all)(void *context), void *context)
 {
     if (columns == 0 || rows == 0) {
@@ -36,14 +40,21 @@ bool text_grid_init(struct text_grid *grid, char *cells, uint32_t columns, uint3
     }
     *grid = (struct text_grid){
         .cells = cells,
+        .attributes = attributes,
         .columns = columns,
         .rows = rows,
+        .attribute = TEXT_GRID_DEFAULT_ATTRIBUTE,
         .draw_cell = draw_cell,
         .redraw_all = redraw_all,
         .context = context,
     };
     text_grid_clear(grid);
     return true;
+}
+
+void text_grid_set_attribute(struct text_grid *grid, uint8_t attribute)
+{
+    grid->attribute = attribute;
 }
 
 /* Move to the start of the next line, scrolling if this was the last. */
@@ -56,11 +67,11 @@ static void new_line(struct text_grid *grid)
     }
     const size_t row_size = grid->columns;
     const size_t moved = (size_t)(grid->rows - 1) * row_size;
-    char *cells = grid->cells;
     for (size_t i = 0; i < moved; i++) {
-        cells[i] = cells[i + row_size];
+        grid->cells[i] = grid->cells[i + row_size];
+        grid->attributes[i] = grid->attributes[i + row_size];
     }
-    fill_spaces(cells + moved, row_size);
+    blank(grid, moved, row_size);
     grid->redraw_all(grid->context);
 }
 
@@ -69,8 +80,10 @@ static void store(struct text_grid *grid, char c)
     if (grid->cursor_x == grid->columns) {
         new_line(grid);
     }
-    *cell_at(grid, grid->cursor_x, grid->cursor_y) = c;
-    grid->draw_cell(grid->context, grid->cursor_x, grid->cursor_y, c);
+    const size_t i = index_of(grid, grid->cursor_x, grid->cursor_y);
+    grid->cells[i] = c;
+    grid->attributes[i] = grid->attribute;
+    grid->draw_cell(grid->context, grid->cursor_x, grid->cursor_y, c, grid->attribute);
     grid->cursor_x++;
 }
 
@@ -107,5 +120,13 @@ char text_grid_cell(const struct text_grid *grid, uint32_t x, uint32_t y)
     if (x >= grid->columns || y >= grid->rows) {
         return '\0';
     }
-    return *cell_at(grid, x, y);
+    return grid->cells[index_of(grid, x, y)];
+}
+
+uint8_t text_grid_attribute(const struct text_grid *grid, uint32_t x, uint32_t y)
+{
+    if (x >= grid->columns || y >= grid->rows) {
+        return TEXT_GRID_DEFAULT_ATTRIBUTE;
+    }
+    return grid->attributes[index_of(grid, x, y)];
 }
