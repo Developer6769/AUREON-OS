@@ -2,9 +2,10 @@
  * drivers/input/keyboard.h - The PS/2 keyboard.
  *
  * The IRQ 1 handler reads each byte from the i8042 controller, decodes it
- * (see scancode.h), and queues the character of every key press that types
- * one. Readers take characters from that queue; nothing waits inside the
- * interrupt handler.
+ * (see scancode.h), and queues the byte of every key press that types a
+ * character or is an editing key (arrows, Home, End, Delete, queued as the
+ * codes in lib/key_codes.h). Readers take bytes from that queue; nothing
+ * waits inside the interrupt handler.
  */
 #ifndef AUREON_DRIVERS_INPUT_KEYBOARD_H
 #define AUREON_DRIVERS_INPUT_KEYBOARD_H
@@ -22,7 +23,8 @@
  */
 enum i8042_result keyboard_init(void);
 
-/* Take the oldest typed character into `*c`. Returns false if none is
+/* Take the oldest queued byte into `*c`: a character, or a KEY_CODE_* (0x80
+ * and up, so negative where char is signed). Returns false if none is
  * queued. Never blocks. */
 bool keyboard_read_char(char *c);
 

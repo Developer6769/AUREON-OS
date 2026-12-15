@@ -3,6 +3,8 @@
  */
 #include "drivers/input/scancode.h"
 
+#include "lib/key_codes.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -187,4 +189,29 @@ bool scancode_decode(struct scancode_decoder *decoder, uint8_t byte, struct key_
         .character = pressed ? character_for(key, modifiers) : 0,
     };
     return true;
+}
+
+uint8_t scancode_typed_byte(const struct key_event *event)
+{
+    if (!event->pressed) {
+        return 0;
+    }
+    switch (event->key) {
+    case KEY_UP:
+        return KEY_CODE_UP;
+    case KEY_DOWN:
+        return KEY_CODE_DOWN;
+    case KEY_LEFT:
+        return KEY_CODE_LEFT;
+    case KEY_RIGHT:
+        return KEY_CODE_RIGHT;
+    case KEY_HOME:
+        return KEY_CODE_HOME;
+    case KEY_END:
+        return KEY_CODE_END;
+    case KEY_DELETE:
+        return KEY_CODE_DELETE;
+    default:
+        return (uint8_t)event->character;
+    }
 }
