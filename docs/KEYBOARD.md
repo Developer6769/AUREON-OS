@@ -105,36 +105,29 @@ the only unmasked PIC lines (masks `0xfffc`):
 
 ```
 [kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout
-[boot] early initialization complete
-[kbd] echoing typed lines; Enter ends a line
 ```
 
-Boot then ends in a loop that collects typed characters into a line and
-prints it when Enter is pressed (Backspace deletes, other control
-characters are ignored, at most 120 characters are kept):
-
-```
-[kbd] line: Hello, World!
-```
-
-Between keys the CPU sleeps. The loop checks the buffer with interrupts
-disabled and, if it is empty, runs `sti; hlt`: `STI` takes effect only
-after the next instruction, so a key cannot arrive between the check and
-the `HLT` and sit unnoticed until the next one.
+Boot then ends in the shell, which reads lines from the keyboard (see
+[SHELL.md](SHELL.md)). Between keys the CPU sleeps: the shell checks the
+queue with interrupts disabled and, if it is empty, runs `sti; hlt`. `STI`
+takes effect only after the next instruction, so a key cannot arrive
+between the check and the `HLT` and sit unnoticed until the next one.
 
 ## Verification
 
 `make test` types on the virtual keyboard. QEMU's monitor is on a Unix
-socket; when the boot log reaches the echo line, the test sends:
+socket, and the test sends keys with its `sendkey` command, for example:
 
 ```
-shift-h e l l p backspace o comma spc shift-w o r l d shift-1 ret
+e c h o spc shift-h e l l p backspace o comma spc shift-w o r l d shift-1 ret
 ```
 
-and expects `[kbd] line: Hello, World!`. Each key goes through QEMU's
-emulated keyboard and controller, IRQ 1, the decoder, the ring buffer and
-the echo loop. Breaking Backspace in the echo loop on purpose made the test
-fail with `[kbd] line: Hellpo, World!`.
+and expects `Hello, World!` back from the shell. Each key goes through
+QEMU's emulated keyboard and controller, IRQ 1, the decoder, the ring
+buffer and the shell's line editing. The whole session is in
+[SHELL.md](SHELL.md). Before the shell existed, boot ended in a loop that
+echoed each typed line; breaking Backspace in that loop on purpose made the
+test fail with `Hellpo, World!`.
 
 ## Known limitations
 
