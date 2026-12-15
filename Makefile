@@ -96,6 +96,7 @@ UNIT_TEST_LINK_test_paging :=
 UNIT_TEST_LINK_test_page_table := mm/page_table.c
 UNIT_TEST_LINK_test_va_range := mm/va_range.c
 UNIT_TEST_LINK_test_heap := mm/heap.c
+UNIT_TEST_LINK_test_pit_divisor :=
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
