@@ -183,6 +183,16 @@ static void trigger_pmm_double_free(void)
     pmm_free_page(page);
 }
 
+/*
+ * Raise the vector of IRQ 1 in software. No handler is registered for it,
+ * so irq_dispatch() must report it and panic. The PIC is not involved, so
+ * nothing needs an end of interrupt.
+ */
+static void trigger_unhandled_irq(void)
+{
+    __asm__ volatile("int $0x21" : : : "memory");
+}
+
 struct selftest_case {
     const char *name;
     void (*trigger)(void);
@@ -204,6 +214,7 @@ static const struct selftest_case cases[] = {
     {"heap-double-free", trigger_heap_double_free},
     {"heap-bad-free", trigger_heap_bad_free},
     {"heap-overflow", trigger_heap_overflow},
+    {"irq-unhandled", trigger_unhandled_irq},
 };
 
 void selftest_run_requested(const char *cmdline)
