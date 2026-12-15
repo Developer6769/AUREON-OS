@@ -52,6 +52,9 @@
 #define KEY_LEFT         (SCANCODE_EXTENDED | 0x4bu)
 #define KEY_RIGHT        (SCANCODE_EXTENDED | 0x4du)
 #define KEY_DOWN         (SCANCODE_EXTENDED | 0x50u)
+#define KEY_HOME         (SCANCODE_EXTENDED | 0x47u)
+#define KEY_END          (SCANCODE_EXTENDED | 0x4fu)
+#define KEY_DELETE       (SCANCODE_EXTENDED | 0x53u)
 #define KEY_PAUSE        0x100u /* has no make code of its own */
 
 /* Modifier state, in key_event.modifiers. */
@@ -93,5 +96,13 @@ void scancode_decoder_init(struct scancode_decoder *decoder);
  * and 0xff errors, 0xfa acknowledge, 0xfe resend, 0xee echo).
  */
 bool scancode_decode(struct scancode_decoder *decoder, uint8_t byte, struct key_event *event);
+
+/*
+ * The byte to queue for `event`, for a line editor: the character it types,
+ * or for a press of an arrow key, Home, End or Delete (the 0xe0 keys, not
+ * the keypad's), its KEY_CODE_* from lib/key_codes.h. 0 for anything else,
+ * releases included.
+ */
+uint8_t scancode_typed_byte(const struct key_event *event);
 
 #endif /* AUREON_DRIVERS_INPUT_SCANCODE_H */

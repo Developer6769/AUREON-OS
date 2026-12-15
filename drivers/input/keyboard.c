@@ -31,8 +31,9 @@ static void keyboard_irq_handler(struct interrupt_frame *frame)
             continue;
         }
         event_count = event_count + 1;
-        if (event.pressed && event.character != 0) {
-            (void)ring_buffer_put(&typed, (uint8_t)event.character);
+        const uint8_t typed_byte = scancode_typed_byte(&event);
+        if (typed_byte != 0) {
+            (void)ring_buffer_put(&typed, typed_byte);
         }
     }
 }

@@ -2,6 +2,7 @@
  * tests/unit/test_scancode.c - Host tests for drivers/input/scancode.c.
  */
 #include "drivers/input/scancode.h"
+#include "lib/key_codes.h"
 #include "unit_test.h"
 
 #include <stddef.h>
@@ -291,6 +292,55 @@ static void test_every_byte_is_safe(void)
     }
 }
 
+/* The byte one extended key queues when pressed, and 0 on release. */
+static void check_extended_typed_byte(struct scancode_decoder *d, uint8_t make, uint8_t expected)
+{
+    struct key_event event;
+    const uint8_t press_bytes[] = {0xe0, make};
+    CHECK_EQ(feed(d, press_bytes, 2, &event), 1);
+    CHECK_EQ(scancode_typed_byte(&event), expected);
+    const uint8_t release_bytes[] = {0xe0, (uint8_t)(make | 0x80)};
+    CHECK_EQ(feed(d, release_bytes, 2, &event), 1);
+    CHECK_EQ(scancode_typed_byte(&event), 0);
+}
+
+static void test_typed_bytes(void)
+{
+    struct scancode_decoder d;
+    struct key_event event;
+    scancode_decoder_init(&d);
+
+    check_extended_typed_byte(&d, 0x48, KEY_CODE_UP);
+    check_extended_typed_byte(&d, 0x50, KEY_CODE_DOWN);
+    check_extended_typed_byte(&d, 0x4b, KEY_CODE_LEFT);
+    check_extended_typed_byte(&d, 0x4d, KEY_CODE_RIGHT);
+    check_extended_typed_byte(&d, 0x47, KEY_CODE_HOME);
+    check_extended_typed_byte(&d, 0x4f, KEY_CODE_END);
+    check_extended_typed_byte(&d, 0x53, KEY_CODE_DELETE);
+
+    /* Without the prefix these are keypad digits, which type nothing. */
+    const uint8_t keypad[] = {0x48, 0x50, 0x4b, 0x4d, 0x47, 0x4f, 0x53};
+    for (size_t i = 0; i < sizeof keypad; i++) {
+        CHECK_EQ(scancode_decode(&d, keypad[i], &event), true);
+        CHECK_EQ(scancode_typed_byte(&event), 0);
+    }
+
+    /* Characters pass through, and no character byte is a key code. */
+    CHECK_EQ(scancode_decode(&d, 0x1e, &event), true); /* a */
+    CHECK_EQ(scancode_typed_byte(&event), 'a');
+    CHECK_EQ(scancode_decode(&d, 0x0e, &event), true); /* Backspace */
+    CHECK_EQ(scancode_typed_byte(&event), '\b');
+    CHECK_EQ(scancode_decode(&d, 0x9e, &event), true); /* a released */
+    CHECK_EQ(scancode_typed_byte(&event), 0);
+    for (unsigned int byte = 0; byte < 0x100; byte++) {
+        struct scancode_decoder fresh;
+        scancode_decoder_init(&fresh);
+        if (scancode_decode(&fresh, (uint8_t)byte, &event)) {
+            CHECK_EQ(scancode_typed_byte(&event) < 0x80, true);
+        }
+    }
+}
+
 int main(void)
 {
     test_make_and_break();
@@ -303,5 +353,6 @@ int main(void)
     test_pause();
     test_controller_responses_are_ignored();
     test_every_byte_is_safe();
+    test_typed_bytes();
     UNIT_TEST_MAIN_END("scancode");
 }
