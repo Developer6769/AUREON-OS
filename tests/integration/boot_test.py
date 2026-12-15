@@ -378,6 +378,26 @@ FB_LINE = re.compile(r"\[fb\] [0-9]+x[0-9]+, 32 bpp: text console of ([0-9]+)x([
 # The console's text colors (drivers/video/fb_console.c).
 NORMAL_COLOR = (0xd0, 0xd0, 0xd0)
 ALERT_COLOR = (0xff, 0x50, 0x50)
+TAG_COLOR = (0x60, 0xb0, 0xff)
+PROMPT_COLOR = (0x60, 0xe0, 0x80)
+TAG = re.compile(r"\[[^\]]*\]?")
+
+
+def line_colors(text: str) -> list[tuple[int, int, int]]:
+    """The color the console draws each character of a line in: all red for
+    an exception report or panic; the prompt green; a leading tag such as
+    "[pci]" (through its "]", or the whole line if unclosed) blue; the rest
+    light gray. Mirrors kernel/console.c and lib/line_style.c."""
+    if text.startswith(("[exception]", "[panic]")):
+        return [ALERT_COLOR] * len(text)
+    colors = [NORMAL_COLOR] * len(text)
+    special, color = 0, NORMAL_COLOR
+    if text.startswith(PROMPT.rstrip()):  # the line is right-stripped
+        special, color = min(len(PROMPT), len(text)), PROMPT_COLOR
+    elif text.startswith("["):
+        special, color = TAG.match(text).end(), TAG_COLOR
+    colors[:special] = [color] * special
+    return colors
 
 
 def check_screen(monitor: Path, captured: list[str],
@@ -390,8 +410,8 @@ def check_screen(monitor: Path, captured: list[str],
     the end of that serial output, laid out as the console wraps and scrolls
     it, followed by `pending`: the start of a line not yet ended on serial
     (the shell's prompt, or nothing after a panic). The cursor must be right
-    after it. Exception reports and panic lines must be red, everything else
-    light gray. Returns a failure message or None, and the screen's rows for
+    after it. Every character must be in its color (see line_colors).
+    Returns a failure message or None, and the screen's rows for
     the log."""
     start = next((i for i, line in enumerate(captured) if FB_LINE.fullmatch(line)), None)
     if start is None:
@@ -408,15 +428,17 @@ def check_screen(monitor: Path, captured: list[str],
         return "the screen does not look like console text: " + "; ".join(
             screen.problems[:5]), shown
 
-    # (text, drawn in red) for each screen row the serial output takes up.
-    expected: list[tuple[str, bool]] = []
+    # (text, colors) for each screen row the serial output takes up.
+    expected: list[tuple[str, list[tuple[int, int, int]]]] = []
     for line in captured[start:] + [pending]:
         text = as_shown(line).rstrip()
-        red = text.startswith(("[exception]", "[panic]"))
-        expected.extend((row, red) for row in screen_text.wrap_lines([text], columns))
+        colors = line_colors(text)
+        rows_text = screen_text.wrap_lines([text], columns)
+        expected.extend((row, colors[i * columns:(i + 1) * columns])
+                        for i, row in enumerate(rows_text))
     visible = expected[-rows:]
     cursor = (len(pending), len(visible) - 1)
-    wanted = [text for text, _red in visible]
+    wanted = [text for text, _colors in visible]
     while wanted and wanted[-1] == "":
         wanted.pop()
     while shown and shown[-1] == "":
@@ -429,12 +451,11 @@ def check_screen(monitor: Path, captured: list[str],
     if screen.cursor != cursor:
         return f"the cursor is at {screen.cursor}, expected at {cursor}", shown
 
-    for index, (text, red) in enumerate(visible):
-        color = ALERT_COLOR if red else NORMAL_COLOR
-        wrong = {c for c in screen.colors[index] if c is not None and c != color}
-        if wrong:
-            return (f"screen row {index} ({text!r}) is drawn in {sorted(wrong)}, "
-                    f"expected {color}"), shown
+    for index, (text, colors) in enumerate(visible):
+        for column, (got, want) in enumerate(zip(screen.colors[index], colors)):
+            if got is not None and got != want:
+                return (f"screen row {index} ({text!r}) column {column} is drawn in "
+                        f"{got}, expected {want}"), shown
     return None, shown
 
 

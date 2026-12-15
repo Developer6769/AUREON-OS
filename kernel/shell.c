@@ -241,6 +241,13 @@ static struct line_editor editor;
 /* The command names, for Tab completion. */
 static const char *command_names[COMMAND_COUNT];
 
+/* Draw the prompt in its color; also the editor's redraws of it. */
+static void color_prompt(void *context, bool prompt)
+{
+    (void)context;
+    console_set_prompt(prompt);
+}
+
 void shell_run(void)
 {
     char line[LINE_EDITOR_MAX + 1];
@@ -250,9 +257,12 @@ void shell_run(void)
         command_names[i] = commands[i].name;
     }
     line_editor_set_words(&editor, command_names, COMMAND_COUNT);
+    line_editor_set_prompt_hook(&editor, color_prompt);
     console_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
     for (;;) {
+        console_set_prompt(true);
         console_write(PROMPT);
+        console_set_prompt(false);
         line_editor_start(&editor, PROMPT);
         enum line_editor_result result;
         do {

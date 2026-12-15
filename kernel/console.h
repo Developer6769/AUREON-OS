@@ -25,4 +25,11 @@ void console_write(const char *str);
  */
 void console_set_alert(bool alert);
 
+/*
+ * Draw the text written from now on in the prompt color, or (false) as
+ * normal. Normal text still gets its tag, such as "[pci]", in the tag
+ * color. Alert overrides both. Nothing changes on the serial port.
+ */
+void console_set_prompt(bool prompt);
+
 #endif /* AUREON_KERNEL_CONSOLE_H */

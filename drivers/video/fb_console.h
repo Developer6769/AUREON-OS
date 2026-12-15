@@ -34,6 +34,8 @@ bool fb_console_ready(void);
 enum fb_console_color {
     FB_CONSOLE_NORMAL, /* light gray, the starting color */
     FB_CONSOLE_ALERT,  /* red, for fatal errors */
+    FB_CONSOLE_TAG,    /* blue, for the tag that starts a kernel message */
+    FB_CONSOLE_PROMPT, /* green, for the shell's prompt */
     FB_CONSOLE_COLOR_COUNT,
 };
 
