@@ -18,6 +18,7 @@
 #include "kernel/version.h"
 #include "lib/args.h"
 #include "lib/format.h"
+#include "lib/key_codes.h"
 #include "lib/line_editor.h"
 #include "lib/string.h"
 #include "mm/kheap.h"
@@ -422,7 +423,15 @@ void shell_run(void)
         line_editor_start(&editor, PROMPT);
         enum line_editor_result result;
         do {
-            result = line_editor_key(&editor, (uint8_t)wait_for_char());
+            const uint8_t key = (uint8_t)wait_for_char();
+            if (key == KEY_CODE_PAGE_UP || key == KEY_CODE_PAGE_DOWN) {
+                /* Half a screen at a time, so some lines stay in view. */
+                const int32_t half = (int32_t)(fb_console_rows() / 2);
+                console_scroll_view(key == KEY_CODE_PAGE_UP ? half : -half);
+                result = LINE_EDITOR_EDITING;
+                continue;
+            }
+            result = line_editor_key(&editor, key);
         } while (result == LINE_EDITOR_EDITING);
         if (result == LINE_EDITOR_DONE) {
             /* shell_execute() splits the line in place: give it a copy. */

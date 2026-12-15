@@ -24,6 +24,12 @@
  * grid's current attribute; it moves with its character when the grid
  * scrolls, and blank cells have TEXT_GRID_DEFAULT_ATTRIBUTE.
  *
+ * Scrollback (optional, see text_grid_set_scrollback()): rows that scroll
+ * off the top are kept in a ring, oldest dropped first. The view can be
+ * moved back over them with text_grid_scroll_view(); the owner then draws
+ * what text_grid_visible() gives. Writing anything returns the view to the
+ * bottom first. A clear also empties the scrollback.
+ *
  * Pure computation with no hardware access, also compiled into the host-side
  * unit tests (tests/unit/test_text_grid.c).
  */
@@ -44,6 +50,13 @@ struct text_grid {
     uint32_t cursor_x; /* 0 .. columns: columns means "wrap before the next character" */
     uint32_t cursor_y; /* 0 .. rows - 1 */
     uint8_t attribute; /* given to the characters stored from now on */
+    /* Scrollback ring: capacity rows of columns cells each, or none. */
+    char *scrollback_cells;
+    uint8_t *scrollback_attributes;
+    uint32_t scrollback_capacity;
+    uint32_t scrollback_count; /* rows kept */
+    uint32_t scrollback_next;  /* the ring slot the next row goes to */
+    uint32_t view_offset;      /* rows the view is moved back; 0: the bottom */
     /* Draw cell (x, y), whose character or attribute changed. */
     void (*draw_cell)(void *context, uint32_t x, uint32_t y, char c, uint8_t attribute);
     /* Every cell may have changed (a scroll or a clear): redraw them all. */
@@ -75,8 +88,23 @@ char text_grid_cell(const struct text_grid *grid, uint32_t x, uint32_t y);
 /* The attribute of cell (x, y), or the default outside the grid. */
 uint8_t text_grid_attribute(const struct text_grid *grid, uint32_t x, uint32_t y);
 
-/* Fill the grid with blank cells, cursor to the top left, and redraw. The
- * current attribute is kept. */
+/* Fill the grid with blank cells, cursor to the top left, empty the
+ * scrollback and redraw. The current attribute is kept. */
 void text_grid_clear(struct text_grid *grid);
+
+/* Keep up to `capacity` scrolled-off rows in `cells` and `attributes`
+ * (capacity * columns bytes each). Any rows kept before are dropped. */
+void text_grid_set_scrollback(struct text_grid *grid, char *cells, uint8_t *attributes,
+                              uint32_t capacity);
+
+/* Move the view `delta` rows back (positive) or forward (negative), within
+ * the scrollback; redraws if it moved. Returns the new offset. */
+uint32_t text_grid_scroll_view(struct text_grid *grid, int32_t delta);
+
+/* Cell (x, y) of the view: the grid itself when the view is at the bottom,
+ * otherwise partly or wholly scrollback. ' ' and the default attribute
+ * outside the grid. */
+void text_grid_visible(const struct text_grid *grid, uint32_t x, uint32_t y, char *c,
+                       uint8_t *attribute);
 
 #endif /* AUREON_DRIVERS_VIDEO_TEXT_GRID_H */

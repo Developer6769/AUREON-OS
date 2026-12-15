@@ -8,12 +8,14 @@
 #ifndef AUREON_LIB_KEY_CODES_H
 #define AUREON_LIB_KEY_CODES_H
 
-#define KEY_CODE_UP     0x80
-#define KEY_CODE_DOWN   0x81
-#define KEY_CODE_LEFT   0x82
-#define KEY_CODE_RIGHT  0x83
-#define KEY_CODE_HOME   0x84
-#define KEY_CODE_END    0x85
-#define KEY_CODE_DELETE 0x86
+#define KEY_CODE_UP        0x80
+#define KEY_CODE_DOWN      0x81
+#define KEY_CODE_LEFT      0x82
+#define KEY_CODE_RIGHT     0x83
+#define KEY_CODE_HOME      0x84
+#define KEY_CODE_END       0x85
+#define KEY_CODE_DELETE    0x86
+#define KEY_CODE_PAGE_UP   0x87
+#define KEY_CODE_PAGE_DOWN 0x88
 
 #endif /* AUREON_LIB_KEY_CODES_H */
