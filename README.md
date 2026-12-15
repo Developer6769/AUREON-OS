@@ -46,9 +46,9 @@ firmware and Limine into its own C kernel, which:
   interrupts enabled, that it ticks;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
   done starts a small shell (`help`, `echo`, `version`, `uptime`, `mem`,
-  `stats`) with line editing and history, sleeping between keys. From the
-  framebuffer's setup on, all output appears on screen as well as on the
-  serial port, exception reports and panics in red.
+  `stats`) with line editing, history and Tab completion, sleeping between
+  keys. From the framebuffer's setup on, all output appears on screen as
+  well as on the serial port, exception reports and panics in red.
 
 Serial output from QEMU:
 
@@ -151,7 +151,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | `drivers/timer/` | 8254 PIT driver |
 | `drivers/input/` | i8042 PS/2 controller, keyboard driver, scancode decoder |
 | `drivers/video/` | Framebuffer, bitmap font, text grid and the text console on screen |
-| `lib/` | Freestanding runtime support (`memcpy`, `strlen` and friends, number formatting, a ring buffer, argument splitting, a line editor with history) |
+| `lib/` | Freestanding runtime support (`memcpy`, `strlen` and friends, number formatting, a ring buffer, argument splitting, a line editor with history and completion) |
 | `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
