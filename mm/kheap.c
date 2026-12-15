@@ -3,7 +3,7 @@
  */
 #include "mm/kheap.h"
 
-#include "drivers/serial/uart16550.h"
+#include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
 #include "mm/heap.h"
@@ -143,11 +143,11 @@ void kheap_self_test(void)
     kfree((void *)zeroed);
 
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
-    uart16550_write("[heap] self-test: blocks of 24 to 100000 bytes written, checked and "
-                    "freed, large chunk returned, ");
+    console_write("[heap] self-test: blocks of 24 to 100000 bytes written, checked and "
+                  "freed, large chunk returned, ");
     format_dec_u64(number, sizeof number, kernel_heap.chunk_bytes / 1024);
-    uart16550_write(number);
-    uart16550_write(" KiB kept\n");
+    console_write(number);
+    console_write(" KiB kept\n");
 }
 
 struct kheap_stats kheap_stats(void)

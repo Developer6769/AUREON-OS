@@ -5,7 +5,7 @@
 
 #include "arch/x86_64/idt.h"
 #include "arch/x86_64/pic.h"
-#include "drivers/serial/uart16550.h"
+#include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
 
@@ -41,15 +41,15 @@ static void report_unexpected(const struct interrupt_frame *frame, unsigned int 
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
 
     format_hex_u64(hex, sizeof hex, irq, 2);
-    uart16550_write("\n[irq] unexpected IRQ ");
-    uart16550_write(hex);
+    console_write("\n[irq] unexpected IRQ ");
+    console_write(hex);
     format_hex_u64(hex, sizeof hex, frame->vector, 2);
-    uart16550_write(" (vector ");
-    uart16550_write(hex);
+    console_write(" (vector ");
+    console_write(hex);
     format_hex_u64(hex, sizeof hex, frame->rip, 16);
-    uart16550_write(") at rip=");
-    uart16550_write(hex);
-    uart16550_write("\n");
+    console_write(") at rip=");
+    console_write(hex);
+    console_write("\n");
 }
 
 void irq_dispatch(struct interrupt_frame *frame)

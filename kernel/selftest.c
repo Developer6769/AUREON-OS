@@ -10,8 +10,8 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/tss.h"
-#include "drivers/serial/uart16550.h"
 #include "kernel/cmdline.h"
+#include "kernel/console.h"
 #include "kernel/panic.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
@@ -234,9 +234,9 @@ void selftest_run_requested(const char *cmdline)
              * overflow cases expect an exact RSP in the report, and a tick
              * on a nearly full stack would fault earlier and elsewhere. */
             cpu_disable_interrupts();
-            uart16550_write("[selftest] triggering ");
-            uart16550_write(cases[i].name);
-            uart16550_write("\n");
+            console_write("[selftest] triggering ");
+            console_write(cases[i].name);
+            console_write("\n");
             cases[i].trigger();
             panic("self-test fault did not occur");
         }

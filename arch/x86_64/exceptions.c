@@ -7,7 +7,7 @@
 #include "arch/x86_64/idt.h"
 #include "arch/x86_64/interrupt_frame.h"
 #include "arch/x86_64/irq.h"
-#include "drivers/serial/uart16550.h"
+#include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
 
@@ -67,10 +67,10 @@ static void write_register(const char *name, uint64_t value)
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
 
     format_hex_u64(hex, sizeof hex, value, 16);
-    uart16550_write(" ");
-    uart16550_write(name);
-    uart16550_write("=");
-    uart16550_write(hex);
+    console_write(" ");
+    console_write(name);
+    console_write("=");
+    console_write(hex);
 }
 
 static void report_exception(const struct interrupt_frame *frame)
@@ -83,52 +83,54 @@ static void report_exception(const struct interrupt_frame *frame)
     const struct exception_info *info =
         frame->vector < IDT_EXCEPTION_COUNT ? &exception_table[frame->vector] : &unknown;
 
+    /* The report is followed by a panic: draw it in red on screen. */
+    console_set_alert(true);
     format_hex_u64(hex, sizeof hex, frame->vector, 2);
-    uart16550_write("\n[exception] ");
-    uart16550_write(info->mnemonic);
-    uart16550_write(" ");
-    uart16550_write(info->name);
-    uart16550_write(" (vector ");
-    uart16550_write(hex);
-    uart16550_write(")\n");
+    console_write("\n[exception] ");
+    console_write(info->mnemonic);
+    console_write(" ");
+    console_write(info->name);
+    console_write(" (vector ");
+    console_write(hex);
+    console_write(")\n");
 
-    uart16550_write("[exception]");
+    console_write("[exception]");
     write_register("error", frame->error_code);
     if (frame->vector == EXCEPTION_VECTOR_PAGE_FAULT) {
         /* CR2 holds the faulting address. Read it before anything else can
          * fault and overwrite it. */
         write_register("cr2", cpu_read_cr2());
     }
-    uart16550_write("\n");
+    console_write("\n");
 
-    uart16550_write("[exception]");
+    console_write("[exception]");
     write_register("rip", frame->rip);
     write_register("cs", frame->cs);
     write_register("rflags", frame->rflags);
-    uart16550_write("\n[exception]");
+    console_write("\n[exception]");
     write_register("rsp", frame->rsp);
     write_register("ss", frame->ss);
-    uart16550_write("\n[exception]");
+    console_write("\n[exception]");
     write_register("rax", frame->rax);
     write_register("rbx", frame->rbx);
     write_register("rcx", frame->rcx);
-    uart16550_write("\n[exception]");
+    console_write("\n[exception]");
     write_register("rdx", frame->rdx);
     write_register("rsi", frame->rsi);
     write_register("rdi", frame->rdi);
-    uart16550_write("\n[exception]");
+    console_write("\n[exception]");
     write_register("rbp", frame->rbp);
     write_register("r8", frame->r8);
     write_register("r9", frame->r9);
-    uart16550_write("\n[exception]");
+    console_write("\n[exception]");
     write_register("r10", frame->r10);
     write_register("r11", frame->r11);
     write_register("r12", frame->r12);
-    uart16550_write("\n[exception]");
+    console_write("\n[exception]");
     write_register("r13", frame->r13);
     write_register("r14", frame->r14);
     write_register("r15", frame->r15);
-    uart16550_write("\n");
+    console_write("\n");
 }
 
 void interrupt_dispatch(struct interrupt_frame *frame)

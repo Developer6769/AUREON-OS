@@ -4,7 +4,7 @@
 #include "kernel/panic.h"
 
 #include "arch/x86_64/cpu.h"
-#include "drivers/serial/uart16550.h"
+#include "kernel/console.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -26,9 +26,10 @@ __attribute__((noreturn)) void panic(const char *reason)
     }
     panic_in_progress = true;
 
-    uart16550_write("\n[panic] KERNEL PANIC: ");
-    uart16550_write(reason != NULL ? reason : "(no reason given)");
-    uart16550_write("\n[panic] system halted\n");
+    console_set_alert(true);
+    console_write("\n[panic] KERNEL PANIC: ");
+    console_write(reason != NULL ? reason : "(no reason given)");
+    console_write("\n[panic] system halted\n");
 
     cpu_halt_forever();
 }

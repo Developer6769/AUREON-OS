@@ -3,7 +3,7 @@
  */
 #include "mm/pmm.h"
 
-#include "drivers/serial/uart16550.h"
+#include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
 #include "mm/page_bitmap.h"
@@ -52,8 +52,8 @@ static void write_dec(const char *label, uint64_t value)
     char text[FORMAT_DEC_U64_BUFFER_SIZE];
 
     format_dec_u64(text, sizeof text, value);
-    uart16550_write(label);
-    uart16550_write(text);
+    console_write(label);
+    console_write(text);
 }
 
 void pmm_init(const struct limine_memmap_response *map, uint64_t hhdm)
@@ -116,10 +116,10 @@ void pmm_init(const struct limine_memmap_response *map, uint64_t hhdm)
     format_hex_u64(hex, sizeof hex, bitmap_physical, 16);
     write_dec("[pmm] tracking ", page_count);
     write_dec(" pages, bitmap ", bitmap_reserved / BYTES_PER_KIB);
-    uart16550_write(" KiB at ");
-    uart16550_write(hex);
+    console_write(" KiB at ");
+    console_write(hex);
     write_dec(", free ", bitmap.free_count * (PMM_PAGE_SIZE / BYTES_PER_KIB));
-    uart16550_write(" KiB\n");
+    console_write(" KiB\n");
 
     if (bitmap.free_count == 0) {
         panic("no free physical pages after setting up the allocator");
@@ -168,10 +168,10 @@ void pmm_reclaim_bootloader_memory(const struct limine_memmap_response *map)
               (bitmap.free_count - free_before) * (PMM_PAGE_SIZE / BYTES_PER_KIB));
     write_dec(" KiB of bootloader memory from ", count);
     write_dec(" regions, free ", bitmap.free_count * (PMM_PAGE_SIZE / BYTES_PER_KIB));
-    uart16550_write(" KiB\n");
+    console_write(" KiB\n");
     if (skipped != 0) {
         write_dec("[pmm] warning: ", skipped);
-        uart16550_write(" reclaimable regions not reclaimed (too many)\n");
+        console_write(" reclaimable regions not reclaimed (too many)\n");
     }
 }
 
