@@ -90,6 +90,24 @@ uint64_t vmm_alloc_pages(unsigned int pages);
  */
 void vmm_free_pages(uint64_t address, unsigned int pages);
 
+/*
+ * Device registers (memory-mapped I/O) are mapped in this area, separate from
+ * the allocation area so that vmm_free_pages() can never hand device memory
+ * to the PMM. Each mapping has an unmapped guard page below it.
+ */
+#define VMM_MMIO_AREA      0xffffd80000000000ull
+#define VMM_MMIO_AREA_SIZE 0x0000001000000000ull /* 64 GiB */
+
+/*
+ * Map `pages` pages of device registers starting at the page-aligned
+ * `physical_address`: writable, non-executable, and uncached (PCD and PWT,
+ * which the power-on PAT makes UC), so every access reaches the device in
+ * program order. Returns the virtual address. Mappings are permanent. Panics
+ * on a bad argument or when the area is full. Must not be given RAM, which
+ * the HHDM already maps cached.
+ */
+uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages);
+
 /* Physical address of the kernel PML4 (the value loaded into CR3). */
 uint64_t vmm_kernel_root(void);
 
