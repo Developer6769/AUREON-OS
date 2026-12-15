@@ -72,3 +72,23 @@ int memcmp(const void *a, const void *b, size_t n)
     }
     return 0;
 }
+
+size_t strlen(const char *s)
+{
+    size_t length = 0;
+    while (s[length] != '\0') {
+        length++;
+    }
+    return length;
+}
+
+int strcmp(const char *a, const char *b)
+{
+    const unsigned char *x = (const unsigned char *)a;
+    const unsigned char *y = (const unsigned char *)b;
+    while (*x != '\0' && *x == *y) {
+        x++;
+        y++;
+    }
+    return (int)*x - (int)*y;
+}
