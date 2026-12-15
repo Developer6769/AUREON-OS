@@ -12,3 +12,4 @@ iso_root/
 
 # Downloaded third-party dependencies (fetched by the build, not vendored)
 third_party/
+__pycache__/
