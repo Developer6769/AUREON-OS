@@ -2,9 +2,10 @@
 
 Boot ends in a small interactive shell: it reads lines from the PS/2
 keyboard (see [KEYBOARD.md](KEYBOARD.md)), runs built-in commands, and
-writes to the serial port. It runs in the kernel, with no processes or
-system calls yet, so it is a tool for looking at the kernel rather than an
-environment for programs. The user-mode shell comes with Milestone 0.10.
+writes to the serial port and the screen (see
+[FRAMEBUFFER.md](FRAMEBUFFER.md)). It runs in the kernel, with no processes
+or system calls yet, so it is a tool for looking at the kernel rather than
+an environment for programs. The user-mode shell comes with Milestone 0.10.
 
 | Component | Status |
 |-----------|--------|
@@ -14,9 +15,9 @@ environment for programs. The user-mode shell comes with Milestone 0.10.
 
 ## Using it
 
-Run `make run-gui` and type into the QEMU window; the output appears in the
-terminal. (With `make run`, what you type goes to the serial port, which the
-kernel does not read.)
+Run `make run-gui` and type into the QEMU window; the output appears there
+and in the terminal. (With `make run` there is no window, and what you type
+goes to the serial port, which the kernel does not read.)
 
 ```
 [shell] AUREON OS shell; type 'help' for commands
@@ -99,15 +100,18 @@ and checks every line of output:
 | `echo "oops` | `error: unterminated quote` |
 | `version`, Ctrl+C | `^C`, and nothing runs |
 | Enter, then `echo done` | An empty line runs nothing |
+| `help`, Enter, `echo scrolled` | Enough output to scroll the screen by one row |
 
 The test matches each line as a terminal would show it, applying the
 backspaces. Removing the argument-count check on purpose made the test fail
 waiting for `uptime: too many arguments`.
 
+After the session the test takes a screenshot and reads the text on it. It
+must be the same as the serial output, with the cursor right after the last
+prompt (see [FRAMEBUFFER.md](FRAMEBUFFER.md)).
+
 ## Known limitations
 
-- **Serial output only.** Typed text is echoed to the serial port, not to
-  the screen; there is no framebuffer console yet.
 - **No history, completion or cursor movement.** Arrow keys do nothing.
 - **Built-in commands only.** There is nothing else to run until there are
   user processes.
