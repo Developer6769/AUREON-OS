@@ -194,6 +194,27 @@ AddressSanitizer stopped as a buffer overflow).
 [vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, written, freed and reused
 ```
 
+### Mapping device registers
+
+Devices such as the local APIC expose their registers as physical memory
+outside RAM, which the HHDM does not cover. `vmm_map_mmio(physical, pages)`
+maps them in a separate 64 GiB area at `0xffffd80000000000`, each mapping
+above an unmapped guard page, like allocations:
+
+- **Uncached.** The pages are mapped with `PCD` and `PWT`, which the
+  power-on PAT turns into *uncacheable*: every read and write reaches the
+  device, in program order. Writable and no-execute.
+- **A separate area.** Device memory must never reach the PMM, so it is not
+  in the allocation area, where `vmm_free_pages()` would accept it.
+- **Permanent.** No driver unmaps its registers yet, so the area is a bump
+  allocator.
+- **Not for RAM.** Mapping RAM uncached while the HHDM maps it cached would
+  give one page two memory types, which the CPU does not support. The caller
+  must pass device memory.
+
+The first user is the local APIC (see [INTERRUPTS.md](INTERRUPTS.md)),
+whose page lands at `0xffffd80000001000`.
+
 ### Reclaiming the bootloader's memory
 
 After the switch, nothing uses bootloader-reclaimable memory any more: the
