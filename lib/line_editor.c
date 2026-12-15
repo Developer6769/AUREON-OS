@@ -212,9 +212,8 @@ enum line_editor_result line_editor_key(struct line_editor *editor, uint8_t key)
     case KEY_CODE_DOWN:
         if (editor->browsing > 0) {
             editor->browsing--;
-            replace_line(editor, editor->browsing == 0
-                                     ? editor->draft
-                                     : history_entry(editor, editor->browsing));
+            replace_line(editor, editor->browsing == 0 ? editor->draft
+                                                       : history_entry(editor, editor->browsing));
         }
         break;
     default:
