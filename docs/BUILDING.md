@@ -101,9 +101,9 @@ Firmware and bootloader messages may appear before these lines.
 
 The shell then waits for commands typed on the PS/2 keyboard (see
 [SHELL.md](SHELL.md)). To type, use `make run-gui` and type into the
-QEMU window; the output appears in the terminal. With `make run` there is
-no window, and what you type in the terminal goes to the serial port, which
-the kernel does not read.
+QEMU window; the output appears in the window and in the terminal. With
+`make run` there is no window, and what you type in the terminal goes to the
+serial port, which the kernel does not read.
 
 ## Debugging with GDB
 
