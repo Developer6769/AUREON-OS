@@ -46,8 +46,9 @@ firmware and Limine into its own C kernel, which:
   interrupts enabled, that it ticks;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
   done starts a small shell (`help`, `echo`, `version`, `uptime`, `mem`,
-  `stats`) that writes to the screen and the serial port, sleeping between
-  keys.
+  `stats`), sleeping between keys. From the framebuffer's setup on, all
+  output appears on screen as well as on the serial port, exception reports
+  and panics in red.
 
 Serial output from QEMU:
 
@@ -89,15 +90,29 @@ up 8.61 s (861 timer ticks)
 This is verified automatically on every push: CI runs host-side unit tests,
 builds the kernel and boots it in QEMU, typing a session of shell commands on
 its virtual keyboard and checking their output, both on serial and on
-screen (read back from a screenshot). It also boots it sixteen more times
-with `selftest=<case>` on the command line, which makes the kernel
+screen (read back from a screenshot). It also boots it seventeen more
+times with `selftest=<case>` on the command line, which makes the kernel
 deliberately trigger a divide error, invalid opcode, general protection
 fault, page fault, double fault, a double free of a physical page, a write
 to its own code, a jump into its data, an overflow of the kernel stack or
 the double fault stack, a write into an allocation's guard page, a bad free
-of kernel memory, a heap double free, bad free or overflow, or an interrupt
-with no handler, and checks each report and panic (see
+of kernel memory, a heap double free, bad free or overflow, an interrupt
+with no handler, or a fault inside the screen drawing code, and checks each
+report and panic on serial and on screen (see
 [docs/TESTING.md](docs/TESTING.md)).
+
+An exception report or panic looks like this on screen, in red after the
+boot log:
+
+```
+[selftest] triggering fault-de
+
+[exception] #DE Divide Error (vector 0x00)
+[exception] error=0x0000000000000000
+...
+[panic] KERNEL PANIC: unhandled CPU exception
+[panic] system halted
+```
 
 ### Known limitations
 
