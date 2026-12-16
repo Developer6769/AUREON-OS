@@ -823,6 +823,8 @@ def expected_lines(case: str) -> list[str]:
             *common,
             # The empty disk the test attaches, on the AHCI controller.
             lit('[ahci] port 0: "QEMU HARDDISK", 64 MiB'),
+            # QEMU's q35 network card, on its user-mode network.
+            lit("[net] 00:02.0 8086:10d3 Ethernet controller, MAC 52:54:00:12:34:56, link up"),
             lit("[fs] /disk: no FAT32 filesystem on the disk "
                 "(type 'format disk' to make one)"),
             lit("[boot] early initialization complete"),

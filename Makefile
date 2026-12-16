@@ -103,6 +103,7 @@ KERNEL_SRCS := \
 	lib/elf.c \
 	lib/fat.c \
 	lib/path.c \
+	lib/net.c \
 	lib/ramfs.c \
 	lib/text_editor.c \
 	lib/string.c
@@ -147,6 +148,7 @@ UNIT_TEST_LINK_test_text_editor := lib/text_editor.c
 UNIT_TEST_LINK_test_elf := lib/elf.c
 UNIT_TEST_LINK_test_fat := lib/fat.c
 UNIT_TEST_LINK_test_path := lib/path.c
+UNIT_TEST_LINK_test_net := lib/net.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))

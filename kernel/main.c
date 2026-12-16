@@ -21,6 +21,7 @@
 #include "arch/x86_64/tss.h"
 #include "drivers/input/i8042.h"
 #include "drivers/input/keyboard.h"
+#include "drivers/net/e1000.h"
 #include "drivers/pci/pci.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/storage/ahci.h"
@@ -609,6 +610,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     const bool have_keyboard = init_keyboard();
     init_pci();
     ahci_init();
+    e1000_init();
     vfs_init();
     vfs_mount_disk();
 
