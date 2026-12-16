@@ -26,6 +26,10 @@ struct net_config {
  * until DHCP says otherwise. */
 void net_init(void);
 
+/* Ask a DHCP server for an address, gateway and DNS server, and use them;
+ * logs the result. False (keeping the old ones) if none answered. */
+bool net_dhcp(void);
+
 /* Whether there is a card; its MAC address and the configuration if so. */
 bool net_info(uint8_t mac[6], struct net_config *config);
 

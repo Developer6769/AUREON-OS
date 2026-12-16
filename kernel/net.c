@@ -8,6 +8,8 @@
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
 #include "kernel/sched.h"
+#include "lib/dhcp.h"
+#include "lib/format.h"
 #include "lib/net.h"
 
 #include <stdbool.h>
@@ -421,4 +423,89 @@ long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_
     udp_slots[slot].port = 0;
     unlock();
     return result;
+}
+
+/* ---- DHCP ------------------------------------------------------------------ */
+
+/* Wait for a reply of one of the two types to transaction `xid`. */
+static bool dhcp_wait(uint32_t xid, enum dhcp_type wanted, enum dhcp_type or_this,
+                      struct dhcp_reply *reply)
+{
+    static uint8_t message[DHCP_MESSAGE_MAX];
+    const uint64_t until = now_ms() + 1000;
+    while (now_ms() < until) {
+        net_ip from;
+        uint16_t from_port;
+        const long n = net_udp_receive(DHCP_CLIENT_PORT, message, sizeof message, until - now_ms(),
+                                       &from, &from_port);
+        if (n > 0 && from_port == DHCP_SERVER_PORT &&
+            dhcp_parse(message, (size_t)n, xid, our_mac, reply) &&
+            (reply->type == wanted || reply->type == or_this)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void log_ip(net_ip ip)
+{
+    char text[NET_IP_TEXT_SIZE];
+    net_format_ip(ip, text);
+    console_write(text);
+}
+
+bool net_dhcp(void)
+{
+    if (!present) {
+        return false;
+    }
+    const struct net_config before = config;
+    config.address = 0;
+    static uint8_t message[DHCP_BUILD_SIZE];
+    for (int attempt = 0; attempt < 3; attempt++) {
+        const uint32_t xid = (uint32_t)our_mac[5] << 24 ^ (uint32_t)our_mac[4] << 16 ^
+                             (uint32_t)pit_ticks() ^ (uint32_t)attempt << 8;
+        struct dhcp_reply offer, ack;
+        size_t n = dhcp_build(message, sizeof message, DHCP_DISCOVER, xid, our_mac, 0, 0, "aureon");
+        if (!net_udp_send(0xffffffffu, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, message, n) ||
+            !dhcp_wait(xid, DHCP_OFFER, DHCP_OFFER, &offer)) {
+            continue;
+        }
+        n = dhcp_build(message, sizeof message, DHCP_REQUEST, xid, our_mac, offer.address,
+                       offer.server, "aureon");
+        if (!net_udp_send(0xffffffffu, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, message, n) ||
+            !dhcp_wait(xid, DHCP_ACK, DHCP_NAK, &ack) || ack.type != DHCP_ACK) {
+            continue;
+        }
+        lock();
+        config.address = ack.address;
+        config.netmask = ack.netmask != 0 ? ack.netmask : 0xffffff00u;
+        config.gateway = ack.router;
+        config.dns = ack.dns != 0 ? ack.dns : ack.router;
+        unlock();
+        unsigned int prefix = 0;
+        for (net_ip m = config.netmask; (m & 0x80000000u) != 0; m <<= 1) {
+            prefix++;
+        }
+        char number[FORMAT_DEC_U64_BUFFER_SIZE];
+        console_write("[net] DHCP: address ");
+        log_ip(config.address);
+        format_dec_u64(number, sizeof number, prefix);
+        console_putc('/');
+        console_write(number);
+        console_write(", gateway ");
+        log_ip(config.gateway);
+        console_write(", DNS ");
+        log_ip(config.dns);
+        format_dec_u64(number, sizeof number, ack.lease);
+        console_write(", lease ");
+        console_write(number);
+        console_write(" s\n");
+        return true;
+    }
+    config = before;
+    console_write("[net] DHCP: no answer; keeping address ");
+    log_ip(config.address);
+    console_putc('\n');
+    return false;
 }

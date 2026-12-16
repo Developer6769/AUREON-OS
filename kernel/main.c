@@ -613,6 +613,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     ahci_init();
     e1000_init();
     net_init();
+    net_dhcp();
     vfs_init();
     vfs_mount_disk();
 
