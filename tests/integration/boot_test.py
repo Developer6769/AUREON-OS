@@ -842,6 +842,8 @@ def expected_lines(case: str) -> list[str]:
             lit('[ahci] port 0: "QEMU HARDDISK", 64 MiB'),
             # QEMU's q35 network card, on its user-mode network.
             lit("[net] 00:02.0 8086:10d3 Ethernet controller, MAC 52:54:00:12:34:56, link up"),
+            r"\[net\] DHCP: address 10\.0\.2\.15/24, gateway 10\.0\.2\.2, "
+            r"DNS 10\.0\.2\.3, lease [1-9][0-9]* s",
             lit("[fs] /disk: no FAT32 filesystem on the disk "
                 "(type 'format disk' to make one)"),
             lit("[boot] early initialization complete"),
