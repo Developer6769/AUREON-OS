@@ -21,13 +21,14 @@
 #include "arch/x86_64/tss.h"
 #include "drivers/input/i8042.h"
 #include "drivers/input/keyboard.h"
-#include "drivers/net/e1000.h"
+#include "drivers/net/nic.h"
 #include "drivers/pci/pci.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/storage/ahci.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
+#include "kernel/boot_files.h"
 #include "kernel/cmdline.h"
 #include "kernel/console.h"
 #include "kernel/net.h"
@@ -109,6 +110,20 @@ static volatile struct limine_executable_address_request executable_address_requ
 LIMINE_REQUEST_IN(".limine_requests")
 static volatile struct limine_framebuffer_request framebuffer_request = {
     .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
+    .revision = 0,
+};
+
+/* The kernel's own file, and the modules loaded with it (boot/limine.conf):
+ * what `install` copies onto a disk. */
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_executable_file_request executable_file_request = {
+    .id = LIMINE_EXECUTABLE_FILE_REQUEST_ID,
+    .revision = 0,
+};
+
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_module_request module_request = {
+    .id = LIMINE_MODULE_REQUEST_ID,
     .revision = 0,
 };
 
@@ -601,6 +616,9 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     console_write(", guard page below\n");
 
     /* Nothing uses Limine's memory any more: no response is read past here. */
+    const struct limine_executable_file_response *kernel_file = executable_file_request.response;
+    boot_files_capture(kernel_file != NULL ? kernel_file->executable_file : NULL,
+                       module_request.response);
     pmm_reclaim_bootloader_memory(memmap_request.response);
 
     init_lapic();
@@ -611,7 +629,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     const bool have_keyboard = init_keyboard();
     init_pci();
     ahci_init();
-    e1000_init();
+    nic_init();
     net_init();
     net_dhcp();
     vfs_init();

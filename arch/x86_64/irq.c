@@ -7,6 +7,7 @@
 #include "arch/x86_64/pic.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
+#include "kernel/process.h"
 #include "kernel/sched.h"
 #include "lib/format.h"
 
@@ -72,6 +73,7 @@ void irq_dispatch(struct interrupt_frame *frame)
     sched_irq_exit();
     /* A user program asked to end goes now, holding nothing. */
     if ((frame->cs & 3) == 3 && sched_exit_requested()) {
+        process_record_exit(sched_current_id(), PROCESS_STATUS_INTERRUPT);
         sched_exit();
     }
 }

@@ -13,6 +13,7 @@
 #ifndef AUREON_KERNEL_PROCESS_H
 #define AUREON_KERNEL_PROCESS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -27,6 +28,17 @@
  */
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
                        char *const argv[], const char **error);
+
+/* Exit statuses: exit()'s value, or one of these. */
+#define PROCESS_STATUS_FAULT     139 /* ended by a CPU exception */
+#define PROCESS_STATUS_INTERRUPT 130 /* stopped with Ctrl+C */
+
+/* Note how thread `id` ended (the last few are kept). */
+void process_record_exit(uint32_t id, int status);
+
+/* How thread `id` ended; false if it was not a program, is still
+ * running, was killed, or ended too long ago to remember. */
+bool process_exit_status(uint32_t id, int *status);
 
 /* Called for an exception in ring 3: report it and end the process. */
 __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint64_t address);

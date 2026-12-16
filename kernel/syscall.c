@@ -9,6 +9,7 @@
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "kernel/console.h"
+#include "kernel/process.h"
 #include "kernel/sched.h"
 #include "kernel/shell.h"
 #include "kernel/vfs.h"
@@ -203,6 +204,7 @@ void syscall_dispatch(struct interrupt_frame *frame)
     }
     switch (frame->rax) {
     case SYS_EXIT:
+        process_record_exit(sched_current_id(), (int)(int32_t)frame->rdi);
         sched_exit();
     case SYS_WRITE:
         result = sys_write(frame->rdi, frame->rsi);
@@ -252,6 +254,7 @@ void syscall_dispatch(struct interrupt_frame *frame)
     }
     frame->rax = (uint64_t)result;
     if (sched_exit_requested()) {
+        process_record_exit(sched_current_id(), PROCESS_STATUS_INTERRUPT);
         sched_exit(); /* asked to end (Ctrl+C): before returning to it */
     }
 }
