@@ -1,0 +1,53 @@
+/*
+ * kernel/net.h - The IPv4 network stack over the Ethernet card
+ * (drivers/net/e1000.h): ARP, IPv4, ICMP echo and UDP.
+ *
+ * There is no receive thread: frames are taken from the card whenever a
+ * call here waits for something (net_poll()). Calls from different threads
+ * take turns.
+ */
+#ifndef AUREON_KERNEL_NET_H
+#define AUREON_KERNEL_NET_H
+
+#include "lib/net.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct net_config {
+    net_ip address;
+    net_ip netmask;
+    net_ip gateway;
+    net_ip dns;
+};
+
+/* Set up the stack if there is a card, with QEMU's user-network addresses
+ * until DHCP says otherwise. */
+void net_init(void);
+
+/* Whether there is a card; its MAC address and the configuration if so. */
+bool net_info(uint8_t mac[6], struct net_config *config);
+
+/* Handle the frames that have arrived: answer ARP and pings, keep UDP
+ * datagrams for net_udp_receive(). */
+void net_poll(void);
+
+/*
+ * Send an ICMP echo request to `ip` and wait up to `timeout_ms` for the
+ * reply. True with the round trip time in milliseconds and the reply's TTL
+ * if one came.
+ */
+bool net_ping(net_ip ip, uint16_t sequence, uint64_t timeout_ms, uint64_t *rtt_ms, uint8_t *ttl);
+
+/* Send a UDP datagram (at most 1472 bytes). False if `ip` (or the
+ * gateway) did not answer ARP. */
+bool net_udp_send(net_ip ip, uint16_t source_port, uint16_t destination_port, const void *data,
+                  size_t size);
+
+/* Wait up to `timeout_ms` for a datagram to local port `port` (bound by
+ * this call, unbound after it). Its size, or -1 if none came. */
+long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_ms, net_ip *from,
+                     uint16_t *from_port);
+
+#endif /* AUREON_KERNEL_NET_H */
