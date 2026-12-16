@@ -20,4 +20,7 @@ __attribute__((noreturn)) void shell_run(void);
 /* Run one command line, which is modified in place. */
 void shell_execute(char *line);
 
+/* The shell's current directory, a canonical path (see lib/path.h). */
+const char *shell_cwd(void);
+
 #endif /* AUREON_KERNEL_SHELL_H */

@@ -15,6 +15,9 @@ program_%1_end:
 %endmacro
 
 PROGRAM hello
+PROGRAM tree
+PROGRAM worm
+PROGRAM note
 PROGRAM fault
 PROGRAM spin
 

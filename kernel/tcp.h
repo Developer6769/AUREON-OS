@@ -15,7 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define TCP_CONNECTIONS 4
+#define TCP_CONNECTIONS 8 /* listeners included */
 
 enum tcp_error {
     TCP_OK = 0,
@@ -25,10 +25,19 @@ enum tcp_error {
     TCP_NO_RESOURCES = -4, /* every connection in use, or out of memory */
     TCP_NO_NETWORK = -5,
     TCP_CLOSED = -6, /* sending after the connection ended */
+    TCP_IN_USE = -7, /* a listener has the port already */
 };
 
 /* Connect to `ip`:`port`; a connection number (0 or more), or an error. */
 int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms);
+
+/* Listen on `port`: a listener's number (for tcp_accept() and, to stop,
+ * tcp_close()), or an error. */
+int tcp_listen(uint16_t port);
+
+/* Wait up to `timeout_ms` for a connection to the listener; its number,
+ * or an error (TCP_TIMEOUT). */
+int tcp_accept(int listener, uint64_t timeout_ms);
 
 /* Send all of `data`; TCP_OK or an error. */
 int tcp_send(int connection, const void *data, size_t size, uint64_t timeout_ms);

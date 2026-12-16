@@ -28,6 +28,16 @@ enum i8042_result keyboard_init(void);
  * queued. Never blocks. */
 bool keyboard_read_char(char *c);
 
+#define KEYBOARD_CTRL_C 0x03
+
+/* While catching (for the shell, while it waits for a program), Ctrl+C is
+ * not queued for keyboard_read_char() but noted for
+ * keyboard_take_interrupt(); otherwise it is an ordinary key. */
+void keyboard_catch_interrupt(bool catch);
+
+/* Whether Ctrl+C was caught since the last call. */
+bool keyboard_take_interrupt(void);
+
 /* Key events (presses and releases) decoded since boot. */
 uint64_t keyboard_event_count(void);
 

@@ -27,16 +27,24 @@
 #include "kernel/version.h"
 #include "kernel/vfs.h"
 #include "lib/args.h"
+#include "lib/base64.h"
+#include "lib/calendar.h"
 #include "lib/crc32.h"
+#include "lib/diff.h"
 #include "lib/dns.h"
+#include "lib/expand.h"
+#include "lib/expr.h"
 #include "lib/format.h"
+#include "lib/glob.h"
 #include "lib/http.h"
 #include "lib/key_codes.h"
 #include "lib/line_editor.h"
 #include "lib/path.h"
 #include "lib/ramfs.h"
+#include "lib/sha256.h"
 #include "lib/string.h"
 #include "lib/term_input.h"
+#include "lib/text_tools.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
 
@@ -307,6 +315,11 @@ static void command_clear(size_t argc, char **argv)
 /* The shell's current directory: a canonical path (see lib/path.h). */
 static char cwd[PATH_MAX_LENGTH + 1] = "/";
 
+const char *shell_cwd(void)
+{
+    return cwd;
+}
+
 /* "name: path: reason" */
 static void fs_error(const char *name, const char *path, enum vfs_error error)
 {
@@ -469,15 +482,9 @@ static void command_rm(size_t argc, char **argv)
     }
 }
 
-static enum vfs_error cat(const char *path)
+/* Print text, NULs as spaces, ending with a newline if it lacks one. */
+static void write_text(const char *text, size_t size)
 {
-    void *data;
-    size_t size;
-    const enum vfs_error error = vfs_read_all(path, &data, &size);
-    if (error != VFS_OK) {
-        return error;
-    }
-    const char *text = data;
     char chunk[129];
     size_t n = 0;
     for (size_t i = 0; i < size; i++) {
@@ -491,6 +498,17 @@ static enum vfs_error cat(const char *path)
     if (size > 0 && text[size - 1] != '\n') {
         console_putc('\n');
     }
+}
+
+static enum vfs_error cat(const char *path)
+{
+    void *data;
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error != VFS_OK) {
+        return error;
+    }
+    write_text(data, size);
     kfree(data);
     return VFS_OK;
 }
@@ -539,12 +557,14 @@ static void command_append(size_t argc, char **argv)
     write_words(argc, argv, true);
 }
 
-static void command_cp(size_t argc, char **argv)
+/* Copy a file (into a directory: under the same name); the source's
+ * canonical path in `from`. False (reported) on failure. */
+static bool copy_file(size_t argc, char **argv, char from[PATH_MAX_LENGTH + 1])
 {
-    char from[PATH_MAX_LENGTH + 1], to[PATH_MAX_LENGTH + 1];
+    char to[PATH_MAX_LENGTH + 1];
     if (!need_args(argc, 2, argv[0], "from to") || !resolve(argv[0], argv[1], from) ||
         !resolve(argv[0], argv[2], to)) {
-        return;
+        return false;
     }
     /* Into a directory: under the same name. */
     struct vfs_stat st;
@@ -557,8 +577,9 @@ static void command_cp(size_t argc, char **argv)
         }
         char inside[PATH_MAX_LENGTH + 1];
         if (!path_resolve(to, name, inside, sizeof inside)) {
-            console_write("cp: path too long\n");
-            return;
+            console_write(argv[0]);
+            console_write(": path too long\n");
+            return false;
         }
         for (size_t i = 0; i < sizeof to; i++) {
             to[i] = inside[i];
@@ -572,12 +593,431 @@ static void command_cp(size_t argc, char **argv)
     enum vfs_error error = vfs_read_all(from, &data, &size);
     if (error != VFS_OK) {
         fs_error(argv[0], argv[1], error);
-        return;
+        return false;
     }
     error = vfs_write(to, data, size, false);
     kfree(data);
     if (error != VFS_OK) {
         fs_error(argv[0], argv[2], error);
+        return false;
+    }
+    return true;
+}
+
+static void command_cp(size_t argc, char **argv)
+{
+    char from[PATH_MAX_LENGTH + 1];
+    copy_file(argc, argv, from);
+}
+
+/* mv: a copy, then the original removed (files only). */
+static void command_mv(size_t argc, char **argv)
+{
+    char from[PATH_MAX_LENGTH + 1];
+    struct vfs_stat st;
+    if (argc > 2 && resolve(argv[0], argv[1], from) && vfs_stat(from, &st) == VFS_OK &&
+        st.directory) {
+        console_write("mv: ");
+        console_write(argv[1]);
+        console_write(": directories cannot be moved\n");
+        return;
+    }
+    if (copy_file(argc, argv, from)) {
+        const enum vfs_error error = vfs_remove(from, cwd);
+        if (error != VFS_OK) {
+            fs_error(argv[0], argv[1], error);
+        }
+    }
+}
+
+static bool parse_number(const char *text, uint64_t *value);
+
+/* "-n 5" (or "-5") before the file, for head and tail; argv moves past
+ * it. False (reported) if malformed. */
+static bool line_count_option(size_t *argc, char ***argv, uint64_t *lines)
+{
+    char **a = *argv;
+    *lines = 10;
+    size_t skip = 0;
+    if (*argc > 3 && strcmp(a[1], "-n") == 0) {
+        if (!parse_number(a[2], lines)) {
+            skip = (size_t)-1;
+        } else {
+            skip = 2;
+        }
+    } else if (*argc > 2 && a[1][0] == '-' && a[1][1] >= '0' && a[1][1] <= '9') {
+        skip = parse_number(a[1] + 1, lines) ? 1 : (size_t)-1;
+    }
+    if (skip == (size_t)-1) {
+        console_write(a[0]);
+        console_write(": the line count must be a number\n");
+        return false;
+    }
+    /* Keep argv[0], drop the option. */
+    for (size_t i = 0; i < skip; i++) {
+        a[i + 1] = a[0];
+    }
+    *argv = a + skip;
+    *argc -= skip;
+    return true;
+}
+
+static void head_or_tail(size_t argc, char **argv, bool tail)
+{
+    uint64_t lines;
+    char path[PATH_MAX_LENGTH + 1];
+    if (!line_count_option(&argc, &argv, &lines) ||
+        !need_args(argc, 1, argv[0], "[-n lines] file") || !resolve(argv[0], argv[1], path)) {
+        return;
+    }
+    void *data;
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error != VFS_OK) {
+        fs_error(argv[0], argv[1], error);
+        return;
+    }
+    const char *text = data;
+    if (tail) {
+        const size_t start = text_tail(text, size, lines);
+        write_text(text + start, size - start);
+    } else {
+        write_text(text, text_head(text, size, lines));
+    }
+    kfree(data);
+}
+
+static void command_head(size_t argc, char **argv)
+{
+    head_or_tail(argc, argv, false);
+}
+
+static void command_tail(size_t argc, char **argv)
+{
+    head_or_tail(argc, argv, true);
+}
+
+static void write_dec_width(uint64_t value, size_t width)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, value);
+    for (size_t n = strlen(number); n < width; n++) {
+        console_putc(' ');
+    }
+    console_write(number);
+}
+
+static enum vfs_error word_count(const char *path)
+{
+    void *data;
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error != VFS_OK) {
+        return error;
+    }
+    const struct text_counts counts = text_count(data, size);
+    kfree(data);
+    write_dec_width(counts.lines, 7);
+    write_dec_width(counts.words, 8);
+    write_dec_width(counts.bytes, 8);
+    console_putc(' ');
+    console_write(path);
+    console_putc('\n');
+    return VFS_OK;
+}
+
+static void command_wc(size_t argc, char **argv)
+{
+    if (need_args(argc, 1, argv[0], "file ...")) {
+        for_each_path(argc, argv, word_count);
+    }
+}
+
+/*
+ * Options like "-rn" before a command's file, from the letters in `known`:
+ * a bit for each letter, 1 << its index. Returns false (after a message)
+ * for one it does not know; *first is the first argument after them.
+ */
+static bool letter_options(size_t argc, char **argv, const char *known, unsigned int *flags,
+                           size_t *first)
+{
+    *flags = 0;
+    size_t i = 1;
+    for (; i < argc && argv[i][0] == '-' && argv[i][1] != '\0'; i++) {
+        for (const char *c = argv[i] + 1; *c != '\0'; c++) {
+            const char *at = known;
+            while (*at != '\0' && *at != *c) {
+                at++;
+            }
+            if (*at == '\0') {
+                console_write(argv[0]);
+                console_write(": unknown option -");
+                console_putc(*c);
+                console_putc('\n');
+                return false;
+            }
+            *flags |= 1u << (at - known);
+        }
+    }
+    *first = i;
+    return true;
+}
+
+/* The lines of the file argv[first], for sort and uniq: a kmalloc()ed
+ * array (and the file's data in *data, to kfree() too); NULL on failure,
+ * after a message. */
+static struct text_line *read_lines(char **argv, size_t first, size_t extra, void **data,
+                                    size_t *count)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!resolve(argv[0], argv[first], path)) {
+        return NULL;
+    }
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, data, &size);
+    if (error != VFS_OK) {
+        fs_error(argv[0], argv[first], error);
+        return NULL;
+    }
+    *count = text_split_lines(*data, size, NULL, 0);
+    struct text_line *lines = kmalloc((*count * (1 + extra) + 1) * sizeof *lines);
+    if (lines == NULL) {
+        console_write(argv[0]);
+        console_write(": out of memory\n");
+        kfree(*data);
+        return NULL;
+    }
+    text_split_lines(*data, size, lines, *count);
+    return lines;
+}
+
+/* A line and its newline (write_text() adds that to text without one). */
+static void write_line(struct text_line line)
+{
+    if (line.length == 0) {
+        console_putc('\n');
+    } else {
+        write_text(line.start, line.length);
+    }
+}
+
+/* sort [-rnf] file: -r largest first, -n by number, -f case ignored. */
+static void command_sort(size_t argc, char **argv)
+{
+    unsigned int flags;
+    size_t first;
+    if (!letter_options(argc, argv, "rnf", &flags, &first)) {
+        return;
+    }
+    if (first + 1 != argc) {
+        console_write("usage: sort [-rnf] file\n");
+        return;
+    }
+    void *data;
+    size_t count;
+    struct text_line *lines = read_lines(argv, first, 1, &data, &count);
+    if (lines == NULL) {
+        return;
+    }
+    /* "rnf" are bits 0-2, the same as the TEXT_SORT_ flags. */
+    text_sort_lines(lines, count, lines + count, flags);
+    for (size_t i = 0; i < count; i++) {
+        write_line(lines[i]);
+    }
+    kfree(lines);
+    kfree(data);
+}
+
+/* uniq [-ci] file: one of each run of equal lines; -c with counts, -i
+ * case ignored. */
+static void command_uniq(size_t argc, char **argv)
+{
+    unsigned int flags;
+    size_t first;
+    if (!letter_options(argc, argv, "ci", &flags, &first)) {
+        return;
+    }
+    if (first + 1 != argc) {
+        console_write("usage: uniq [-ci] file\n");
+        return;
+    }
+    void *data;
+    size_t count;
+    struct text_line *lines = read_lines(argv, first, 0, &data, &count);
+    if (lines == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < count;) {
+        size_t j = i + 1;
+        while (j < count && text_lines_equal(lines[i], lines[j], (flags & 2) != 0)) {
+            j++;
+        }
+        if ((flags & 1) != 0) {
+            write_dec_width(j - i, 7);
+            console_putc(' ');
+        }
+        write_line(lines[i]);
+        i = j;
+    }
+    kfree(lines);
+    kfree(data);
+}
+
+#define DIFF_WORK_MAX (4u * 1024u * 1024u) /* bytes diff's table may take */
+
+/* diff a b: the lines to remove from a ("-") and add ("+") to make b. */
+static void command_diff(size_t argc, char **argv)
+{
+    if (argc != 3) {
+        console_write("usage: diff file1 file2\n");
+        return;
+    }
+    void *data_a, *data_b;
+    size_t n, m;
+    struct text_line *a = read_lines(argv, 1, 0, &data_a, &n);
+    if (a == NULL) {
+        return;
+    }
+    struct text_line *b = read_lines(argv, 2, 0, &data_b, &m);
+    if (b == NULL) {
+        kfree(a);
+        kfree(data_a);
+        return;
+    }
+    const size_t work_size = diff_work_size(n, m);
+    void *work = work_size <= DIFF_WORK_MAX ? kmalloc(work_size) : NULL;
+    struct diff_step *steps = work != NULL ? kmalloc((n + m + 1) * sizeof *steps) : NULL;
+    if (steps == NULL) {
+        console_write(work_size > DIFF_WORK_MAX ? "diff: the files are too long\n"
+                                                : "diff: out of memory\n");
+    } else {
+        const size_t count = diff_lines(a, n, b, m, work, steps);
+        bool changed = false;
+        for (size_t i = 0; i < count; i++) {
+            if (steps[i].kind == DIFF_SAME) {
+                continue;
+            }
+            changed = true;
+            const bool removed = steps[i].kind == DIFF_REMOVED;
+            console_putc(removed ? '-' : '+');
+            write_line(removed ? a[steps[i].a] : b[steps[i].b]);
+        }
+        if (!changed) {
+            console_write("diff: the files are the same\n");
+        }
+    }
+    kfree(steps);
+    kfree(work);
+    kfree(a);
+    kfree(b);
+    kfree(data_a);
+    kfree(data_b);
+}
+
+static bool number_argument(const char *name, const char *text, uint64_t *value);
+
+/* cal [month [year]]: a month's calendar, this month by default, with
+ * today marked. */
+static void command_cal(size_t argc, char **argv)
+{
+    struct rtc_date today = {0};
+    const bool have_today = rtc_read(&today) == 0;
+    uint64_t month = have_today ? today.month : 1, year = have_today ? today.year : 2026;
+    if ((argc > 1 && !number_argument(argv[0], argv[1], &month)) ||
+        (argc > 2 && !number_argument(argv[0], argv[2], &year))) {
+        return;
+    }
+    if (month < 1 || month > 12 || year < 1 || year > 9999) {
+        console_write("cal: the month is 1-12 and the year 1-9999\n");
+        return;
+    }
+    const int highlight =
+        have_today && today.month == month && today.year == year ? (int)today.day : 0;
+    char lines[CALENDAR_LINES][CALENDAR_LINE + 2];
+    const int count = calendar_lines((int)year, (int)month, highlight, lines);
+    for (int i = 0; i < count; i++) {
+        size_t end = strlen(lines[i]);
+        while (end > 0 && lines[i][end - 1] == ' ') {
+            lines[i][--end] = '\0';
+        }
+        console_write(lines[i]);
+        console_putc('\n');
+    }
+}
+
+static void command_grep(size_t argc, char **argv)
+{
+    bool ignore_case = false;
+    size_t first = 1;
+    if (argc > 1 && strcmp(argv[1], "-i") == 0) {
+        ignore_case = true;
+        first = 2;
+    }
+    if (argc < first + 2) {
+        console_write("usage: grep [-i] pattern file ...\n");
+        return;
+    }
+    const char *pattern = argv[first];
+    const bool several = argc - first - 1 > 1;
+    size_t matches = 0;
+    for (size_t f = first + 1; f < argc; f++) {
+        char path[PATH_MAX_LENGTH + 1];
+        void *data;
+        size_t size;
+        if (!resolve(argv[0], argv[f], path)) {
+            continue;
+        }
+        const enum vfs_error error = vfs_read_all(path, &data, &size);
+        if (error != VFS_OK) {
+            fs_error(argv[0], argv[f], error);
+            continue;
+        }
+        const char *text = data;
+        for (size_t start = 0; start < size;) {
+            size_t end = start;
+            while (end < size && text[end] != '\n') {
+                end++;
+            }
+            if (text_contains(text + start, end - start, pattern, ignore_case)) {
+                if (several) {
+                    console_write(argv[f]);
+                    console_putc(':');
+                }
+                write_text(text + start, end - start + (end < size ? 1 : 0));
+                matches++;
+            }
+            start = end + 1;
+        }
+        kfree(data);
+    }
+    if (matches == 0) {
+        console_write("grep: no matching lines\n");
+    }
+}
+
+static enum vfs_error hexdump(const char *path)
+{
+    void *data;
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error != VFS_OK) {
+        return error;
+    }
+    const uint8_t *bytes = data;
+    char line[TEXT_HEXDUMP_LINE];
+    for (size_t offset = 0; offset < size; offset += 16) {
+        text_hexdump_line(line, offset, bytes + offset, size - offset < 16 ? size - offset : 16);
+        console_write(line);
+        console_putc('\n');
+    }
+    kfree(data);
+    return VFS_OK;
+}
+
+static void command_hexdump(size_t argc, char **argv)
+{
+    if (need_args(argc, 1, argv[0], "file ...")) {
+        for_each_path(argc, argv, hexdump);
     }
 }
 
@@ -702,6 +1142,251 @@ static void command_primes(size_t argc, char **argv)
     console_write(" primes below ");
     console_write(argv[1]);
     console_putc('\n');
+}
+
+/* calc: the words make one expression (see lib/expr.h); prints the value
+ * in decimal and hex. */
+static void command_calc(size_t argc, char **argv)
+{
+    if (!need_args(argc, 1, argv[0], "expression")) {
+        return;
+    }
+    char text[LINE_EDITOR_MAX + 1];
+    size_t n = 0;
+    for (size_t i = 1; i < argc; i++) {
+        for (const char *c = argv[i]; *c != '\0' && n < LINE_EDITOR_MAX; c++) {
+            text[n++] = *c;
+        }
+        if (i + 1 < argc && n < LINE_EDITOR_MAX) {
+            text[n++] = ' ';
+        }
+    }
+    text[n] = '\0';
+    const struct expr_result r = expr_evaluate(text);
+    if (r.error != EXPR_OK) {
+        console_write("calc: ");
+        console_write(expr_error_name(r.error));
+        console_write("\n  ");
+        console_write(text);
+        console_write("\n  ");
+        for (size_t i = 0; i < r.position; i++) {
+            console_putc(' ');
+        }
+        console_write("^\n");
+        return;
+    }
+    if (r.value < 0) {
+        console_putc('-');
+        write_dec(0 - (uint64_t)r.value);
+    } else {
+        write_dec((uint64_t)r.value);
+    }
+    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
+    format_hex_u64(hex, sizeof hex, (uint64_t)r.value, 1);
+    console_write("  ");
+    console_write(hex);
+    console_putc('\n');
+}
+
+static void execute(char *typed);
+static void command_find(size_t argc, char **argv);
+
+#define EXPANDED_LINE_MAX 511 /* a line with its variables' values */
+
+/* Shell variables: set NAME value, then $NAME in any line. */
+#define VARIABLES      32
+#define VARIABLE_NAME  31
+#define VARIABLE_VALUE 127
+
+static struct {
+    char name[VARIABLE_NAME + 1];
+    char value[VARIABLE_VALUE + 1];
+} variables[VARIABLES];
+
+static int find_variable(const char *name, size_t length)
+{
+    for (int i = 0; i < VARIABLES; i++) {
+        if (variables[i].name[0] != '\0' && strlen(variables[i].name) == length &&
+            memcmp(variables[i].name, name, length) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static const char *lookup_variable(void *context, const char *name, size_t length)
+{
+    (void)context;
+    if (length == 3 && memcmp(name, "PWD", 3) == 0) {
+        return cwd;
+    }
+    const int i = find_variable(name, length);
+    return i >= 0 ? variables[i].value : NULL;
+}
+
+/* set: list the variables. set NAME value ...: give it the words. */
+static void command_set(size_t argc, char **argv)
+{
+    if (argc == 1) {
+        console_write("PWD=");
+        console_write(cwd);
+        console_putc('\n');
+        for (int i = 0; i < VARIABLES; i++) {
+            if (variables[i].name[0] != '\0') {
+                console_write(variables[i].name);
+                console_putc('=');
+                console_write(variables[i].value);
+                console_putc('\n');
+            }
+        }
+        return;
+    }
+    const size_t length = strlen(argv[1]);
+    if (!expand_valid_name(argv[1], length) || length > VARIABLE_NAME ||
+        strcmp(argv[1], "PWD") == 0) {
+        console_write("set: not a name you can set: ");
+        console_write(argv[1]);
+        console_putc('\n');
+        return;
+    }
+    char value[VARIABLE_VALUE + 1];
+    size_t n = 0;
+    for (size_t i = 2; i < argc; i++) {
+        for (const char *c = argv[i]; *c != '\0'; c++) {
+            if (n == VARIABLE_VALUE) {
+                console_write("set: the value is too long\n");
+                return;
+            }
+            value[n++] = *c;
+        }
+        if (i + 1 < argc && n < VARIABLE_VALUE) {
+            value[n++] = ' ';
+        }
+    }
+    value[n] = '\0';
+    int slot = find_variable(argv[1], length);
+    for (int i = 0; i < VARIABLES && slot < 0; i++) {
+        if (variables[i].name[0] == '\0') {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        console_write("set: too many variables\n");
+        return;
+    }
+    memcpy(variables[slot].name, argv[1], length + 1);
+    memcpy(variables[slot].value, value, n + 1);
+}
+
+static void command_unset(size_t argc, char **argv)
+{
+    if (!need_args(argc, 1, argv[0], "name ...")) {
+        return;
+    }
+    for (size_t i = 1; i < argc; i++) {
+        const int slot = find_variable(argv[i], strlen(argv[i]));
+        if (slot >= 0) {
+            variables[slot].name[0] = '\0';
+        }
+    }
+}
+
+/* Whether Ctrl+C was pressed while the line runs, on the keyboard or the
+ * serial port (whose other input is dropped meanwhile). */
+static bool interrupted(void)
+{
+    bool interrupt = keyboard_take_interrupt();
+    char byte;
+    while (uart16550_read(&byte)) {
+        interrupt |= byte == KEYBOARD_CTRL_C;
+    }
+    return interrupt;
+}
+
+/* Set when Ctrl+C stopped a program: a script stops too. */
+static bool program_stopped;
+
+#define SCRIPT_LINE_MAX 255
+#define SCRIPT_DEPTH    4 /* scripts that run scripts */
+
+/* run file [args]: each line of the file as a command. Empty lines and
+ * lines starting with # are skipped; $1 to $9 are the arguments, $0 the
+ * file. Ctrl+C stops it between lines. */
+static void command_run(size_t argc, char **argv)
+{
+    static unsigned int depth;
+    char path[PATH_MAX_LENGTH + 1];
+    if (!need_args(argc, 1, argv[0], "file [args ...]") || !resolve(argv[0], argv[1], path)) {
+        return;
+    }
+    if (depth == SCRIPT_DEPTH) {
+        console_write("run: scripts nested too deeply\n");
+        return;
+    }
+    void *data;
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error != VFS_OK) {
+        fs_error(argv[0], argv[1], error);
+        return;
+    }
+    depth++;
+    const char *text = data;
+    unsigned int number = 0;
+    for (size_t start = 0; start < size;) {
+        size_t end = start;
+        while (end < size && text[end] != '\n') {
+            end++;
+        }
+        number++;
+        char line[SCRIPT_LINE_MAX + 1];
+        size_t n = 0;
+        bool too_long = false;
+        for (size_t i = start; i < end; i++) {
+            const char *insert = NULL;
+            if (text[i] == '$' && i + 1 < end && text[i + 1] >= '0' && text[i + 1] <= '9') {
+                const size_t k = (size_t)(text[i + 1] - '0') + 1;
+                insert = k < argc ? argv[k] : "";
+                i++;
+            }
+            if (insert == NULL) {
+                too_long |= n == SCRIPT_LINE_MAX;
+                if (!too_long && text[i] != '\r') {
+                    line[n++] = text[i];
+                }
+                continue;
+            }
+            for (; *insert != '\0'; insert++) {
+                too_long |= n == SCRIPT_LINE_MAX;
+                if (!too_long) {
+                    line[n++] = *insert;
+                }
+            }
+        }
+        line[n] = '\0';
+        start = end + 1;
+        size_t first = 0;
+        while (line[first] == ' ' || line[first] == '\t') {
+            first++;
+        }
+        if (line[first] == '\0' || line[first] == '#') {
+            continue;
+        }
+        if (too_long) {
+            console_write("run: line ");
+            write_dec(number);
+            console_write(" is too long\n");
+            break;
+        }
+        program_stopped = false;
+        execute(line + first);
+        if (interrupted() || program_stopped) {
+            console_write("run: stopped\n");
+            break;
+        }
+    }
+    depth--;
+    kfree(data);
 }
 
 static const char *state_name(const struct sched_info *info)
@@ -840,6 +1525,252 @@ static void default_file_name(const char *path, char *out, size_t size)
         }
     }
     out[n] = '\0';
+}
+
+/* The web server: httpd [directory] [port]. */
+#define HTTPD_REQUEST_MAX 2048
+#define HTTPD_TIMEOUT_MS  5000
+
+struct page {
+    char *data;
+    size_t size, capacity;
+};
+
+static void page_add(struct page *page, const char *text)
+{
+    for (; *text != '\0'; text++) {
+        if (page->size == page->capacity) {
+            const size_t capacity = page->capacity == 0 ? 1024 : page->capacity * 2;
+            char *bigger = kmalloc(capacity);
+            if (bigger == NULL) {
+                return; /* the page comes out cut short */
+            }
+            memcpy(bigger, page->data, page->size);
+            kfree(page->data);
+            page->data = bigger;
+            page->capacity = capacity;
+        }
+        page->data[page->size++] = *text;
+    }
+}
+
+/* Text for HTML: <, > and & escaped. */
+static void page_add_escaped(struct page *page, const char *text)
+{
+    char one[2] = {0, 0};
+    for (; *text != '\0'; text++) {
+        if (*text == '<') {
+            page_add(page, "&lt;");
+        } else if (*text == '>') {
+            page_add(page, "&gt;");
+        } else if (*text == '&') {
+            page_add(page, "&amp;");
+        } else {
+            one[0] = *text;
+            page_add(page, one);
+        }
+    }
+}
+
+struct listing_page {
+    struct page *page;
+    const char *base; /* the URL path of the directory, ending in '/' */
+};
+
+static void add_listing_entry(void *context, const char *name, bool directory, uint64_t size)
+{
+    const struct listing_page *l = context;
+    page_add(l->page, "<li><a href=\"");
+    page_add_escaped(l->page, l->base);
+    page_add_escaped(l->page, name);
+    page_add(l->page, directory ? "/\">" : "\">");
+    page_add_escaped(l->page, name);
+    page_add(l->page, directory ? "/</a></li>\n" : "</a> ");
+    if (!directory) {
+        char number[FORMAT_DEC_U64_BUFFER_SIZE];
+        format_dec_u64(number, sizeof number, size);
+        page_add(l->page, number);
+        page_add(l->page, " bytes</li>\n");
+    }
+}
+
+static void httpd_respond(int connection, unsigned int status, const char *type, const void *body,
+                          size_t size, bool head_only)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    struct page h = {0};
+    format_dec_u64(number, sizeof number, status);
+    page_add(&h, "HTTP/1.0 ");
+    page_add(&h, number);
+    page_add(&h, " ");
+    page_add(&h, http_reason(status));
+    page_add(&h, "\r\nServer: AUREON-OS\r\nConnection: close\r\nContent-Type: ");
+    page_add(&h, type);
+    format_dec_u64(number, sizeof number, size);
+    page_add(&h, "\r\nContent-Length: ");
+    page_add(&h, number);
+    page_add(&h, "\r\n\r\n");
+    if (tcp_send(connection, h.data, h.size, HTTPD_TIMEOUT_MS) == TCP_OK && !head_only &&
+        size > 0) {
+        (void)tcp_send(connection, body, size, HTTPD_TIMEOUT_MS);
+    }
+    kfree(h.data);
+}
+
+static void httpd_error(int connection, unsigned int status, bool head_only)
+{
+    struct page page = {0};
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, status);
+    page_add(&page, "<!DOCTYPE html>\n<title>");
+    page_add(&page, number);
+    page_add(&page, "</title>\n<h1>");
+    page_add(&page, number);
+    page_add(&page, " ");
+    page_add(&page, http_reason(status));
+    page_add(&page, "</h1>\n");
+    httpd_respond(connection, status, "text/html", page.data, page.size, head_only);
+    kfree(page.data);
+}
+
+/* Answer one request; returns the status, with the bytes sent in *sent. */
+static unsigned int httpd_serve(int connection, const char *root, struct http_request *request,
+                                size_t *sent)
+{
+    char buffer[HTTPD_REQUEST_MAX];
+    size_t used = 0;
+    enum http_head parsed = HTTP_HEAD_INCOMPLETE;
+    while (parsed == HTTP_HEAD_INCOMPLETE && used < sizeof buffer) {
+        const long n =
+            tcp_receive(connection, buffer + used, sizeof buffer - used, HTTPD_TIMEOUT_MS);
+        if (n <= 0) {
+            break;
+        }
+        used += (size_t)n;
+        parsed = http_parse_request(buffer, used, request);
+    }
+    *sent = 0;
+    if (parsed != HTTP_HEAD_DONE) {
+        request->method[0] = request->path[0] = '\0'; /* maybe half read: not logged */
+        const unsigned int status = used == sizeof buffer ? 413 : 400;
+        httpd_error(connection, status, false);
+        return status;
+    }
+    const bool head_only = strcmp(request->method, "HEAD") == 0;
+    if (!head_only && strcmp(request->method, "GET") != 0) {
+        httpd_error(connection, 405, false);
+        return 405;
+    }
+    char path[PATH_MAX_LENGTH + 1];
+    const char *typed = request->path[1] != '\0' ? request->path + 1 : ".";
+    if (!path_resolve(root, typed, path, sizeof path) || !path_within(path, root)) {
+        httpd_error(connection, 403, head_only);
+        return 403;
+    }
+    struct vfs_stat stat;
+    if (vfs_stat(path, &stat) != VFS_OK) {
+        httpd_error(connection, 404, head_only);
+        return 404;
+    }
+    if (stat.directory) {
+        char index[PATH_MAX_LENGTH + 1];
+        struct vfs_stat index_stat;
+        if (path_resolve(path, "index.html", index, sizeof index) &&
+            vfs_stat(index, &index_stat) == VFS_OK && !index_stat.directory) {
+            memcpy(path, index, strlen(index) + 1);
+            stat = index_stat;
+        }
+    }
+    if (stat.directory) {
+        struct page page = {0};
+        const size_t length = strlen(request->path);
+        page_add(&page, "<!DOCTYPE html>\n<title>Index of ");
+        page_add_escaped(&page, request->path);
+        page_add(&page, "</title>\n<h1>Index of ");
+        page_add_escaped(&page, request->path);
+        page_add(&page, "</h1>\n<ul>\n");
+        char base[HTTP_PATH_MAX + 2];
+        memcpy(base, request->path, length + 1);
+        if (length == 0 || base[length - 1] != '/') {
+            base[length] = '/';
+            base[length + 1] = '\0';
+        }
+        struct listing_page l = {&page, base};
+        (void)vfs_list(path, add_listing_entry, &l);
+        page_add(&page, "</ul>\n<p>AUREON OS httpd</p>\n");
+        httpd_respond(connection, 200, "text/html", page.data, page.size, head_only);
+        *sent = page.size;
+        kfree(page.data);
+        return 200;
+    }
+    void *data;
+    size_t size;
+    if (vfs_read_all(path, &data, &size) != VFS_OK) {
+        httpd_error(connection, 500, head_only);
+        return 500;
+    }
+    httpd_respond(connection, 200, http_content_type(path), data, size, head_only);
+    *sent = size;
+    kfree(data);
+    return 200;
+}
+
+static void command_httpd(size_t argc, char **argv)
+{
+    char root[PATH_MAX_LENGTH + 1];
+    uint64_t port = 80;
+    if (!resolve(argv[0], argc > 1 ? argv[1] : "/", root) ||
+        (argc > 2 && !number_argument(argv[0], argv[2], &port))) {
+        return;
+    }
+    struct vfs_stat stat;
+    if (vfs_stat(root, &stat) != VFS_OK || !stat.directory) {
+        console_write("httpd: ");
+        console_write(root);
+        console_write(": not a directory\n");
+        return;
+    }
+    if (port == 0 || port > 65535) {
+        console_write("httpd: the port is 1 to 65535\n");
+        return;
+    }
+    const int listener = tcp_listen((uint16_t)port);
+    if (listener < 0) {
+        console_write("httpd: ");
+        console_write(tcp_error_name(listener));
+        console_putc('\n');
+        return;
+    }
+    console_write("httpd: serving ");
+    console_write(root);
+    console_write(" on port ");
+    write_dec(port);
+    console_write(" (Ctrl+C stops)\n");
+    unsigned long served = 0;
+    while (!interrupted()) {
+        const int connection = tcp_accept(listener, 200);
+        if (connection < 0) {
+            continue;
+        }
+        struct http_request request = {0};
+        size_t sent;
+        const unsigned int status = httpd_serve(connection, root, &request, &sent);
+        tcp_close(connection);
+        served++;
+        console_write("httpd: ");
+        write_dec(status);
+        console_putc(' ');
+        console_write(request.method[0] != '\0' ? request.method : "-");
+        console_putc(' ');
+        console_write(request.path[0] != '\0' ? request.path : "-");
+        console_write(" (");
+        write_dec(sent);
+        console_write(" bytes)\n");
+    }
+    tcp_close(listener);
+    console_write("httpd: stopped after ");
+    write_dec(served);
+    console_write(served == 1 ? " request\n" : " requests\n");
 }
 
 /* Fetch `url` over a connection already open, into a kmalloc()ed buffer.
@@ -1042,6 +1973,88 @@ static void command_crc32(size_t argc, char **argv)
     }
 }
 
+/* "digest  path", as sha256sum writes it. */
+static enum vfs_error sha(const char *path)
+{
+    void *data;
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error != VFS_OK) {
+        return error;
+    }
+    char hex[SHA256_HEX_SIZE];
+    sha256_hex(data, size, hex);
+    kfree(data);
+    console_write(hex);
+    console_write("  ");
+    console_write(path);
+    console_putc('\n');
+    return VFS_OK;
+}
+
+static void command_sha256(size_t argc, char **argv)
+{
+    if (need_args(argc, 1, argv[0], "file ...")) {
+        for_each_path(argc, argv, sha);
+    }
+}
+
+#define BASE64_LINE 76 /* characters per line, as MIME has them */
+
+/* base64 file: the file encoded, in lines. base64 -d file [out]: decoded,
+ * shown or (bytes exactly, NULs too) written to `out`. */
+static void command_base64(size_t argc, char **argv)
+{
+    const bool decode = argc > 1 && strcmp(argv[1], "-d") == 0;
+    char path[PATH_MAX_LENGTH + 1];
+    char out_path[PATH_MAX_LENGTH + 1];
+    if (decode ? argc != 3 && argc != 4 : argc != 2) {
+        console_write("usage: base64 [-d] file [out]\n");
+        return;
+    }
+    if (decode && argc == 4 && !resolve(argv[0], argv[3], out_path)) {
+        return;
+    }
+    const char *typed = argv[decode ? 2 : 1];
+    if (!resolve(argv[0], typed, path)) {
+        return;
+    }
+    void *data;
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error != VFS_OK) {
+        fs_error(argv[0], typed, error);
+        return;
+    }
+    const size_t out_size = decode ? size / 4 * 3 + 3 : base64_encoded_size(size);
+    char *out = kmalloc(out_size + 1);
+    if (out == NULL) {
+        console_write("base64: out of memory\n");
+        kfree(data);
+        return;
+    }
+    if (decode) {
+        size_t written;
+        if (!base64_decode(data, size, out, &written)) {
+            console_write("base64: not valid base64\n");
+        } else if (argc == 4) {
+            const enum vfs_error e = vfs_write(out_path, out, written, false);
+            if (e != VFS_OK) {
+                fs_error(argv[0], argv[3], e);
+            }
+        } else {
+            write_text(out, written);
+        }
+    } else {
+        base64_encode(data, size, out);
+        for (size_t at = 0; at < out_size; at += BASE64_LINE) {
+            write_text(out + at, out_size - at < BASE64_LINE ? out_size - at : BASE64_LINE);
+        }
+    }
+    kfree(out);
+    kfree(data);
+}
+
 static void command_host(size_t argc, char **argv)
 {
     if (!need_args(argc, 1, argv[0], "name [server[:port]]")) {
@@ -1151,6 +2164,7 @@ static const struct command commands[] = {
     {"pci", "", "list the PCI devices found at boot", 0, command_pci, false},
     {"cpu", "", "the processor: vendor, model, features", 0, command_cpu, false},
     {"date", "", "the date and time from the CMOS clock", 0, command_date, false},
+    {"cal", "[month [year]]", "a month's calendar", 2, command_cal, false},
     {"history", "", "the lines typed so far", 0, command_history, false},
     {"ls", "[path]", "list a directory", 1, command_ls, false},
     {"cd", "[path]", "change directory (to / without one)", 1, command_cd, false},
@@ -1161,12 +2175,29 @@ static const struct command commands[] = {
     {"write", "file text", "replace a file's text", SHELL_ARGS_MAX, command_write, false},
     {"append", "file text", "add a line to a file", SHELL_ARGS_MAX, command_append, false},
     {"cp", "from to", "copy a file", 2, command_cp, false},
+    {"mv", "from to", "move or rename a file", 2, command_mv, false},
+    {"head", "[-n N] file", "the first lines of a file", 3, command_head, false},
+    {"tail", "[-n N] file", "the last lines of a file", 3, command_tail, false},
+    {"wc", "file ...", "count lines, words and bytes", SHELL_ARGS_MAX, command_wc, false},
+    {"grep", "[-i] text file ...", "lines that contain the text", SHELL_ARGS_MAX, command_grep,
+     false},
+    {"sort", "[-rnf] file", "lines in order", SHELL_ARGS_MAX, command_sort, false},
+    {"uniq", "[-ci] file", "drop repeated lines", SHELL_ARGS_MAX, command_uniq, false},
+    {"diff", "file1 file2", "lines that differ between files", 2, command_diff, false},
+    {"hexdump", "file ...", "bytes in hex and ASCII", SHELL_ARGS_MAX, command_hexdump, false},
     {"edit", "file", "edit a file on the full screen", 1, command_edit, false},
     {"rm", "path ...", "remove files and empty directories", SHELL_ARGS_MAX, command_rm, false},
     {"ps", "", "list the threads", 0, command_ps, false},
     {"kill", "id", "end a thread", 1, command_kill, false},
     {"sleep", "seconds", "wait (with & : in the background)", 1, command_sleep, true},
     {"primes", "limit", "count primes, to keep the CPU busy", 1, command_primes, true},
+    {"set", "[name value ...]", "set a variable, used as $name", SHELL_ARGS_MAX, command_set,
+     false},
+    {"unset", "name ...", "forget variables", SHELL_ARGS_MAX, command_unset, false},
+    {"find", "[dir] [-name pattern]", "files under a directory", 5, command_find, false},
+    {"run", "file [args ...]", "run a file's lines as commands", SHELL_ARGS_MAX, command_run,
+     false},
+    {"calc", "expression", "integer arithmetic, as in C", SHELL_ARGS_MAX, command_calc, false},
     {"disk", "", "the SATA disk, if there is one", 0, command_disk, false},
     {"mount", "", "mount the disk's FAT32 at /disk", 0, command_mount, false},
     {"format", "disk [label]", "erase the disk: new FAT32", 2, command_format, false},
@@ -1175,6 +2206,9 @@ static const struct command commands[] = {
     {"ping", "host [count]", "send ICMP echo requests", 2, command_ping, false},
     {"host", "name [server]", "look a name up in DNS", 2, command_host, false},
     {"wget", "url [file]", "download a file over HTTP", 2, command_wget, false},
+    {"sha256", "file ...", "SHA-256 digests of files", SHELL_ARGS_MAX, command_sha256, false},
+    {"base64", "[-d] file [out]", "encode a file as text, or decode it", 3, command_base64, false},
+    {"httpd", "[dir] [port]", "serve files over HTTP", 2, command_httpd, false},
     {"crc32", "file ...", "CRC-32 and size of files", SHELL_ARGS_MAX, command_crc32, false},
     {"clear", "", "clear the screen", 0, command_clear, false},
     {"about", "", "about this system", 0, command_about, false},
@@ -1270,6 +2304,22 @@ static void start_job(const struct command *command, size_t argc, char **argv)
     console_write(" started in the background\n");
 }
 
+/* Wait for program `id` to end; Ctrl+C (on the keyboard, or typed on the
+ * serial port) asks it to. */
+static void wait_foreground(uint32_t id)
+{
+    bool asked = false;
+    while (sched_alive(id)) {
+        if (interrupted() && !asked) {
+            console_write("^C\n");
+            sched_request_exit(id);
+            asked = true;
+            program_stopped = true;
+        }
+        sched_sleep(1);
+    }
+}
+
 /*
  * Run the program file named by argv[0]: a path if it has a '/', otherwise
  * a name in /bin. False if there is no such file.
@@ -1322,30 +2372,41 @@ static bool run_program(size_t argc, char **argv, bool background)
         console_write(" started in the background\n");
         return true;
     }
-    sched_wait(id);
+    wait_foreground(id);
     return true;
 }
 
-void shell_execute(char *line)
+/*
+ * Take a redirection off the end of argv: "> file" or ">> file" (also
+ * written ">file"). Returns false (after a message) if it is malformed;
+ * otherwise *target is the typed file, or NULL if there is none.
+ */
+static bool take_redirection(size_t *argc, char **argv, const char **target, bool *append)
 {
-    char *argv[SHELL_ARGS_MAX + 1];
-    size_t argc;
+    *target = NULL;
+    for (size_t i = 1; i < *argc; i++) {
+        if (argv[i][0] != '>') {
+            continue;
+        }
+        *append = argv[i][1] == '>';
+        const char *rest = argv[i] + (*append ? 2 : 1);
+        const size_t end = *rest != '\0' ? i + 1 : i + 2;
+        *target = *rest != '\0' ? rest : i + 1 < *argc ? argv[i + 1] : NULL;
+        if (*target == NULL || end != *argc || (*target)[0] == '>') {
+            console_write("error: > needs one file name, at the end of the line\n");
+            return false;
+        }
+        *argc = i;
+        return true;
+    }
+    return true;
+}
 
-    const enum args_result result = args_split(line, argv, SHELL_ARGS_MAX + 1, &argc);
-    if (result != ARGS_OK) {
-        console_write("error: ");
-        console_write(args_result_name(result));
-        console_putc('\n');
-        return;
-    }
-    /* A last argument "&" runs the command in the background. */
-    const bool background = argc > 0 && strcmp(argv[argc - 1], "&") == 0;
-    if (background) {
-        argc--;
-    }
-    if (argc == 0) {
-        return;
-    }
+#define REDIRECT_MAX (256u * 1024u) /* bytes of output a > file keeps */
+
+/* Run argv as a command or a program, in the background if asked. */
+static void run_line(size_t argc, char **argv, bool background)
+{
     const struct command *command = find_command(argv[0]);
     if (command == NULL && run_program(argc, argv, background)) {
         return;
@@ -1371,6 +2432,387 @@ void shell_execute(char *line)
         return;
     }
     command->run(argc, argv);
+}
+
+/* Run argv with its output kept in a new kmalloc()ed buffer (NULL if out
+ * of memory, after a message). */
+static char *run_captured(size_t argc, char **argv, size_t *size, bool *overflow)
+{
+    char *output = kmalloc(REDIRECT_MAX);
+    if (output == NULL) {
+        console_write("error: out of memory for the output\n");
+        return NULL;
+    }
+    console_capture_begin(output, REDIRECT_MAX);
+    run_line(argc, argv, false);
+    *size = console_capture_end(overflow);
+    return output;
+}
+
+/* Where each stage of a pipeline leaves its output for the next. */
+static const char *const pipe_files[2] = {"/tmp/.pipe0", "/tmp/.pipe1"};
+
+/*
+ * Run "a ... | b ... | c ...": each command's output goes into a file whose
+ * name is added as the next command's last argument, so every command that
+ * reads files (cat, grep, wc, head, tail, sort, ...) reads a pipe. The last
+ * may write to a file with > or >>.
+ */
+static void run_pipeline(size_t argc, char **argv, const char *redirect, bool append)
+{
+    size_t start = 0;
+    const char *input = NULL;
+    for (unsigned int stage = 0;; stage++) {
+        size_t end = start;
+        while (end < argc && strcmp(argv[end], "|") != 0) {
+            end++;
+        }
+        const bool last = end == argc;
+        /* The input's name goes where the "|" (or the terminator) was. */
+        size_t stage_argc = end - start;
+        if (input != NULL) {
+            argv[end] = (char *)input;
+            stage_argc++;
+        }
+        if (last && redirect == NULL) {
+            run_line(stage_argc, argv + start, false);
+            break;
+        }
+        size_t size;
+        bool overflow;
+        char *output = run_captured(stage_argc, argv + start, &size, &overflow);
+        if (output == NULL) {
+            break;
+        }
+        char path[PATH_MAX_LENGTH + 1];
+        const char *target = last ? redirect : pipe_files[stage % 2];
+        enum vfs_error error = VFS_OK;
+        if (!last || resolve("shell", redirect, path)) {
+            error = vfs_write(last ? path : target, output, size, last && append);
+        }
+        kfree(output);
+        if (error != VFS_OK) {
+            fs_error("shell", target, error);
+            break;
+        }
+        if (overflow) {
+            console_write("shell: output cut off at 256 KiB\n");
+        }
+        if (last) {
+            break;
+        }
+        input = pipe_files[stage % 2];
+        start = end + 1;
+    }
+    for (size_t i = 0; i < 2 && input != NULL; i++) {
+        (void)vfs_remove(pipe_files[i], "/");
+    }
+}
+
+/* Wildcards in arguments: "*.txt" becomes the matching names, sorted. */
+#define WILDCARD_POOL 4096 /* bytes of names the matches of one line take */
+
+struct matches {
+    char *pool;
+    size_t used;
+    char *names[SHELL_ARGS_MAX + 1];
+    size_t count;
+    const char *prefix; /* the typed directory part, kept in front */
+    size_t prefix_length;
+    const char *pattern;
+    bool overflow;
+};
+
+static void add_match(void *context, const char *name, bool directory, uint64_t size)
+{
+    (void)directory;
+    (void)size;
+    struct matches *m = context;
+    if ((name[0] == '.' && m->pattern[0] != '.') || !glob_match(m->pattern, name)) {
+        return; /* hidden files only for a pattern that starts with '.' */
+    }
+    const size_t length = strlen(name);
+    if (m->count == SHELL_ARGS_MAX + 1 || m->used + m->prefix_length + length + 1 > WILDCARD_POOL) {
+        m->overflow = true;
+        return;
+    }
+    char *at = m->pool + m->used;
+    memcpy(at, m->prefix, m->prefix_length);
+    memcpy(at + m->prefix_length, name, length + 1);
+    m->used += m->prefix_length + length + 1;
+    m->names[m->count++] = at;
+}
+
+/*
+ * Replace each unquoted argument with wildcards in its last part by the
+ * names that match (one that matches nothing stays as typed). *pool is
+ * kmalloc()ed when first needed. False, after a message, if there are too
+ * many.
+ */
+static bool expand_wildcards(size_t *argc, char **argv, bool *quoted, size_t max, char **pool)
+{
+    struct matches m = {0};
+    for (size_t i = 1; i < *argc; i++) {
+        if (quoted[i] || !glob_has_wildcards(argv[i])) {
+            continue;
+        }
+        const char *slash = NULL;
+        for (const char *c = argv[i]; *c != '\0'; c++) {
+            if (*c == '/') {
+                slash = c;
+            }
+        }
+        const size_t prefix_length = slash != NULL ? (size_t)(slash - argv[i]) + 1 : 0;
+        char typed_dir[PATH_MAX_LENGTH + 1];
+        char dir[PATH_MAX_LENGTH + 1];
+        if (prefix_length > PATH_MAX_LENGTH ||
+            glob_has_wildcards(argv[i] + prefix_length) == false) {
+            continue;
+        }
+        memcpy(typed_dir, argv[i], prefix_length);
+        typed_dir[prefix_length] = '\0';
+        if (prefix_length == 0) {
+            typed_dir[0] = '.';
+            typed_dir[1] = '\0';
+        }
+        bool has_wild_dir = false;
+        for (size_t k = 0; k < prefix_length; k++) {
+            has_wild_dir |= argv[i][k] == '*' || argv[i][k] == '?' || argv[i][k] == '[';
+        }
+        if (has_wild_dir || !path_resolve(cwd, typed_dir, dir, sizeof dir)) {
+            continue;
+        }
+        if (*pool == NULL && (*pool = kmalloc(WILDCARD_POOL)) == NULL) {
+            console_write("error: out of memory for wildcards\n");
+            return false;
+        }
+        const size_t used = m.used;
+        m = (struct matches){.pool = *pool,
+                             .used = used,
+                             .prefix = argv[i],
+                             .prefix_length = prefix_length,
+                             .pattern = argv[i] + prefix_length};
+        (void)vfs_list(dir, add_match, &m);
+        if (m.overflow || *argc - 1 + m.count > max) {
+            console_write("error: too many names match ");
+            console_write(argv[i]);
+            console_putc('\n');
+            return false;
+        }
+        if (m.count == 0) {
+            continue;
+        }
+        for (size_t a = 1; a < m.count; a++) { /* sort: few names */
+            for (size_t b = a; b > 0 && strcmp(m.names[b - 1], m.names[b]) > 0; b--) {
+                char *swap = m.names[b];
+                m.names[b] = m.names[b - 1];
+                m.names[b - 1] = swap;
+            }
+        }
+        for (size_t k = *argc; k > i + 1; k--) {
+            argv[k - 1 + m.count - 1] = argv[k - 1];
+            quoted[k - 1 + m.count - 1] = quoted[k - 1];
+        }
+        for (size_t k = 0; k < m.count; k++) {
+            argv[i + k] = m.names[k];
+            quoted[i + k] = true; /* not again */
+        }
+        *argc += m.count - 1;
+        i += m.count - 1;
+    }
+    return true;
+}
+
+/* find [dir] [-name pattern] [-type f|d]: everything under dir. */
+struct found {
+    char **names;
+    bool *directories;
+    size_t count, capacity;
+};
+
+static void add_found(void *context, const char *name, bool directory, uint64_t size)
+{
+    (void)size;
+    struct found *f = context;
+    if (f->count == f->capacity) {
+        const size_t capacity = f->capacity == 0 ? 16 : f->capacity * 2;
+        char **names = kmalloc(capacity * sizeof *names);
+        bool *directories = kmalloc(capacity * sizeof *directories);
+        if (names == NULL || directories == NULL) {
+            kfree(names);
+            kfree(directories);
+            return;
+        }
+        for (size_t i = 0; i < f->count; i++) {
+            names[i] = f->names[i];
+            directories[i] = f->directories[i];
+        }
+        kfree(f->names);
+        kfree(f->directories);
+        f->names = names;
+        f->directories = directories;
+        f->capacity = capacity;
+    }
+    const size_t length = strlen(name);
+    char *copy = kmalloc(length + 1);
+    if (copy == NULL) {
+        return;
+    }
+    memcpy(copy, name, length + 1);
+    f->names[f->count] = copy;
+    f->directories[f->count] = directory;
+    f->count++;
+}
+
+static void find_in(const char *path, const char *shown, const char *pattern, char type,
+                    unsigned int depth, unsigned long *matches)
+{
+    struct found f = {0};
+    if (depth > 16 || vfs_list(path, add_found, &f) != VFS_OK) {
+        return;
+    }
+    for (size_t i = 0; i < f.count; i++) {
+        char inner[PATH_MAX_LENGTH + 1];
+        char inner_shown[PATH_MAX_LENGTH + 1];
+        const size_t shown_length = strlen(shown);
+        const size_t name_length = strlen(f.names[i]);
+        const bool joined = path_resolve(path, f.names[i], inner, sizeof inner) &&
+                            shown_length + 1 + name_length < sizeof inner_shown;
+        if (joined) {
+            memcpy(inner_shown, shown, shown_length);
+            size_t n = shown_length;
+            if (n == 0 || inner_shown[n - 1] != '/') {
+                inner_shown[n++] = '/';
+            }
+            memcpy(inner_shown + n, f.names[i], name_length + 1);
+            const bool type_ok = type == 0 || (type == 'd') == f.directories[i];
+            if (type_ok && (pattern == NULL || glob_match(pattern, f.names[i]))) {
+                console_write(inner_shown);
+                console_putc('\n');
+                (*matches)++;
+            }
+            if (f.directories[i]) {
+                find_in(inner, inner_shown, pattern, type, depth + 1, matches);
+            }
+        }
+        kfree(f.names[i]);
+    }
+    kfree(f.names);
+    kfree(f.directories);
+}
+
+static void command_find(size_t argc, char **argv)
+{
+    const char *start = ".";
+    const char *pattern = NULL;
+    char type = 0;
+    for (size_t i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-name") == 0 && i + 1 < argc) {
+            pattern = argv[++i];
+        } else if (strcmp(argv[i], "-type") == 0 && i + 1 < argc &&
+                   (strcmp(argv[i + 1], "f") == 0 || strcmp(argv[i + 1], "d") == 0)) {
+            type = argv[++i][0];
+        } else if (argv[i][0] != '-' && i == 1) {
+            start = argv[i];
+        } else {
+            console_write("usage: find [dir] [-name pattern] [-type f|d]\n");
+            return;
+        }
+    }
+    char path[PATH_MAX_LENGTH + 1];
+    struct vfs_stat stat;
+    if (!resolve(argv[0], start, path)) {
+        return;
+    }
+    const enum vfs_error error = vfs_stat(path, &stat);
+    if (error != VFS_OK || !stat.directory) {
+        fs_error(argv[0], start, error != VFS_OK ? error : VFS_NOT_DIRECTORY);
+        return;
+    }
+    unsigned long matches = 0;
+    find_in(path, start, pattern, type, 0, &matches);
+    if (matches == 0) {
+        console_write("find: nothing found\n");
+    }
+}
+
+/* While a line runs, Ctrl+C is for stopping its program, not a key. */
+void shell_execute(char *line)
+{
+    keyboard_catch_interrupt(true);
+    execute(line);
+    keyboard_catch_interrupt(false);
+}
+
+static void run_expanded(size_t argc, char **argv);
+
+static void execute(char *typed)
+{
+    /* Room for one argument more: a pipe's input file. */
+    char *argv[SHELL_ARGS_MAX + 2];
+    size_t argc;
+
+    char line[EXPANDED_LINE_MAX + 1];
+    const enum expand_result expanded =
+        expand_variables(typed, line, sizeof line, lookup_variable, NULL);
+    if (expanded != EXPAND_OK) {
+        console_write(expanded == EXPAND_TOO_LONG
+                          ? "error: the line is too long with its variables\n"
+                          : "error: ${ needs a name and }\n");
+        return;
+    }
+    bool quoted[SHELL_ARGS_MAX + 2];
+    const enum args_result result =
+        args_split_quoted(line, argv, quoted, SHELL_ARGS_MAX + 1, &argc);
+    if (result != ARGS_OK) {
+        console_write("error: ");
+        console_write(args_result_name(result));
+        console_putc('\n');
+        return;
+    }
+    /* calc's '*' multiplies. */
+    char *pool = NULL;
+    if (argc > 0 && strcmp(argv[0], "calc") != 0 &&
+        !expand_wildcards(&argc, argv, quoted, SHELL_ARGS_MAX + 1, &pool)) {
+        kfree(pool);
+        return;
+    }
+    run_expanded(argc, argv);
+    kfree(pool);
+}
+
+/* The line split, its variables and wildcards expanded. */
+static void run_expanded(size_t argc, char **argv)
+{
+    /* A last argument "&" runs the command in the background. */
+    const bool background = argc > 0 && strcmp(argv[argc - 1], "&") == 0;
+    if (background) {
+        argc--;
+    }
+    const char *redirect;
+    bool append = false;
+    if (argc == 0 || !take_redirection(&argc, argv, &redirect, &append)) {
+        return;
+    }
+    bool piped = false;
+    for (size_t i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "|") == 0) {
+            piped = true;
+            if (i == 0 || i + 1 == argc || strcmp(argv[i + 1], "|") == 0) {
+                console_write("error: | needs a command on each side\n");
+                return;
+            }
+        }
+    }
+    if (redirect == NULL && !piped) {
+        run_line(argc, argv, background);
+        return;
+    }
+    if (background) {
+        console_write("error: a background command cannot write to a file or a pipe\n");
+        return;
+    }
+    run_pipeline(argc, argv, redirect, append);
 }
 
 /* Wait for the next typed character, sleeping with interrupts enabled. */

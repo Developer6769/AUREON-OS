@@ -70,4 +70,8 @@ void irq_dispatch(struct interrupt_frame *frame)
     /* After the end of interrupt: another thread may run before this one
      * returns from the interrupt. */
     sched_irq_exit();
+    /* A user program asked to end goes now, holding nothing. */
+    if ((frame->cs & 3) == 3 && sched_exit_requested()) {
+        sched_exit();
+    }
 }

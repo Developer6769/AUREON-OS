@@ -7,8 +7,14 @@
 #include "arch/x86_64/paging.h"
 #include "drivers/input/keyboard.h"
 #include "drivers/timer/pit.h"
+#include "drivers/video/fb_console.h"
 #include "kernel/console.h"
 #include "kernel/sched.h"
+#include "kernel/shell.h"
+#include "kernel/vfs.h"
+#include "lib/path.h"
+#include "lib/string.h"
+#include "mm/kheap.h"
 #include "mm/vmm.h"
 
 #include <stdbool.h>
@@ -68,8 +74,119 @@ static int64_t sys_read_key(void)
         if (keyboard_read_char(&c)) {
             return (uint8_t)c;
         }
+        if (sched_exit_requested()) {
+            return -1; /* the dispatcher ends the program */
+        }
         sched_sleep(1);
     }
+}
+
+/* A NUL-terminated path from user memory, made canonical against the
+ * shell's directory. False if unreadable or too long. */
+static bool user_path(uint64_t address, char out[PATH_MAX_LENGTH + 1])
+{
+    char typed[PATH_MAX_LENGTH + 1];
+    for (size_t i = 0;; i++) {
+        if (i > PATH_MAX_LENGTH || !user_range(address + i, 1, false)) {
+            return false;
+        }
+        typed[i] = *(const char *)(uintptr_t)(address + i);
+        if (typed[i] == '\0') {
+            break;
+        }
+    }
+    return path_resolve(shell_cwd(), typed, out, PATH_MAX_LENGTH + 1);
+}
+
+static int64_t file_error(enum vfs_error error)
+{
+    return SYSCALL_ERROR_FILE - (int64_t)error;
+}
+
+static int64_t sys_read_file(uint64_t path_address, uint64_t buffer, uint64_t size)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path) || !user_range(buffer, size, true)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    void *data;
+    size_t length;
+    const enum vfs_error error = vfs_read_all(path, &data, &length);
+    if (error != VFS_OK) {
+        return file_error(error);
+    }
+    const size_t n = length < size ? length : size;
+    uint8_t *out = (uint8_t *)(uintptr_t)buffer;
+    const uint8_t *in = data;
+    for (size_t i = 0; i < n; i++) {
+        out[i] = in[i];
+    }
+    kfree(data);
+    return (int64_t)n;
+}
+
+static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t size, bool append)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path) || !user_range(data, size, false)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const enum vfs_error error =
+        vfs_write(path, (const void *)(uintptr_t)data, (size_t)size, append);
+    return error == VFS_OK ? (int64_t)size : file_error(error);
+}
+
+struct listing {
+    uint8_t *out;
+    size_t size, used;
+};
+
+static void add_entry(void *context, const char *name, bool directory, uint64_t size)
+{
+    (void)size;
+    struct listing *l = context;
+    const size_t length = strlen(name) + (directory ? 2 : 1);
+    if (l->used + length > l->size) {
+        l->used = l->size; /* no room: stop at a whole line */
+        return;
+    }
+    for (const char *c = name; *c != '\0'; c++) {
+        l->out[l->used++] = (uint8_t)*c;
+    }
+    if (directory) {
+        l->out[l->used++] = '/';
+    }
+    l->out[l->used++] = '\n';
+}
+
+static int64_t sys_list(uint64_t path_address, uint64_t buffer, uint64_t size)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path) || !user_range(buffer, size, true)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    struct listing l = {(uint8_t *)(uintptr_t)buffer, (size_t)size, 0};
+    const enum vfs_error error = vfs_list(path, add_entry, &l);
+    return error == VFS_OK ? (int64_t)l.used : file_error(error);
+}
+
+static int64_t sys_poll_key(void)
+{
+    char c;
+    cpu_disable_interrupts();
+    const bool got = keyboard_read_char(&c);
+    cpu_enable_interrupts();
+    return got ? (uint8_t)c : -1;
+}
+
+static int64_t sys_screen_size(void)
+{
+    uint64_t columns = fb_console_columns(), rows = fb_console_rows();
+    if (columns == 0 || rows == 0) {
+        columns = 80; /* serial only: a terminal's usual size */
+        rows = 24;
+    }
+    return (int64_t)(columns << 16 | rows);
 }
 
 static uint64_t milliseconds(void)
@@ -107,9 +224,34 @@ void syscall_dispatch(struct interrupt_frame *frame)
     case SYS_YIELD:
         sched_yield();
         break;
+    case SYS_READ_FILE:
+        result = sys_read_file(frame->rdi, frame->rsi, frame->rdx);
+        break;
+    case SYS_WRITE_FILE:
+    case SYS_APPEND_FILE:
+        result = sys_write_file(frame->rdi, frame->rsi, frame->rdx, frame->rax == SYS_APPEND_FILE);
+        break;
+    case SYS_LIST:
+        result = sys_list(frame->rdi, frame->rsi, frame->rdx);
+        break;
+    case SYS_POLL_KEY:
+        result = sys_poll_key();
+        break;
+    case SYS_CLEAR:
+        console_clear();
+        break;
+    case SYS_MOVE_CURSOR:
+        console_move_cursor((uint32_t)frame->rdi, (uint32_t)frame->rsi);
+        break;
+    case SYS_SCREEN_SIZE:
+        result = sys_screen_size();
+        break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;
         break;
     }
     frame->rax = (uint64_t)result;
+    if (sched_exit_requested()) {
+        sched_exit(); /* asked to end (Ctrl+C): before returning to it */
+    }
 }

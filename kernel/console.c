@@ -21,9 +21,22 @@ static bool alert = false;
 static bool prompt = false;
 static struct line_styler styler = {.line_start = true, .in_tag = false};
 
+/* While capturing, text goes here instead of out. */
+static char *capture_buffer;
+static size_t capture_size, capture_used;
+static bool capture_overflow;
+
 /* One character; the callers keep other threads out. */
 static void put(char c)
 {
+    if (capture_buffer != NULL) {
+        if (capture_used < capture_size) {
+            capture_buffer[capture_used++] = c;
+        } else {
+            capture_overflow = true;
+        }
+        return;
+    }
     const enum line_style style = line_styler_next(&styler, c);
     enum fb_console_color color = FB_CONSOLE_NORMAL;
     if (alert) {
@@ -74,6 +87,26 @@ void console_set_prompt(bool on)
 {
     prompt = on;
     set_resting_color();
+}
+
+void console_capture_begin(char *buffer, size_t size)
+{
+    const bool enabled = cpu_interrupts_save();
+    capture_buffer = buffer;
+    capture_size = size;
+    capture_used = 0;
+    capture_overflow = false;
+    cpu_interrupts_restore(enabled);
+}
+
+size_t console_capture_end(bool *overflow)
+{
+    const bool enabled = cpu_interrupts_save();
+    const size_t used = capture_used;
+    *overflow = capture_overflow;
+    capture_buffer = NULL;
+    cpu_interrupts_restore(enabled);
+    return used;
 }
 
 void console_clear(void)

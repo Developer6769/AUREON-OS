@@ -38,6 +38,8 @@ import tempfile
 import threading
 import time
 import zlib
+import base64
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -190,7 +192,11 @@ def keys_for(text: str) -> tuple[str, ...]:
     the few symbols the session uses) on a US keyboard."""
     names = {" ": "spc", ",": "comma", ".": "dot", "-": "minus",
              '"': "shift-apostrophe", "!": "shift-1", ":": "shift-semicolon",
-             "/": "slash", "&": "shift-7"}
+             "/": "slash", "&": "shift-7", "*": "shift-8", "(": "shift-9",
+             ")": "shift-0", "+": "shift-equal", "<": "shift-comma", ">": "shift-dot",
+             "=": "equal", "%": "shift-5", "|": "shift-backslash",
+             "$": "shift-4", "#": "shift-3", "{": "shift-bracket_left",
+             "}": "shift-bracket_right", "[": "bracket_left", "]": "bracket_right"}
     keys = []
     for c in text:
         if c in names:
@@ -296,6 +302,50 @@ HTTP_SERVER = ThreadingHTTPServer(("127.0.0.1", 0), FileHandler)
 HTTP_URL = f"http://10.0.2.2:{HTTP_SERVER.server_address[1]}"
 threading.Thread(target=HTTP_SERVER.serve_forever, daemon=True).start()
 
+# AUREON's own web server (httpd): QEMU forwards this host port to the
+# guest's port 8080. Once httpd says it is serving, a thread fetches pages
+# from it; each request goes out only if the one before came back right, so
+# the guest's log of requests shows that they did.
+with socket.socket() as _probe:
+    _probe.bind(("127.0.0.1", 0))
+    HTTPD_HOST_PORT = _probe.getsockname()[1]
+HTTPD_SERVING = threading.Event()
+
+
+def fetch_from_httpd() -> None:
+    import http.client
+    HTTPD_SERVING.wait()
+
+    def get(path: str) -> tuple[int, bytes]:
+        for _attempt in range(20):
+            try:
+                connection = http.client.HTTPConnection("127.0.0.1", HTTPD_HOST_PORT, timeout=10)
+                connection.request("GET", path)
+                response = connection.getresponse()
+                return response.status, response.read()
+            except (OSError, http.client.HTTPException):
+                time.sleep(0.5)
+        return 0, b""
+
+    readme = ("\n".join(README) + "\n").encode()
+    status, body = get("/readme.txt")
+    if status != 200 or body != readme:
+        get("/readme-came-back-wrong")
+        return
+    status, body = get("/")
+    if status != 200 or b"<h1>Index of /</h1>" not in body or b'href="/readme.txt"' not in body:
+        get("/listing-came-back-wrong")
+        return
+    get("/nope")
+
+
+threading.Thread(target=fetch_from_httpd, daemon=True).start()
+
+# What the session writes to /tmp/fruit, and diff's lines from it to the
+# same lines sorted ("Fig", "apple", "pear", "pear"): a shortest script.
+FRUIT = b"pear\napple\npear\nFig\n"
+DIFF_FRUIT_SORTED = ["-pear", "+Fig", "-Fig", "+pear"]
+
 # The shell's commands as help lists them: name and usage, then summary.
 COMMANDS = [
     ("help", "", "list the commands"),
@@ -307,6 +357,7 @@ COMMANDS = [
     ("pci", "", "list the PCI devices found at boot"),
     ("cpu", "", "the processor: vendor, model, features"),
     ("date", "", "the date and time from the CMOS clock"),
+    ("cal", "[month [year]]", "a month's calendar"),
     ("history", "", "the lines typed so far"),
     ("ls", "[path]", "list a directory"),
     ("cd", "[path]", "change directory (to / without one)"),
@@ -317,12 +368,26 @@ COMMANDS = [
     ("write", "file text", "replace a file's text"),
     ("append", "file text", "add a line to a file"),
     ("cp", "from to", "copy a file"),
+    ("mv", "from to", "move or rename a file"),
+    ("head", "[-n N] file", "the first lines of a file"),
+    ("tail", "[-n N] file", "the last lines of a file"),
+    ("wc", "file ...", "count lines, words and bytes"),
+    ("grep", "[-i] text file ...", "lines that contain the text"),
+    ("sort", "[-rnf] file", "lines in order"),
+    ("uniq", "[-ci] file", "drop repeated lines"),
+    ("diff", "file1 file2", "lines that differ between files"),
+    ("hexdump", "file ...", "bytes in hex and ASCII"),
     ("edit", "file", "edit a file on the full screen"),
     ("rm", "path ...", "remove files and empty directories"),
     ("ps", "", "list the threads"),
     ("kill", "id", "end a thread"),
     ("sleep", "seconds", "wait (with & : in the background)"),
     ("primes", "limit", "count primes, to keep the CPU busy"),
+    ("set", "[name value ...]", "set a variable, used as $name"),
+    ("unset", "name ...", "forget variables"),
+    ("find", "[dir] [-name pattern]", "files under a directory"),
+    ("run", "file [args ...]", "run a file's lines as commands"),
+    ("calc", "expression", "integer arithmetic, as in C"),
     ("disk", "", "the SATA disk, if there is one"),
     ("mount", "", "mount the disk's FAT32 at /disk"),
     ("format", "disk [label]", "erase the disk: new FAT32"),
@@ -331,6 +396,9 @@ COMMANDS = [
     ("ping", "host [count]", "send ICMP echo requests"),
     ("host", "name [server]", "look a name up in DNS"),
     ("wget", "url [file]", "download a file over HTTP"),
+    ("sha256", "file ...", "SHA-256 digests of files"),
+    ("base64", "[-d] file [out]", "encode a file as text, or decode it"),
+    ("httpd", "[dir] [port]", "serve files over HTTP"),
     ("crc32", "file ...", "CRC-32 and size of files"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
@@ -478,9 +546,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  devices  6 PCI functions"),
         r"  uptime   [0-9]+ s",
     ]),
-    # "h" is the start of help, history and host: Tab lists them.
+    # "h" starts several commands: Tab lists them; "hi" is only history.
     (("h", "tab", "i", "tab", "ret"), [
-        lit("help  history  host"),
+        lit("  ".join(name for name, _usage, _summary in COMMANDS if name.startswith("h"))),
         lit(f"{PROMPT}history"),
         r"   1  \S.*",
         r" +(1[0-6]|[2-9])  history",
@@ -595,6 +663,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         r"process ended",
     ]),
     (keys_for("spin") + ("ret",), [lit(f"{PROMPT}spin"), lit("***** spin done")]),
+    # Ctrl+C stops a program that would spin for 200 s.
+    (keys_for("spin 1000") + ("ret", "ctrl-c"), [lit(f"{PROMPT}spin 1000"), r"\**\^C"]),
+    (keys_for("echo still here") + ("ret",), [lit(f"{PROMPT}echo still here"), lit("still here")]),
     (keys_for("disk") + ("ret",), [
         lit(f"{PROMPT}disk"),
         lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB')]),
@@ -667,6 +738,124 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("crc32 /disk/big.bin") + ("ret",), [
         lit(f"{PROMPT}crc32 /disk/big.bin"),
         lit(f"{zlib.crc32(HTTP_FILES['/big.bin']):08x}  200000  /disk/big.bin")]),
+    # Text tools.
+    (keys_for("wc readme.txt") + ("ret",), [
+        lit(f"{PROMPT}wc readme.txt"),
+        lit(f"{len(README):7d}{sum(len(line.split()) for line in README):8d}"
+            f"{sum(len(line) + 1 for line in README):8d} /readme.txt")]),
+    (keys_for("head -n 1 readme.txt") + ("ret",), [
+        lit(f"{PROMPT}head -n 1 readme.txt"), lit(README[0])]),
+    (keys_for("tail -1 readme.txt") + ("ret",), [
+        lit(f"{PROMPT}tail -1 readme.txt"), lit(README[-1])]),
+    (keys_for("grep -i FILESYSTEM readme.txt /tmp/hello.txt") + ("ret",), [
+        lit(f"{PROMPT}grep -i FILESYSTEM readme.txt /tmp/hello.txt"),
+        lit(f"readme.txt:{README[1]}")]),
+    (keys_for("grep nothing readme.txt") + ("ret",), [
+        lit(f"{PROMPT}grep nothing readme.txt"), lit("grep: no matching lines")]),
+    (keys_for("hexdump /tmp/hello.txt") + ("ret",), [
+        lit(f"{PROMPT}hexdump /tmp/hello.txt"),
+        lit("00000000  48 65 6c 6c 6f 20 6f 76  65 72 20 54 43 50 21 0a  |Hello over TCP!.|")]),
+    (keys_for("mv /tmp/hello.txt /home") + ("ret",), [lit(f"{PROMPT}mv /tmp/hello.txt /home")]),
+    (keys_for("cat /home/hello.txt /tmp/hello.txt") + ("ret",), [
+        lit(f"{PROMPT}cat /home/hello.txt /tmp/hello.txt"), lit("Hello over TCP!"),
+        lit("cat: /tmp/hello.txt: no such file or directory")]),
+    # calc: C's precedence, decimal and hex; an error points at its place.
+    (keys_for("calc 2 + 3 * 4") + ("ret",), [lit(f"{PROMPT}calc 2 + 3 * 4"), lit("14  0xe")]),
+    (keys_for("calc (1<<10) - 1 == 0x3ff") + ("ret",), [
+        lit(f"{PROMPT}calc (1<<10) - 1 == 0x3ff"), lit("1  0x1")]),
+    (keys_for("calc -7 / 2") + ("ret",), [lit(f"{PROMPT}calc -7 / 2"), lit("-3  0xfffffffffffffffd")]),
+    (keys_for("calc 5 % (2 - 2)") + ("ret",), [
+        lit(f"{PROMPT}calc 5 % (2 - 2)"), lit("calc: division by zero"), lit("  5 % (2 - 2)"),
+        lit("    ^")]),
+    # Redirection: > replaces a file with a command's output, >> adds to it.
+    (keys_for("echo first > /tmp/out") + ("ret",), [lit(f"{PROMPT}echo first > /tmp/out")]),
+    (keys_for("calc 6 * 7 >> /tmp/out") + ("ret",), [lit(f"{PROMPT}calc 6 * 7 >> /tmp/out")]),
+    (keys_for("cat /tmp/out") + ("ret",), [lit(f"{PROMPT}cat /tmp/out"), lit("first"), lit("42  0x2a")]),
+    (keys_for("wc /tmp/out") + ("ret",), [lit(f"{PROMPT}wc /tmp/out"), lit("      2       3      15 /tmp/out")]),
+    (keys_for("echo oops >") + ("ret",), [
+        lit(f"{PROMPT}echo oops >"), lit("error: > needs one file name, at the end of the line")]),
+    # Variables: set, $NAME and ${NAME} in any line, unset.
+    (keys_for("set GREETING hello there") + ("ret",), [lit(f"{PROMPT}set GREETING hello there")]),
+    (keys_for("set N 21") + ("ret",), [lit(f"{PROMPT}set N 21")]),
+    (keys_for("echo $GREETING, ${GREETING}!") + ("ret",), [
+        lit(f"{PROMPT}echo $GREETING, ${{GREETING}}!"), lit("hello there, hello there!")]),
+    (keys_for("calc $N * 2") + ("ret",), [lit(f"{PROMPT}calc $N * 2"), lit("42  0x2a")]),
+    (keys_for("set") + ("ret",), [lit(f"{PROMPT}set"), r"PWD=/.*", lit("GREETING=hello there"),
+                                  lit("N=21")]),
+    (keys_for("unset GREETING") + ("ret",), [lit(f"{PROMPT}unset GREETING")]),
+    (keys_for("echo [$GREETING]") + ("ret",), [lit(f"{PROMPT}echo [$GREETING]"), lit("[]")]),
+    # A script: comments skipped, $1 is the first argument.
+    (keys_for('write /tmp/s "# a script"') + ("ret",), [lit(f'{PROMPT}write /tmp/s "# a script"')]),
+    (keys_for("append /tmp/s echo hello $1") + ("ret",), [lit(f"{PROMPT}append /tmp/s echo hello $1")]),
+    (keys_for("append /tmp/s calc $1 * 2") + ("ret",), [lit(f"{PROMPT}append /tmp/s calc $1 * 2")]),
+    (keys_for("run /tmp/s 21") + ("ret",), [
+        lit(f"{PROMPT}run /tmp/s 21"), lit("hello 21"), lit("42  0x2a")]),
+    # sort, uniq, and pipes: each command's output is the next one's file.
+    (keys_for("write /tmp/fruit pear") + ("ret",), [lit(f"{PROMPT}write /tmp/fruit pear")]),
+    (keys_for("append /tmp/fruit apple") + ("ret",), [lit(f"{PROMPT}append /tmp/fruit apple")]),
+    (keys_for("append /tmp/fruit pear") + ("ret",), [lit(f"{PROMPT}append /tmp/fruit pear")]),
+    (keys_for("append /tmp/fruit Fig") + ("ret",), [lit(f"{PROMPT}append /tmp/fruit Fig")]),
+    (keys_for("sort -f /tmp/fruit") + ("ret",), [
+        lit(f"{PROMPT}sort -f /tmp/fruit"), lit("apple"), lit("Fig"), lit("pear"), lit("pear")]),
+    (keys_for("sort /tmp/fruit | uniq -c") + ("ret",), [
+        lit(f"{PROMPT}sort /tmp/fruit | uniq -c"), lit("      1 Fig"), lit("      1 apple"),
+        lit("      2 pear")]),
+    (keys_for("cat /tmp/fruit | sort -r | head -n 2") + ("ret",), [
+        lit(f"{PROMPT}cat /tmp/fruit | sort -r | head -n 2"), lit("pear"), lit("pear")]),
+    (keys_for("help | grep disk") + ("ret",), [
+        lit(f"{PROMPT}help | grep disk"),
+        *[help_line(*c) for c in COMMANDS if "disk" in " ".join(c)]]),
+    # Digests and base64, there and back.
+    (keys_for("sha256 /tmp/fruit") + ("ret",), [
+        lit(f"{PROMPT}sha256 /tmp/fruit"), lit(f"{hashlib.sha256(FRUIT).hexdigest()}  /tmp/fruit")]),
+    (keys_for("base64 /tmp/fruit > /tmp/b64") + ("ret",), [lit(f"{PROMPT}base64 /tmp/fruit > /tmp/b64")]),
+    (keys_for("cat /tmp/b64") + ("ret",), [
+        lit(f"{PROMPT}cat /tmp/b64"), lit(base64.b64encode(FRUIT).decode())]),
+    (keys_for("base64 -d /tmp/b64 /tmp/back") + ("ret",), [lit(f"{PROMPT}base64 -d /tmp/b64 /tmp/back")]),
+    (keys_for("sha256 /tmp/back") + ("ret",), [
+        lit(f"{PROMPT}sha256 /tmp/back"), lit(f"{hashlib.sha256(FRUIT).hexdigest()}  /tmp/back")]),
+    # cal: a given month (today's is marked, but today changes).
+    (keys_for("cal 2 2026") + ("ret",), [
+        lit(f"{PROMPT}cal 2 2026"), lit("    February 2026"), lit("Su Mo Tu We Th Fr Sa"),
+        lit(" 1  2  3  4  5  6  7"), lit(" 8  9 10 11 12 13 14"), lit("15 16 17 18 19 20 21"),
+        lit("22 23 24 25 26 27 28")]),
+    # diff: what to remove and add to get from one file to the other.
+    (keys_for("diff /tmp/fruit /tmp/back") + ("ret",), [
+        lit(f"{PROMPT}diff /tmp/fruit /tmp/back"), lit("diff: the files are the same")]),
+    (keys_for("sort /tmp/fruit > /tmp/sorted") + ("ret",), [lit(f"{PROMPT}sort /tmp/fruit > /tmp/sorted")]),
+    (keys_for("diff /tmp/fruit /tmp/sorted") + ("ret",), [
+        lit(f"{PROMPT}diff /tmp/fruit /tmp/sorted"),
+        *[lit(line) for line in DIFF_FRUIT_SORTED]]),
+    # Wildcards: matching names, sorted; quoted or matching nothing, as typed.
+    (keys_for("wc /tmp/b*") + ("ret",), [
+        lit(f"{PROMPT}wc /tmp/b*"), lit("      1       1      29 /tmp/b64"),
+        lit(f"      4       4      {len(FRUIT)} /tmp/back")]),
+    (keys_for('echo "*" /tmp/zz*') + ("ret",), [lit(f'{PROMPT}echo "*" /tmp/zz*'), lit("* /tmp/zz*")]),
+    (keys_for('find /tmp -name "f*"') + ("ret",), [lit(f'{PROMPT}find /tmp -name "f*"'), lit("/tmp/fruit")]),
+    (keys_for('find / -type d -name "t*"') + ("ret",), [
+        lit(f'{PROMPT}find / -type d -name "t*"'), lit("/tmp")]),
+    (keys_for("sort -x /tmp/fruit") + ("ret",), [
+        lit(f"{PROMPT}sort -x /tmp/fruit"), lit("sort: unknown option -x")]),
+    (keys_for("ls |") + ("ret",), [lit(f"{PROMPT}ls |"), lit("error: | needs a command on each side")]),
+    # The web server: the host fetches three pages (see fetch_from_httpd),
+    # then Ctrl+C stops it.
+    (keys_for("httpd / 8080") + ("ret",), [
+        lit(f"{PROMPT}httpd / 8080"), lit("httpd: serving / on port 8080 (Ctrl+C stops)"),
+        lit(f"httpd: 200 GET /readme.txt ({len(chr(10).join(README)) + 1} bytes)"),
+        r"httpd: 200 GET / \([0-9]+ bytes\)",
+        lit("httpd: 404 GET /nope (0 bytes)")]),
+    (("ctrl-c",), [lit("httpd: stopped after 3 requests")]),
+    # User programs with the file and screen system calls.
+    (keys_for("tree /disk") + ("ret",), [
+        lit(f"{PROMPT}tree /disk"), lit("/disk"), lit("  readme.txt"), lit("  My Projects/"),
+        lit("    Meeting-Notes-2026.txt"), lit("  hello"), lit("  big.bin"),
+        lit("1 directory, 4 files")]),
+    (keys_for("note") + ("ret",), [lit(f"{PROMPT}note"), lit("no notes yet: note some text")]),
+    (keys_for("note buy milk") + ("ret",), [lit(f"{PROMPT}note buy milk"), lit("buy milk")]),
+    (keys_for("note fix the bike") + ("ret",), [
+        lit(f"{PROMPT}note fix the bike"), lit("buy milk"), lit("fix the bike")]),
+    # The game: q quits at once. It clears the screen when it ends.
+    (keys_for("worm") + ("ret", "q"), [lit(f"{PROMPT}worm"), lit("worm: quit, score 0")]),
     (keys_for(f"wget {HTTP_URL}/missing") + ("ret",), [
         lit(f"{PROMPT}wget {HTTP_URL}/missing"),
         lit(f"connecting to {HTTP_URL[7:]}"),
@@ -1004,6 +1193,9 @@ def build_command(args: argparse.Namespace) -> list[str]:
         # A SATA disk on the AHCI controller's first port, if given.
         *(["-drive", f"if=none,format=raw,id=disk0,file={args.disk}",
             "-device", "ide-hd,drive=disk0,bus=ide.0"] if args.disk else []),
+        # The network card q35 has by default, with a port forwarded in.
+        "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{HTTPD_HOST_PORT}-:8080",
+        "-device", "e1000e,netdev=net0,addr=02.0,mac=52:54:00:12:34:56",
     ]
 
 
@@ -1081,6 +1273,8 @@ def run(args: argparse.Namespace) -> int:
                            f"{wanted[next_index].pattern!r}")
                 break
             captured.append(line)
+            if line.startswith("httpd: serving"):
+                HTTPD_SERVING.set()
             if wanted[next_index].fullmatch(as_shown(line).rstrip()):
                 next_index += 1
             elif any(marker in line for marker in FATAL_MARKERS):
@@ -1186,8 +1380,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                              "each run boots with a private copy")
     parser.add_argument("--disk", default="",
                         help="raw disk image to attach as a SATA disk (default: none)")
-    parser.add_argument("--timeout", type=float, default=420.0,
-                        help="seconds to wait for all expected lines (default: 420)")
+    parser.add_argument("--timeout", type=float, default=600.0,
+                        help="seconds to wait for all expected lines (default: 600)")
     parser.add_argument("--log", default=None,
                         help="file to save the captured serial output to "
                              "(default: build/boot_test_<case>.log; '' to disable)")
