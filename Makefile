@@ -127,6 +127,7 @@ UNIT_TEST_LINK_test_pci := drivers/pci/pci_class.c
 UNIT_TEST_LINK_test_line_style := lib/line_style.c
 UNIT_TEST_LINK_test_rtc := drivers/rtc/rtc_decode.c
 UNIT_TEST_LINK_test_cpuid := arch/x86_64/cpuid_decode.c
+UNIT_TEST_LINK_test_ramfs := lib/ramfs.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))

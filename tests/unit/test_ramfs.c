@@ -1,0 +1,176 @@
+/*
+ * tests/unit/test_ramfs.c - Host tests for lib/ramfs.c, on malloc. Leak
+ * checking (ASan) catches anything not freed by ramfs_destroy().
+ */
+#include "lib/ramfs.h"
+#include "unit_test.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* malloc that can be told to fail after `allowed` more calls. */
+static long allowed = -1;
+static void *test_alloc(size_t size)
+{
+    if (allowed == 0) {
+        return NULL;
+    }
+    if (allowed > 0) {
+        allowed--;
+    }
+    return malloc(size);
+}
+
+static void check_path(const struct ramfs_node *node, const char *expected)
+{
+    char path[128];
+    ramfs_path(node, path, sizeof path);
+    if (strcmp(path, expected) != 0) {
+        fprintf(stderr, "    path is \"%s\", expected \"%s\"\n", path, expected);
+    }
+    CHECK_EQ(strcmp(path, expected), 0);
+}
+
+static void test_tree(void)
+{
+    struct ramfs fs;
+    CHECK_EQ(ramfs_init(&fs, test_alloc, free), RAMFS_OK);
+    struct ramfs_node *root = fs.root;
+    check_path(root, "/");
+    CHECK_EQ(ramfs_mkdir(&fs, root, "docs"), RAMFS_OK);
+    CHECK_EQ(ramfs_mkdir(&fs, root, "/docs/notes/"), RAMFS_OK);
+    CHECK_EQ(ramfs_mkdir(&fs, root, "docs"), RAMFS_EXISTS);
+    CHECK_EQ(ramfs_mkdir(&fs, root, "missing/x"), RAMFS_NOT_FOUND);
+    CHECK_EQ(ramfs_mkdir(&fs, root, ".."), RAMFS_EXISTS);
+    CHECK_EQ(ramfs_mkdir(&fs, root, "a\tb"), RAMFS_BAD_NAME);
+    CHECK_EQ(ramfs_mkdir(&fs, root, "12345678901234567890123456789012"), RAMFS_BAD_NAME);
+    CHECK_EQ(ramfs_mkdir(&fs, root, "1234567890123456789012345678901"), RAMFS_OK);
+
+    struct ramfs_node *docs = ramfs_lookup(&fs, root, "docs", NULL);
+    CHECK_EQ(docs != NULL, true);
+    struct ramfs_node *notes = ramfs_lookup(&fs, docs, "./notes", NULL);
+    check_path(notes, "/docs/notes");
+    CHECK_EQ(ramfs_lookup(&fs, notes, "../..", NULL) == root, true);
+    CHECK_EQ(ramfs_lookup(&fs, notes, "/../../docs//notes/.", NULL) == notes, true);
+
+    /* Files: create, write, append, replace. */
+    struct ramfs_node *file;
+    CHECK_EQ(ramfs_create(&fs, notes, "../readme", &file), RAMFS_OK);
+    check_path(file, "/docs/readme");
+    CHECK_EQ(file->size, 0);
+    CHECK_EQ(ramfs_write(&fs, file, "hello", 5, false), RAMFS_OK);
+    CHECK_EQ(ramfs_write(&fs, file, " world", 6, true), RAMFS_OK);
+    CHECK_EQ(file->size, 11);
+    CHECK_EQ(memcmp(file->data, "hello world", 11), 0);
+    CHECK_EQ(fs.data_bytes, 11);
+    struct ramfs_node *same;
+    CHECK_EQ(ramfs_create(&fs, root, "docs/readme", &same), RAMFS_OK);
+    CHECK_EQ(same == file, true); /* existing file kept */
+    CHECK_EQ(ramfs_create(&fs, root, "docs", &same), RAMFS_IS_DIRECTORY);
+    CHECK_EQ(ramfs_write(&fs, file, "x", 1, false), RAMFS_OK);
+    CHECK_EQ(fs.data_bytes, 1);
+    CHECK_EQ(ramfs_write(&fs, file, NULL, 0, false), RAMFS_OK);
+    CHECK_EQ(file->size, 0);
+    CHECK_EQ(file->data == NULL, true);
+    CHECK_EQ(ramfs_write(&fs, docs, "x", 1, false), RAMFS_IS_DIRECTORY);
+    CHECK_EQ(ramfs_write(&fs, file, "x", RAMFS_FILE_MAX + 1, false), RAMFS_TOO_BIG);
+
+    enum ramfs_error error;
+    CHECK_EQ(ramfs_lookup(&fs, root, "docs/readme/x", &error) == NULL, true);
+    CHECK_EQ(error, RAMFS_NOT_DIRECTORY);
+    CHECK_EQ(ramfs_lookup(&fs, root, "nope", &error) == NULL, true);
+    CHECK_EQ(error, RAMFS_NOT_FOUND);
+
+    /* Entries are sorted by name. */
+    CHECK_EQ(ramfs_mkdir(&fs, docs, "b"), RAMFS_OK);
+    CHECK_EQ(ramfs_mkdir(&fs, docs, "a"), RAMFS_OK);
+    CHECK_EQ(ramfs_mkdir(&fs, docs, "zz"), RAMFS_OK);
+    const char *order[] = {"a", "b", "notes", "readme", "zz"};
+    size_t i = 0;
+    for (struct ramfs_node *c = docs->first_child; c != NULL; c = c->next_sibling, i++) {
+        CHECK_EQ(i < 5 && strcmp(c->name, order[i]) == 0, true);
+    }
+    CHECK_EQ(i, 5);
+
+    /* Removing. */
+    CHECK_EQ(ramfs_remove(&fs, root, "docs", root), RAMFS_NOT_EMPTY);
+    CHECK_EQ(ramfs_remove(&fs, root, "/", root), RAMFS_BUSY);
+    CHECK_EQ(ramfs_remove(&fs, root, "docs/notes", notes), RAMFS_BUSY); /* current */
+    CHECK_EQ(ramfs_remove(&fs, root, "docs", notes), RAMFS_BUSY);       /* above it */
+    CHECK_EQ(ramfs_remove(&fs, root, "docs/zz/q", root), RAMFS_NOT_FOUND);
+    CHECK_EQ(ramfs_remove(&fs, root, "docs/b", root), RAMFS_OK);
+    CHECK_EQ(ramfs_lookup(&fs, root, "docs/b", NULL) == NULL, true);
+    CHECK_EQ(ramfs_write(&fs, file, "data", 4, false), RAMFS_OK);
+    CHECK_EQ(ramfs_remove(&fs, docs, "readme", root), RAMFS_OK);
+    CHECK_EQ(fs.data_bytes, 0);
+    const size_t nodes = fs.node_count;
+    CHECK_EQ(nodes, 6); /* root, docs, notes, the long name, a, zz */
+    ramfs_destroy(&fs);
+    CHECK_EQ(fs.node_count, 0);
+}
+
+static void test_paths(void)
+{
+    struct ramfs fs;
+    CHECK_EQ(ramfs_init(&fs, test_alloc, free), RAMFS_OK);
+    CHECK_EQ(ramfs_mkdir(&fs, fs.root, "abc"), RAMFS_OK);
+    struct ramfs_node *abc = ramfs_lookup(&fs, fs.root, "abc", NULL);
+    char small[4];
+    CHECK_EQ(ramfs_path(abc, small, sizeof small), 4);
+    CHECK_EQ(strcmp(small, "/ab"), 0); /* truncated, terminated */
+    CHECK_EQ(ramfs_path(fs.root, NULL, 0), 1);
+    char one[1];
+    CHECK_EQ(ramfs_path(abc, one, sizeof one), 4);
+    CHECK_EQ(one[0], '\0');
+    CHECK_EQ(ramfs_path(fs.root, small, sizeof small), 1);
+    CHECK_EQ(strcmp(small, "/"), 0);
+    CHECK_EQ(ramfs_mkdir(&fs, abc, "."), RAMFS_EXISTS);
+
+    /* A path longer than any fixed buffer keeps its start when truncated. */
+    struct ramfs_node *deep = fs.root;
+    for (int level = 0; level < 60; level++) {
+        CHECK_EQ(ramfs_mkdir(&fs, deep, "abcdefghijklmnopqrstuvwxyz"), RAMFS_OK);
+        deep = ramfs_lookup(&fs, deep, "abcdefghijklmnopqrstuvwxyz", NULL);
+    }
+    char head[8];
+    CHECK_EQ(ramfs_path(deep, head, sizeof head), 60u * 27u);
+    CHECK_EQ(strcmp(head, "/abcdef"), 0);
+    CHECK_EQ(strcmp(ramfs_error_name(RAMFS_NOT_FOUND), "no such file or directory"), 0);
+    ramfs_destroy(&fs);
+}
+
+static void test_out_of_memory(void)
+{
+    /* Every allocation failing in turn: an error, and nothing leaked or
+     * half-made (leak checking and the node count would show it). */
+    for (long fail_at = 0; fail_at < 6; fail_at++) {
+        struct ramfs fs;
+        allowed = -1;
+        CHECK_EQ(ramfs_init(&fs, test_alloc, free), RAMFS_OK);
+        struct ramfs_node *file;
+        CHECK_EQ(ramfs_create(&fs, fs.root, "f", &file), RAMFS_OK);
+        CHECK_EQ(ramfs_write(&fs, file, "abc", 3, false), RAMFS_OK);
+        allowed = fail_at;
+        enum ramfs_error e1 = ramfs_mkdir(&fs, fs.root, "d");
+        enum ramfs_error e2 = ramfs_write(&fs, file, "defg", 4, true);
+        CHECK_EQ(e1 == RAMFS_OK || e1 == RAMFS_NO_MEMORY, true);
+        CHECK_EQ(e2 == RAMFS_OK || e2 == RAMFS_NO_MEMORY, true);
+        CHECK_EQ(file->size, e2 == RAMFS_OK ? 7u : 3u); /* old data kept on failure */
+        CHECK_EQ(memcmp(file->data, "abc", 3), 0);
+        CHECK_EQ(fs.node_count, e1 == RAMFS_OK ? 3u : 2u);
+        allowed = -1;
+        ramfs_destroy(&fs);
+    }
+    allowed = 0;
+    struct ramfs fs;
+    CHECK_EQ(ramfs_init(&fs, test_alloc, free), RAMFS_NO_MEMORY);
+    allowed = -1;
+}
+
+int main(void)
+{
+    test_tree();
+    test_paths();
+    test_out_of_memory();
+    UNIT_TEST_MAIN_END("ramfs");
+}
