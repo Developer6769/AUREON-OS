@@ -55,10 +55,13 @@ firmware and Limine into its own C kernel, which:
   in a program ends only that program. Type a program's name (`hello`,
   `spin`, `fault`) or path to run it, with `&` to run it in the background;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 28 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 32 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
-  `touch`, `cat`, `write`, `append`, `rm` over a filesystem in memory, and
+  `touch`, `cat`, `write`, `append`, `cp`, `rm` over one tree: a
+  filesystem in memory with the SATA disk's FAT32 volume (long file names,
+  readable by mtools and other systems) mounted at `/disk`; `disk`,
+  `mount`, `format disk` and `df` for the disk;
   `edit`, a full-screen text editor, and the thread commands `ps`, `kill`,
   `sleep`, `primes`; a trailing `&` runs a command in a background thread)
   with line editing, history, Tab completion and
@@ -211,9 +214,9 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.4 | Virtual memory, paging | **Done** (kernel page tables, W^X, guarded stacks, kernel address allocator, MMIO mappings) |
 | 0.5 | Kernel heap | **Done** (`kmalloc`/`kzalloc`/`kfree` with corruption checks) |
 | 0.6 | Timer, framebuffer, keyboard, PCI | Done (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard, framebuffer text console, PCI bus scan, kernel shell with line editing and completion) |
-| 0.7 | Threads, scheduler, synchronization | Planned |
-| 0.8 | User mode, system calls | Planned |
-| 0.9 | VFS, initramfs | Planned |
+| 0.7 | Threads, scheduler, synchronization | **Done** (preemptive round robin, sleep, kill, background jobs) |
+| 0.8 | User mode, system calls | **Done** (ELF64 programs in ring 3 with their own address spaces, `int 0x80`) |
+| 0.9 | VFS, filesystems, disk | **Done** (RAM filesystem, AHCI SATA driver, FAT32 with long names at `/disk`) |
 | 0.10 | Init, shell, utilities | Planned (a kernel shell exists; this is the user-mode one) |
 | 0.11 | Networking, hardening | Planned |
 | 1.0 | Experimental release | Planned |

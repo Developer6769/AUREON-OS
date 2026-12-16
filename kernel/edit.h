@@ -11,13 +11,11 @@
 #ifndef AUREON_KERNEL_EDIT_H
 #define AUREON_KERNEL_EDIT_H
 
-#include "lib/ramfs.h"
-
 /*
- * Edit the file at `path` (from directory `from`): its text if it exists,
- * otherwise an empty text, saved to a new file there. `read_key` waits for
- * the next key. The screen is cleared when the editor exits.
+ * Edit the file at canonical path `path` (see kernel/vfs.h): its text if it
+ * exists, otherwise an empty text, saved to a new file there. `read_key`
+ * waits for the next key. The screen is cleared when the editor exits.
  */
-void edit_file(struct ramfs *fs, struct ramfs_node *from, const char *path, char (*read_key)(void));
+void edit_file(const char *path, char (*read_key)(void));
 
 #endif /* AUREON_KERNEL_EDIT_H */

@@ -59,6 +59,7 @@ KERNEL_SRCS := \
 	kernel/shell.c \
 	kernel/edit.c \
 	kernel/sched.c \
+	kernel/vfs.c \
 	kernel/process.c \
 	kernel/syscall.c \
 	kernel/programs.c \

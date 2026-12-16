@@ -5,8 +5,8 @@
 
 #include "drivers/video/fb_console.h"
 #include "kernel/console.h"
+#include "kernel/vfs.h"
 #include "lib/format.h"
-#include "lib/ramfs.h"
 #include "lib/text_editor.h"
 #include "mm/kheap.h"
 
@@ -24,9 +24,8 @@
 
 struct session {
     struct text_editor text;
-    struct ramfs *fs;
-    struct ramfs_node *from;
-    const char *path;
+    const char *file; /* where it is saved */
+    const char *path; /* shown in the status bar */
     uint32_t columns;
     uint32_t rows;       /* of text, the status bar not counted */
     const char *message; /* shown in the status bar until the next key */
@@ -107,38 +106,43 @@ static void draw(struct session *s)
 
 static void save(struct session *s)
 {
-    struct ramfs_node *file;
-    enum ramfs_error error = ramfs_create(s->fs, s->from, s->path, &file);
-    if (error == RAMFS_OK) {
-        error = ramfs_write(s->fs, file, s->text.text, s->text.length, false);
-    }
-    if (error == RAMFS_OK) {
+    const enum vfs_error error = vfs_write(s->file, s->text.text, s->text.length, false);
+    if (error == VFS_OK) {
         s->text.modified = false;
         s->message = "saved";
     } else {
-        s->message = ramfs_error_name(error);
+        s->message = vfs_error_name(error);
     }
 }
 
-void edit_file(struct ramfs *fs, struct ramfs_node *from, const char *path, char (*read_key)(void))
+void edit_file(const char *path, char (*read_key)(void))
 {
-    struct session s = {.fs = fs, .from = from, .path = path};
-    text_editor_init(&s.text, kmalloc, kfree);
-    enum ramfs_error error;
-    const struct ramfs_node *node = ramfs_lookup(fs, from, path, &error);
-    if (node != NULL && node->type != RAMFS_FILE) {
-        error = RAMFS_IS_DIRECTORY;
-    } else if (node == NULL && error == RAMFS_NOT_FOUND) {
-        error = RAMFS_OK; /* a new file; saving checks its directory */
-        s.message = "new file";
-    } else if (node != NULL && !text_editor_load(&s.text, node->data, node->size)) {
-        error = RAMFS_NO_MEMORY;
+    /* The status bar shows the file's name. */
+    const char *name = path;
+    for (const char *c = path; *c != '\0'; c++) {
+        if (*c == '/' && c[1] != '\0') {
+            name = c + 1;
+        }
     }
-    if (error != RAMFS_OK) {
+    struct session s = {.file = path, .path = name};
+    text_editor_init(&s.text, kmalloc, kfree);
+    void *data;
+    size_t size;
+    enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error == VFS_NOT_FOUND) {
+        error = VFS_OK; /* a new file; saving checks its directory */
+        s.message = "new file";
+    } else if (error == VFS_OK) {
+        if (!text_editor_load(&s.text, data, size)) {
+            error = VFS_TOO_BIG;
+        }
+        kfree(data);
+    }
+    if (error != VFS_OK) {
         console_write("edit: ");
         console_write(path);
         console_write(": ");
-        console_write(ramfs_error_name(error));
+        console_write(vfs_error_name(error));
         console_putc('\n');
         return;
     }
@@ -149,7 +153,7 @@ void edit_file(struct ramfs *fs, struct ramfs_node *from, const char *path, char
         s.rows = SERIAL_ROWS;
     }
     s.rows--; /* the status bar */
-    if (text_length(path) > s.columns / 2) {
+    if (text_length(name) > s.columns / 2) {
         s.path = "(file)";
     }
 

@@ -1,0 +1,462 @@
+/*
+ * kernel/vfs.c - One tree over the RAM filesystem and the disk. See vfs.h.
+ */
+#include "kernel/vfs.h"
+
+#include "arch/x86_64/cpu.h"
+#include "drivers/storage/ahci.h"
+#include "kernel/console.h"
+#include "kernel/programs.h"
+#include "kernel/sched.h"
+#include "kernel/version.h"
+#include "lib/fat.h"
+#include "lib/format.h"
+#include "lib/path.h"
+#include "lib/ramfs.h"
+#include "mm/kheap.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+static struct ramfs memory_fs;
+static bool memory_ready;
+static struct fat_fs disk_fs;
+static bool disk_mounted;
+static volatile bool busy;
+
+/* ---- Taking turns -------------------------------------------------------- */
+
+static void lock(void)
+{
+    for (;;) {
+        const bool enabled = cpu_interrupts_save();
+        if (!busy) {
+            busy = true;
+            cpu_interrupts_restore(enabled);
+            return;
+        }
+        cpu_interrupts_restore(enabled);
+        sched_yield();
+    }
+}
+
+static enum vfs_error unlock(enum vfs_error result)
+{
+    busy = false;
+    return result;
+}
+
+/* ---- Errors -------------------------------------------------------------- */
+
+static enum vfs_error from_ramfs(enum ramfs_error e)
+{
+    switch (e) {
+    case RAMFS_OK:
+        return VFS_OK;
+    case RAMFS_NOT_FOUND:
+        return VFS_NOT_FOUND;
+    case RAMFS_EXISTS:
+        return VFS_EXISTS;
+    case RAMFS_NOT_DIRECTORY:
+        return VFS_NOT_DIRECTORY;
+    case RAMFS_IS_DIRECTORY:
+        return VFS_IS_DIRECTORY;
+    case RAMFS_NOT_EMPTY:
+        return VFS_NOT_EMPTY;
+    case RAMFS_BAD_NAME:
+        return VFS_BAD_NAME;
+    case RAMFS_NO_MEMORY:
+        return VFS_NO_MEMORY;
+    case RAMFS_TOO_BIG:
+        return VFS_TOO_BIG;
+    case RAMFS_BUSY:
+        return VFS_BUSY;
+    }
+    return VFS_IO_ERROR;
+}
+
+static enum vfs_error from_fat(enum fat_result e)
+{
+    switch (e) {
+    case FAT_OK:
+        return VFS_OK;
+    case FAT_IO_ERROR:
+        return VFS_IO_ERROR;
+    case FAT_NOT_FAT:
+        return VFS_NOT_FAT;
+    case FAT_TOO_SMALL:
+        return VFS_DISK_TOO_SMALL;
+    case FAT_NOT_FOUND:
+        return VFS_NOT_FOUND;
+    case FAT_EXISTS:
+        return VFS_EXISTS;
+    case FAT_NOT_DIRECTORY:
+        return VFS_NOT_DIRECTORY;
+    case FAT_IS_DIRECTORY:
+        return VFS_IS_DIRECTORY;
+    case FAT_NOT_EMPTY:
+        return VFS_NOT_EMPTY;
+    case FAT_BAD_NAME:
+        return VFS_BAD_NAME;
+    case FAT_FULL:
+        return VFS_FULL;
+    case FAT_CORRUPT:
+        return VFS_DAMAGED;
+    }
+    return VFS_IO_ERROR;
+}
+
+const char *vfs_error_name(enum vfs_error error)
+{
+    switch (error) {
+    case VFS_OK:
+        return "no error";
+    case VFS_NOT_FOUND:
+        return "no such file or directory";
+    case VFS_EXISTS:
+        return "already exists";
+    case VFS_NOT_DIRECTORY:
+        return "not a directory";
+    case VFS_IS_DIRECTORY:
+        return "is a directory";
+    case VFS_NOT_EMPTY:
+        return "directory not empty";
+    case VFS_BAD_NAME:
+        return "invalid name";
+    case VFS_NO_MEMORY:
+        return "out of memory";
+    case VFS_TOO_BIG:
+        return "file too large";
+    case VFS_BUSY:
+        return "in use";
+    case VFS_IO_ERROR:
+        return "disk error";
+    case VFS_FULL:
+        return "disk full";
+    case VFS_DAMAGED:
+        return "filesystem damaged";
+    case VFS_NO_DISK:
+        return "no disk";
+    case VFS_NOT_FAT:
+        return "no FAT32 filesystem on the disk";
+    case VFS_DISK_TOO_SMALL:
+        return "disk too small for FAT32";
+    }
+    return "unknown error";
+}
+
+/* ---- Setup ----------------------------------------------------------------- */
+
+void vfs_init(void)
+{
+    static const char readme[] =
+        "Welcome to " AUREON_NAME ".\n"
+        "This filesystem lives in memory: what you write is gone after a reboot.\n"
+        "Try: ls, cd, mkdir, edit, cat, rm. Type 'help' for every command.\n";
+    if (ramfs_init(&memory_fs, kmalloc, kfree) != RAMFS_OK) {
+        console_write("[fs] out of memory; no filesystem\n");
+        return;
+    }
+    struct ramfs_node *file;
+    ramfs_mkdir(&memory_fs, memory_fs.root, "home");
+    ramfs_mkdir(&memory_fs, memory_fs.root, "tmp");
+    ramfs_mkdir(&memory_fs, memory_fs.root, "disk");
+    if (ramfs_create(&memory_fs, memory_fs.root, "readme.txt", &file) == RAMFS_OK) {
+        ramfs_write(&memory_fs, file, readme, sizeof readme - 1, false);
+    }
+    /* The user programs built into the kernel. */
+    ramfs_mkdir(&memory_fs, memory_fs.root, "bin");
+    struct ramfs_node *bin = ramfs_lookup(&memory_fs, memory_fs.root, "bin", NULL);
+    for (size_t i = 0; bin != NULL && i < program_count; i++) {
+        if (ramfs_create(&memory_fs, bin, programs[i].name, &file) == RAMFS_OK) {
+            ramfs_write(&memory_fs, file, programs[i].start,
+                        (size_t)(programs[i].end - programs[i].start), false);
+        }
+    }
+    memory_ready = true;
+}
+
+static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
+{
+    (void)context;
+    return ahci_read(lba, count, buffer);
+}
+
+static bool disk_write(void *context, uint64_t lba, uint32_t count, const void *buffer)
+{
+    (void)context;
+    return ahci_write(lba, count, buffer);
+}
+
+static bool disk_device(struct fat_device *device)
+{
+    struct ahci_disk_info info;
+    if (!ahci_disk(&info)) {
+        return false;
+    }
+    *device = (struct fat_device){NULL, disk_read, disk_write, info.sectors};
+    return true;
+}
+
+static void log_mount(void)
+{
+    char label[12];
+    uint64_t total, free;
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    vfs_disk_usage(label, &total, &free);
+    console_write("[fs] " VFS_DISK_PATH ": FAT32 volume \"");
+    console_write(label);
+    console_write("\", ");
+    format_dec_u64(number, sizeof number, total / 1024 / 1024);
+    console_write(number);
+    console_write(" MiB, ");
+    format_dec_u64(number, sizeof number, free / 1024 / 1024);
+    console_write(number);
+    console_write(" MiB free\n");
+}
+
+enum vfs_error vfs_mount_disk(void)
+{
+    struct fat_device device;
+    if (!disk_device(&device)) {
+        return VFS_NO_DISK;
+    }
+    lock();
+    disk_mounted = false;
+    const enum fat_result r = fat_mount(&disk_fs, &device);
+    disk_mounted = r == FAT_OK;
+    unlock(VFS_OK);
+    if (r != FAT_OK) {
+        console_write("[fs] " VFS_DISK_PATH ": ");
+        console_write(vfs_error_name(from_fat(r)));
+        console_write(r == FAT_NOT_FAT ? " (type 'format disk' to make one)\n" : "\n");
+        return from_fat(r);
+    }
+    log_mount();
+    return VFS_OK;
+}
+
+enum vfs_error vfs_format_disk(const char *label)
+{
+    struct fat_device device;
+    if (!disk_device(&device)) {
+        return VFS_NO_DISK;
+    }
+    lock();
+    disk_mounted = false;
+    const enum fat_result r = fat_format(&device, label);
+    unlock(VFS_OK);
+    if (r != FAT_OK) {
+        return from_fat(r);
+    }
+    return vfs_mount_disk();
+}
+
+bool vfs_disk_usage(char label[12], uint64_t *total, uint64_t *free)
+{
+    lock();
+    if (!disk_mounted) {
+        unlock(VFS_OK);
+        return false;
+    }
+    uint32_t free_clusters = 0;
+    fat_free_clusters(&disk_fs, &free_clusters);
+    for (int i = 0; i < 12; i++) {
+        label[i] = disk_fs.label[i];
+    }
+    *total = (uint64_t)disk_fs.cluster_count * fat_cluster_bytes(&disk_fs);
+    *free = (uint64_t)free_clusters * fat_cluster_bytes(&disk_fs);
+    unlock(VFS_OK);
+    return true;
+}
+
+size_t vfs_memory_bytes(void)
+{
+    return memory_fs.data_bytes;
+}
+
+/* ---- Routing --------------------------------------------------------------- */
+
+/* The path inside the disk's filesystem, if `path` is on the mounted disk:
+ * "" for /disk itself. */
+static const char *on_disk(const char *path)
+{
+    if (!disk_mounted || !path_within(path, VFS_DISK_PATH)) {
+        return NULL;
+    }
+    return path + sizeof VFS_DISK_PATH - 1;
+}
+
+enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    lock();
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL) {
+        struct fat_stat st;
+        const enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
+        stat->directory = st.directory;
+        stat->size = st.size;
+        return unlock(from_fat(r));
+    }
+    enum ramfs_error e;
+    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+    if (node != NULL) {
+        stat->directory = node->type == RAMFS_DIRECTORY;
+        stat->size = node->size;
+    }
+    return unlock(from_ramfs(e));
+}
+
+struct list_forward {
+    vfs_list_fn callback;
+    void *context;
+};
+
+static void forward_fat(void *context, const char *name, bool directory, uint32_t size)
+{
+    const struct list_forward *f = context;
+    f->callback(f->context, name, directory, size);
+}
+
+enum vfs_error vfs_list(const char *path, vfs_list_fn callback, void *context)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    lock();
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL) {
+        struct list_forward f = {callback, context};
+        return unlock(from_fat(fat_list(&disk_fs, disk_path, forward_fat, &f)));
+    }
+    enum ramfs_error e;
+    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+    if (node == NULL) {
+        return unlock(from_ramfs(e));
+    }
+    if (node->type != RAMFS_DIRECTORY) {
+        return unlock(VFS_NOT_DIRECTORY);
+    }
+    for (const struct ramfs_node *c = node->first_child; c != NULL; c = c->next_sibling) {
+        callback(context, c->name, c->type == RAMFS_DIRECTORY, c->size);
+    }
+    return unlock(VFS_OK);
+}
+
+enum vfs_error vfs_read_all(const char *path, void **data, size_t *size)
+{
+    *data = NULL;
+    *size = 0;
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    lock();
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL) {
+        struct fat_stat st;
+        enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
+        if (r != FAT_OK) {
+            return unlock(from_fat(r));
+        }
+        if (st.directory) {
+            return unlock(VFS_IS_DIRECTORY);
+        }
+        if (st.size > VFS_READ_MAX) {
+            return unlock(VFS_TOO_BIG);
+        }
+        if (st.size == 0) {
+            return unlock(VFS_OK);
+        }
+        uint8_t *buffer = kmalloc(st.size);
+        if (buffer == NULL) {
+            return unlock(VFS_NO_MEMORY);
+        }
+        uint32_t done;
+        r = fat_read(&disk_fs, disk_path, 0, buffer, st.size, &done);
+        if (r != FAT_OK) {
+            kfree(buffer);
+            return unlock(from_fat(r));
+        }
+        *data = buffer;
+        *size = done;
+        return unlock(VFS_OK);
+    }
+    enum ramfs_error e;
+    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+    if (node == NULL) {
+        return unlock(from_ramfs(e));
+    }
+    if (node->type != RAMFS_FILE) {
+        return unlock(VFS_IS_DIRECTORY);
+    }
+    if (node->size > 0) {
+        uint8_t *buffer = kmalloc(node->size);
+        if (buffer == NULL) {
+            return unlock(VFS_NO_MEMORY);
+        }
+        for (size_t i = 0; i < node->size; i++) {
+            buffer[i] = node->data[i];
+        }
+        *data = buffer;
+        *size = node->size;
+    }
+    return unlock(VFS_OK);
+}
+
+enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    lock();
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL) {
+        if (size > 0xffffffffu) {
+            return unlock(VFS_TOO_BIG);
+        }
+        return unlock(from_fat(fat_write(&disk_fs, disk_path, data, (uint32_t)size, append)));
+    }
+    struct ramfs_node *file;
+    enum ramfs_error e = ramfs_create(&memory_fs, memory_fs.root, path, &file);
+    if (e == RAMFS_OK) {
+        e = ramfs_write(&memory_fs, file, data, size, append);
+    }
+    return unlock(from_ramfs(e));
+}
+
+enum vfs_error vfs_mkdir(const char *path)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    lock();
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL) {
+        return unlock(from_fat(fat_mkdir(&disk_fs, disk_path)));
+    }
+    return unlock(from_ramfs(ramfs_mkdir(&memory_fs, memory_fs.root, path)));
+}
+
+enum vfs_error vfs_remove(const char *path, const char *cwd)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    /* Not where the shell is, or above it; not the mount point. */
+    if (path_within(cwd, path)) {
+        return VFS_BUSY;
+    }
+    lock();
+    if (disk_mounted && path_within(VFS_DISK_PATH, path)) {
+        return unlock(VFS_BUSY);
+    }
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL) {
+        return unlock(from_fat(fat_remove(&disk_fs, disk_path)));
+    }
+    return unlock(from_ramfs(ramfs_remove(&memory_fs, memory_fs.root, path, memory_fs.root)));
+}
