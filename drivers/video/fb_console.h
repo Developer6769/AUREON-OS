@@ -63,7 +63,9 @@ enum fb_console_color {
     FB_CONSOLE_ALERT,  /* red, for fatal errors */
     FB_CONSOLE_TAG,    /* blue, for the tag that starts a kernel message */
     FB_CONSOLE_PROMPT, /* green, for the shell's prompt */
-    FB_CONSOLE_COLOR_COUNT,
+    /* The 16 ANSI colors (SGR 30-37, then 90-97 bright), for programs. */
+    FB_CONSOLE_ANSI,
+    FB_CONSOLE_COLOR_COUNT = FB_CONSOLE_ANSI + 16,
 };
 
 /*

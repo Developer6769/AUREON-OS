@@ -40,6 +40,14 @@ void console_set_prompt(bool prompt);
  */
 void console_clear(void);
 
+/* Back to the default text color, as after "ESC [ 0 m": for a program
+ * that ended in the middle of a colored stretch. */
+void console_reset_color(void);
+
+/* The base color (0-15), or -1 for the console's own; the color command
+ * sets it by writing "ESC [ = n m". */
+int console_base_color(void);
+
 /*
  * Until console_capture_end(), keep the text written (by any thread) in
  * `buffer` instead of showing it; past `size` bytes it is dropped. Returns

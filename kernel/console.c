@@ -4,7 +4,11 @@
  * On screen, each character's color is chosen as it is written: red after
  * console_set_alert(true), green after console_set_prompt(true), otherwise
  * blue for a message's tag (see lib/line_style.h) and light gray for the
- * rest.
+ * rest. Programs may color text with ANSI "select graphic rendition"
+ * sequences (ESC [ n m: 0 resets, 30-37 and 90-97 set the color, 1 makes
+ * the next 30-37 bright, 39 is the default color): the screen draws them,
+ * the serial port passes them on to its terminal, and output captured for
+ * a file leaves them out.
  */
 #include "kernel/console.h"
 
@@ -26,9 +30,97 @@ static char *capture_buffer;
 static size_t capture_size, capture_used;
 static bool capture_overflow;
 
+/* An escape sequence being read: ESC, then '[', parameters, a letter. */
+enum escape_state { ESCAPE_NONE, ESCAPE_STARTED, ESCAPE_PARAMETERS };
+static enum escape_state escape;
+static char escape_text[16];
+static size_t escape_length;
+static int ansi_color = -1; /* 0-15, or -1 for none */
+static bool ansi_bright;
+/* The color text goes back to on a reset (the color command): 0-15, or
+ * -1 for the console's own. Set with "ESC [ = n m" (16: none), which the
+ * console understands and passes on to the serial port. */
+static int base_color = -1;
+
+/* Apply "ESC [ params m" (or "ESC [ = n m": the base color). */
+static void select_rendition(void)
+{
+    unsigned int value = 0;
+    bool any = false;
+    if (escape_length > 2 && escape_text[2] == '=') {
+        for (size_t i = 3; i < escape_length && escape_text[i] >= '0' && escape_text[i] <= '9';
+             i++) {
+            value = value * 10 + (unsigned int)(escape_text[i] - '0');
+        }
+        base_color = value < 16 ? (int)value : -1;
+        ansi_color = base_color;
+        ansi_bright = false;
+        return;
+    }
+    for (size_t i = 2; i < escape_length; i++) {
+        const char c = escape_text[i];
+        if (c >= '0' && c <= '9') {
+            value = value * 10 + (unsigned int)(c - '0');
+            any = true;
+            continue;
+        }
+        /* ';' or the final 'm': one parameter done ("ESC[m" is 0). */
+        if (!any || value == 0) {
+            ansi_color = base_color;
+            ansi_bright = false;
+        } else if (value == 1) {
+            ansi_bright = true;
+        } else if (value == 22) {
+            ansi_bright = false;
+        } else if (value >= 30 && value <= 37) {
+            ansi_color = (int)(value - 30) + (ansi_bright ? 8 : 0);
+        } else if (value >= 90 && value <= 97) {
+            ansi_color = (int)(value - 90) + 8;
+        } else if (value == 39) {
+            ansi_color = base_color;
+        }
+        value = 0;
+        any = false;
+    }
+}
+
+/* Whether `c` belongs to an escape sequence (and was handled as one). */
+static bool in_escape(char c)
+{
+    if (escape == ESCAPE_NONE && c != 0x1b) {
+        return false;
+    }
+    if (escape == ESCAPE_NONE) {
+        escape = ESCAPE_STARTED;
+        escape_length = 0;
+    } else if (escape == ESCAPE_STARTED) {
+        escape = c == '[' ? ESCAPE_PARAMETERS : ESCAPE_NONE;
+    }
+    if (escape_length < sizeof escape_text) {
+        escape_text[escape_length++] = c;
+    }
+    const bool final = escape == ESCAPE_PARAMETERS && c >= 0x40 && c <= 0x7e && escape_length > 2;
+    if (escape == ESCAPE_NONE || final) {
+        if (final && c == 'm' && escape_length < sizeof escape_text) {
+            select_rendition();
+        }
+        escape = ESCAPE_NONE;
+        /* The terminal gets the sequence; a file does not. */
+        if (capture_buffer == NULL) {
+            for (size_t i = 0; i < escape_length; i++) {
+                uart16550_putc(escape_text[i]);
+            }
+        }
+    }
+    return true;
+}
+
 /* One character; the callers keep other threads out. */
 static void put(char c)
 {
+    if (in_escape(c)) {
+        return;
+    }
     if (capture_buffer != NULL) {
         if (capture_used < capture_size) {
             capture_buffer[capture_used++] = c;
@@ -43,6 +135,8 @@ static void put(char c)
         color = FB_CONSOLE_ALERT;
     } else if (prompt) {
         color = FB_CONSOLE_PROMPT;
+    } else if (ansi_color >= 0) {
+        color = (enum fb_console_color)(FB_CONSOLE_ANSI + ansi_color);
     } else if (style == LINE_STYLE_TAG) {
         color = FB_CONSOLE_TAG;
     }
@@ -109,9 +203,27 @@ size_t console_capture_end(bool *overflow)
     return used;
 }
 
+int console_base_color(void)
+{
+    return base_color;
+}
+
+void console_reset_color(void)
+{
+    const bool enabled = cpu_interrupts_save();
+    if (ansi_color != base_color || ansi_bright) {
+        uart16550_write("\x1b[0m");
+    }
+    ansi_color = base_color;
+    ansi_bright = false;
+    cpu_interrupts_restore(enabled);
+}
+
 void console_clear(void)
 {
     const bool enabled = cpu_interrupts_save();
+    ansi_color = base_color; /* a clean slate, in the chosen color */
+    ansi_bright = false;
     uart16550_write("\x1b[2J\x1b[H");
     fb_console_clear();
     line_styler_init(&styler);
