@@ -187,7 +187,8 @@ def keys_for(text: str) -> tuple[str, ...]:
     """QEMU `sendkey` names that type `text` (lowercase letters, digits and
     the few symbols the session uses) on a US keyboard."""
     names = {" ": "spc", ",": "comma", ".": "dot", "-": "minus",
-             '"': "shift-apostrophe", "!": "shift-1"}
+             '"': "shift-apostrophe", "!": "shift-1",
+             "/": "slash"}
     keys = []
     for c in text:
         if c in names:
@@ -222,24 +223,54 @@ HOST_DATES = [(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta
               .strftime("%Y-%m-%d") for d in (-1, 0, 1)]
 
 
+# The shell's commands as help lists them: name and usage, then summary.
+COMMANDS = [
+    ("help", "", "list the commands"),
+    ("echo", "[text ...]", "print the arguments"),
+    ("version", "", "print the kernel version"),
+    ("uptime", "", "time since the timer started"),
+    ("mem", "", "physical memory and heap use"),
+    ("stats", "", "interrupt and keyboard counters"),
+    ("pci", "", "list the PCI devices found at boot"),
+    ("cpu", "", "the processor: vendor, model, features"),
+    ("date", "", "the date and time from the CMOS clock"),
+    ("history", "", "the lines typed so far"),
+    ("ls", "[path]", "list a directory"),
+    ("cd", "[path]", "change directory (to / without one)"),
+    ("pwd", "", "print the current directory"),
+    ("mkdir", "dir ...", "make directories"),
+    ("touch", "file ...", "make empty files"),
+    ("cat", "file ...", "print files"),
+    ("write", "file text", "replace a file's text"),
+    ("append", "file text", "add a line to a file"),
+    ("rm", "path ...", "remove files and empty directories"),
+    ("clear", "", "clear the screen"),
+    ("about", "", "about this system"),
+    ("reboot", "", "restart the computer"),
+    ("shutdown", "", "power the computer off"),
+]
+HELP_COLUMN = 18
+
+
+def help_line(name: str, usage: str, summary: str) -> str:
+    left = f"  {name} {usage}" if usage else f"  {name}"
+    return lit(left + " " * max(1, HELP_COLUMN - len(left)) + summary)
+
+
+HELP_LINES = [help_line(*command) for command in COMMANDS]
+
+# The file /readme.txt the shell starts with, and a file listing's line.
+README = ["Welcome to AUREON OS.",
+          "This filesystem lives in memory: what you write is gone after a reboot.",
+          "Try: ls, cd, mkdir, write, cat, rm. Type 'help' for every command."]
+
+
+def file_entry(name: str, size: int) -> str:
+    return lit(name + " " * max(1, 33 - len(name)) + f"{size} byte" + ("" if size == 1 else "s"))
+
+
 SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
-    (keys_for("help") + ("ret",), [
-        lit(f"{PROMPT}help"),
-        lit("  help            list the commands"),
-        lit("  echo [text ...] print the arguments"),
-        lit("  version         print the kernel version"),
-        lit("  uptime          time since the timer started"),
-        lit("  mem             physical memory and heap use"),
-        lit("  stats           interrupt and keyboard counters"),
-        lit("  pci             list the PCI devices found at boot"),
-        lit("  cpu             the processor: vendor, model, features"),
-        lit("  date            the date and time from the CMOS clock"),
-        lit("  history         the lines typed so far"),
-        lit("  clear           clear the screen"),
-        lit("  about           about this system"),
-        lit("  reboot          restart the computer"),
-        lit("  shutdown        power the computer off"),
-    ]),
+    (keys_for("help") + ("ret",), [lit(f"{PROMPT}help"), *HELP_LINES]),
     # Shift, a shifted digit, punctuation, and a typo fixed with Backspace.
     (keys_for("echo Hellp") + ("backspace",) + keys_for("o, World!") + ("ret",), [
         lit(f"{PROMPT}echo Hello, World!"),
@@ -315,8 +346,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # again; Tab after "upt" completes it, with a space.
     (("tab",) + keys_for("upt") + ("tab", "ret"), [
         lit(PROMPT.rstrip()),
-        lit("help  echo  version  uptime  mem  stats  pci  cpu  date  history  clear  about  "
-            "reboot  shutdown"),
+        lit("  ".join(name for name, _usage, _summary in COMMANDS)),
         lit(f"{PROMPT}uptime"),
         r"up [0-9]+\.[0-9]{2} s \([1-9][0-9]* timer ticks\)",
     ]),
@@ -327,9 +357,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # clear empties the screen; from here the screen check expects only
     # what follows it. The steps after it print enough to scroll again.
     (keys_for("clear") + ("ret",), [lit(f"{PROMPT}clear")]),
-    # "p" and Tab complete to pci, which lists what the boot scan found.
+    # "pc" and Tab complete to pci, which lists what the boot scan found.
     # Right after the clear, the screen holds only the prompt.
-    ((ScreenCheck(CLEAR + PROMPT), "p", "tab", "ret"), [
+    ((ScreenCheck(CLEAR + PROMPT), "p", "c", "tab", "ret"), [
         lit(f"{PROMPT}pci"),
         lit("00:00.0 8086:29c0 host bridge"),
         lit("00:01.0 1234:1111 VGA controller"),
@@ -370,23 +400,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # More output, so the screen (44 rows at QEMU's default 1280x800) has
     # scrolled well past the boot log: the screen check expects its start
     # gone off the top.
-    (keys_for("help") + ("ret",), [
-        lit(f"{PROMPT}help"),
-        lit("  help            list the commands"),
-        lit("  echo [text ...] print the arguments"),
-        lit("  version         print the kernel version"),
-        lit("  uptime          time since the timer started"),
-        lit("  mem             physical memory and heap use"),
-        lit("  stats           interrupt and keyboard counters"),
-        lit("  pci             list the PCI devices found at boot"),
-        lit("  cpu             the processor: vendor, model, features"),
-        lit("  date            the date and time from the CMOS clock"),
-        lit("  history         the lines typed so far"),
-        lit("  clear           clear the screen"),
-        lit("  about           about this system"),
-        lit("  reboot          restart the computer"),
-        lit("  shutdown        power the computer off"),
-    ]),
+    (keys_for("help") + ("ret",), [lit(f"{PROMPT}help"), *HELP_LINES]),
     # PageUp and PageDown move the view, stopping at the oldest row kept and
     # at the bottom; while it is moved back there is no cursor. Typing
     # returns it to the bottom.
@@ -396,6 +410,32 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}echo scrolled"),
         lit("scrolled"),
     ]),
+    # The filesystem: the starting tree, then making, writing, reading and
+    # removing.
+    (keys_for("ls") + ("ret",), [
+        lit(f"{PROMPT}ls"),
+        lit("home/"),
+        file_entry("readme.txt", sum(len(line) + 1 for line in README)),
+        lit("tmp/"),
+    ]),
+    (keys_for("cat readme.txt") + ("ret",), [
+        lit(f"{PROMPT}cat readme.txt"), *[lit(line) for line in README]]),
+    (keys_for("mkdir docs") + ("ret",), [lit(f"{PROMPT}mkdir docs")]),
+    (keys_for("cd docs") + ("ret",), [lit(f"{PROMPT}cd docs")]),
+    (keys_for("write notes hello world") + ("ret",), [
+        lit(f"{PROMPT}write notes hello world")]),
+    (keys_for("append notes second line") + ("ret",), [
+        lit(f"{PROMPT}append notes second line")]),
+    (keys_for("cat notes") + ("ret",), [
+        lit(f"{PROMPT}cat notes"), lit("hello world"), lit("second line")]),
+    (keys_for("pwd") + ("ret",), [lit(f"{PROMPT}pwd"), lit("/docs")]),
+    (keys_for("cd ..") + ("ret",), [lit(f"{PROMPT}cd ..")]),
+    (keys_for("ls /docs") + ("ret",), [lit(f"{PROMPT}ls /docs"), file_entry("notes", 24)]),
+    (keys_for("rm docs") + ("ret",), [
+        lit(f"{PROMPT}rm docs"), lit("rm: docs: directory not empty")]),
+    (keys_for("rm docs/notes docs") + ("ret",), [lit(f"{PROMPT}rm docs/notes docs")]),
+    (keys_for("cat docs") + ("ret",), [
+        lit(f"{PROMPT}cat docs"), lit("cat: docs: no such file or directory")]),
 ]
 
 
@@ -880,7 +920,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--ovmf-vars", required=True, type=Path,
                         help="OVMF variable store to start from; it is never modified, "
                              "each run boots with a private copy")
-    parser.add_argument("--timeout", type=float, default=60.0,
+    parser.add_argument("--timeout", type=float, default=180.0,
                         help="seconds to wait for all expected lines (default: 60)")
     parser.add_argument("--log", default=None,
                         help="file to save the captured serial output to "

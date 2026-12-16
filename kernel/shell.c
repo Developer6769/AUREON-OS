@@ -20,6 +20,7 @@
 #include "lib/format.h"
 #include "lib/key_codes.h"
 #include "lib/line_editor.h"
+#include "lib/ramfs.h"
 #include "lib/string.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
@@ -287,6 +288,241 @@ static void command_clear(size_t argc, char **argv)
     console_clear();
 }
 
+/* The filesystem, in memory, and the shell's current directory in it. */
+static struct ramfs fs;
+static bool fs_ready;
+static struct ramfs_node *current_directory;
+
+static bool fs_check(const char *name)
+{
+    if (!fs_ready) {
+        console_write(name);
+        console_write(": no filesystem\n");
+    }
+    return fs_ready;
+}
+
+/* "name: path: reason" */
+static void fs_error(const char *name, const char *path, enum ramfs_error error)
+{
+    console_write(name);
+    console_write(": ");
+    console_write(path);
+    console_write(": ");
+    console_write(ramfs_error_name(error));
+    console_putc('\n');
+}
+
+static bool need_args(size_t argc, size_t at_least, const char *name, const char *usage)
+{
+    if (argc - 1 >= at_least) {
+        return true;
+    }
+    console_write("usage: ");
+    console_write(name);
+    console_putc(' ');
+    console_write(usage);
+    console_putc('\n');
+    return false;
+}
+
+static void command_pwd(size_t argc, char **argv)
+{
+    (void)argc;
+    if (!fs_check(argv[0])) {
+        return;
+    }
+    char path[256];
+    ramfs_path(current_directory, path, sizeof path);
+    console_write(path);
+    console_putc('\n');
+}
+
+static void command_cd(size_t argc, char **argv)
+{
+    if (!fs_check(argv[0])) {
+        return;
+    }
+    const char *path = argc > 1 ? argv[1] : "/";
+    enum ramfs_error error;
+    struct ramfs_node *node = ramfs_lookup(&fs, current_directory, path, &error);
+    if (node == NULL) {
+        fs_error(argv[0], path, error);
+        return;
+    }
+    if (node->type != RAMFS_DIRECTORY) {
+        fs_error(argv[0], path, RAMFS_NOT_DIRECTORY);
+        return;
+    }
+    current_directory = node;
+}
+
+/* One entry: directories end in '/', files show their size. */
+static void list_entry(const struct ramfs_node *node)
+{
+    console_write(node->name);
+    size_t width = strlen(node->name);
+    if (node->type == RAMFS_DIRECTORY) {
+        console_write("/\n");
+        return;
+    }
+    do {
+        console_putc(' ');
+        width++;
+    } while (width < RAMFS_NAME_MAX + 2);
+    write_dec(node->size);
+    console_write(node->size == 1 ? " byte\n" : " bytes\n");
+}
+
+static void command_ls(size_t argc, char **argv)
+{
+    if (!fs_check(argv[0])) {
+        return;
+    }
+    const char *path = argc > 1 ? argv[1] : ".";
+    enum ramfs_error error;
+    const struct ramfs_node *node = ramfs_lookup(&fs, current_directory, path, &error);
+    if (node == NULL) {
+        fs_error(argv[0], path, error);
+        return;
+    }
+    if (node->type == RAMFS_FILE) {
+        list_entry(node);
+        return;
+    }
+    for (const struct ramfs_node *child = node->first_child; child != NULL;
+         child = child->next_sibling) {
+        list_entry(child);
+    }
+}
+
+static void command_mkdir(size_t argc, char **argv)
+{
+    if (!fs_check(argv[0]) || !need_args(argc, 1, argv[0], "directory ...")) {
+        return;
+    }
+    for (size_t i = 1; i < argc; i++) {
+        const enum ramfs_error error = ramfs_mkdir(&fs, current_directory, argv[i]);
+        if (error != RAMFS_OK) {
+            fs_error(argv[0], argv[i], error);
+        }
+    }
+}
+
+static void command_touch(size_t argc, char **argv)
+{
+    if (!fs_check(argv[0]) || !need_args(argc, 1, argv[0], "file ...")) {
+        return;
+    }
+    for (size_t i = 1; i < argc; i++) {
+        struct ramfs_node *file;
+        const enum ramfs_error error = ramfs_create(&fs, current_directory, argv[i], &file);
+        if (error != RAMFS_OK) {
+            fs_error(argv[0], argv[i], error);
+        }
+    }
+}
+
+static void command_rm(size_t argc, char **argv)
+{
+    if (!fs_check(argv[0]) || !need_args(argc, 1, argv[0], "path ...")) {
+        return;
+    }
+    for (size_t i = 1; i < argc; i++) {
+        const enum ramfs_error error =
+            ramfs_remove(&fs, current_directory, argv[i], current_directory);
+        if (error != RAMFS_OK) {
+            fs_error(argv[0], argv[i], error);
+        }
+    }
+}
+
+static void command_cat(size_t argc, char **argv)
+{
+    if (!fs_check(argv[0]) || !need_args(argc, 1, argv[0], "file ...")) {
+        return;
+    }
+    for (size_t i = 1; i < argc; i++) {
+        enum ramfs_error error;
+        const struct ramfs_node *node = ramfs_lookup(&fs, current_directory, argv[i], &error);
+        if (node == NULL) {
+            fs_error(argv[0], argv[i], error);
+            continue;
+        }
+        if (node->type != RAMFS_FILE) {
+            fs_error(argv[0], argv[i], RAMFS_IS_DIRECTORY);
+            continue;
+        }
+        for (size_t j = 0; j < node->size; j++) {
+            console_putc((char)node->data[j]);
+        }
+        if (node->size > 0 && node->data[node->size - 1] != '\n') {
+            console_putc('\n');
+        }
+    }
+}
+
+/* write and append: the words after the file name, joined by spaces, as a
+ * line. */
+static void write_words(size_t argc, char **argv, bool append)
+{
+    if (!fs_check(argv[0]) || !need_args(argc, 1, argv[0], "file [text ...]")) {
+        return;
+    }
+    char text[LINE_EDITOR_MAX + 2];
+    size_t length = 0;
+    for (size_t i = 2; i < argc; i++) {
+        if (i > 2) {
+            text[length++] = ' ';
+        }
+        for (const char *c = argv[i]; *c != '\0'; c++) {
+            text[length++] = *c;
+        }
+    }
+    if (argc > 2) {
+        text[length++] = '\n';
+    }
+    struct ramfs_node *file;
+    enum ramfs_error error = ramfs_create(&fs, current_directory, argv[1], &file);
+    if (error == RAMFS_OK) {
+        error = ramfs_write(&fs, file, text, length, append);
+    }
+    if (error != RAMFS_OK) {
+        fs_error(argv[0], argv[1], error);
+    }
+}
+
+static void command_write(size_t argc, char **argv)
+{
+    write_words(argc, argv, false);
+}
+
+static void command_append(size_t argc, char **argv)
+{
+    write_words(argc, argv, true);
+}
+
+/* The starting tree: a few directories and a file to read. */
+static void fs_setup(void)
+{
+    static const char readme[] =
+        "Welcome to " AUREON_NAME ".\n"
+        "This filesystem lives in memory: what you write is gone after a reboot.\n"
+        "Try: ls, cd, mkdir, write, cat, rm. Type 'help' for every command.\n";
+    if (ramfs_init(&fs, kmalloc, kfree) != RAMFS_OK) {
+        console_write("[fs] out of memory; file commands disabled\n");
+        return;
+    }
+    struct ramfs_node *file;
+    ramfs_mkdir(&fs, fs.root, "home");
+    ramfs_mkdir(&fs, fs.root, "tmp");
+    if (ramfs_create(&fs, fs.root, "readme.txt", &file) == RAMFS_OK) {
+        ramfs_write(&fs, file, readme, sizeof readme - 1, false);
+    }
+    current_directory = fs.root;
+    fs_ready = true;
+}
+
 static const struct command commands[] = {
     {"help", "", "list the commands", 0, command_help},
     {"echo", "[text ...]", "print the arguments", SHELL_ARGS_MAX, command_echo},
@@ -298,6 +534,15 @@ static const struct command commands[] = {
     {"cpu", "", "the processor: vendor, model, features", 0, command_cpu},
     {"date", "", "the date and time from the CMOS clock", 0, command_date},
     {"history", "", "the lines typed so far", 0, command_history},
+    {"ls", "[path]", "list a directory", 1, command_ls},
+    {"cd", "[path]", "change directory (to / without one)", 1, command_cd},
+    {"pwd", "", "print the current directory", 0, command_pwd},
+    {"mkdir", "dir ...", "make directories", SHELL_ARGS_MAX, command_mkdir},
+    {"touch", "file ...", "make empty files", SHELL_ARGS_MAX, command_touch},
+    {"cat", "file ...", "print files", SHELL_ARGS_MAX, command_cat},
+    {"write", "file text", "replace a file's text", SHELL_ARGS_MAX, command_write},
+    {"append", "file text", "add a line to a file", SHELL_ARGS_MAX, command_append},
+    {"rm", "path ...", "remove files and empty directories", SHELL_ARGS_MAX, command_rm},
     {"clear", "", "clear the screen", 0, command_clear},
     {"about", "", "about this system", 0, command_about},
     {"reboot", "", "restart the computer", 0, command_reboot},
@@ -433,6 +678,7 @@ void shell_run(void)
     }
     line_editor_set_words(&editor, command_names, COMMAND_COUNT);
     line_editor_set_prompt_hook(&editor, color_prompt);
+    fs_setup();
     console_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
     for (;;) {
         console_set_prompt(true);
