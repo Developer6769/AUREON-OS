@@ -1,5 +1,5 @@
 /*
- * kernel/tcp.c - TCP client connections. See tcp.h.
+ * kernel/tcp.c - TCP connections, made or accepted. See tcp.h.
  *
  * Every function here takes the network stack's lock; tcp_input() is
  * called by kernel/net.c with it held.
@@ -26,6 +26,8 @@
 
 enum state {
     FREE,
+    LISTEN,       /* a listener: takes SYNs for its port */
+    SYN_RECEIVED, /* we answered a SYN; waiting for its ACK */
     SYN_SENT,
     ESTABLISHED,
     CLOSED, /* reset, or we have sent FIN: nothing more to send */
@@ -43,6 +45,8 @@ struct connection {
     uint8_t *buffer; /* received data: a ring of BUFFER_SIZE bytes */
     size_t head, count;
     bool fin_received, reset;
+    int listener;  /* for an incoming connection, the listener's number; else -1 */
+    bool accepted; /* handed out by tcp_accept() */
 };
 
 static struct connection connections[TCP_CONNECTIONS];
@@ -113,6 +117,47 @@ static void send_reset(const uint8_t mac[6], const struct net_ip_packet *ip,
     }
 }
 
+static uint32_t initial_sequence(uint16_t port)
+{
+    return (uint32_t)(pit_ticks() * 2654435761u) ^ ((uint32_t)port << 16) ^ next_port;
+}
+
+/* A SYN for a listener's port: a new connection, answered with SYN-ACK. */
+static void accept_syn(int listener, const uint8_t mac[6], const struct net_ip_packet *ip,
+                       const struct net_tcp *in)
+{
+    struct connection *c = NULL;
+    for (int i = 0; i < TCP_CONNECTIONS && c == NULL; i++) {
+        if (connections[i].state == FREE) {
+            c = &connections[i];
+        }
+    }
+    uint8_t *buffer = c != NULL ? kmalloc(BUFFER_SIZE) : NULL;
+    if (buffer == NULL) {
+        send_reset(mac, ip, in); /* full: refuse */
+        return;
+    }
+    const uint32_t initial = initial_sequence(in->source_port);
+    *c = (struct connection){
+        .state = SYN_RECEIVED,
+        .remote = ip->source,
+        .remote_port = in->source_port,
+        .local_port = in->destination_port,
+        .send_unacked = initial,
+        .send_next = initial + 1, /* our SYN */
+        .receive_next = in->sequence + 1,
+        .peer_mss = in->mss != 0 ? in->mss : 536,
+        .buffer = buffer,
+        .listener = listener,
+    };
+    for (int i = 0; i < 6; i++) {
+        c->remote_mac[i] = mac[i];
+    }
+    send_segment(net_frame_reply(), c, NET_TCP_SYN | NET_TCP_ACK, initial, 0);
+}
+
+static void release(struct connection *c);
+
 void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
 {
     struct net_tcp in;
@@ -122,14 +167,40 @@ void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
     struct connection *c = NULL;
     for (int i = 0; i < TCP_CONNECTIONS; i++) {
         struct connection *k = &connections[i];
-        if (k->state != FREE && k->remote == ip->source && k->remote_port == in.source_port &&
-            k->local_port == in.destination_port) {
+        if (k->state != FREE && k->state != LISTEN && k->remote == ip->source &&
+            k->remote_port == in.source_port && k->local_port == in.destination_port) {
             c = k;
+        }
+    }
+    if (c == NULL && (in.flags & (NET_TCP_SYN | NET_TCP_ACK | NET_TCP_RST)) == NET_TCP_SYN) {
+        for (int i = 0; i < TCP_CONNECTIONS; i++) {
+            if (connections[i].state == LISTEN &&
+                connections[i].local_port == in.destination_port) {
+                accept_syn(i, source_mac, ip, &in);
+                return;
+            }
         }
     }
     if (c == NULL) {
         send_reset(source_mac, ip, &in);
         return;
+    }
+    if (c->state == SYN_RECEIVED) {
+        if ((in.flags & NET_TCP_RST) != 0) {
+            if (in.sequence == c->receive_next) {
+                release(c); /* never accepted: no one holds it */
+            }
+            return;
+        }
+        if ((in.flags & NET_TCP_SYN) != 0) { /* our SYN-ACK was lost */
+            send_segment(net_frame_reply(), c, NET_TCP_SYN | NET_TCP_ACK, c->send_unacked, 0);
+            return;
+        }
+        if ((in.flags & NET_TCP_ACK) == 0 || in.acknowledgment != c->send_next) {
+            return;
+        }
+        c->send_unacked = in.acknowledgment;
+        c->state = ESTABLISHED; /* and any data with the ACK is taken below */
     }
     if ((in.flags & NET_TCP_RST) != 0) {
         /* Believe it only if it is in our window (or answers our SYN). */
@@ -211,10 +282,20 @@ static bool readable(const struct connection *c)
 
 static void release(struct connection *c)
 {
+    if (c->state == LISTEN) {
+        /* Its connections not yet accepted go with it. */
+        const int self = (int)(c - connections);
+        for (int i = 0; i < TCP_CONNECTIONS; i++) {
+            struct connection *k = &connections[i];
+            if (k->state != FREE && k->state != LISTEN && k->listener == self && !k->accepted) {
+                release(k);
+            }
+        }
+    }
     if (c->buffer != NULL) {
         kfree(c->buffer);
     }
-    *c = (struct connection){.state = FREE};
+    *c = (struct connection){.state = FREE, .listener = -1};
 }
 
 static struct connection *get(int connection)
@@ -245,8 +326,8 @@ int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms)
         return TCP_NO_RESOURCES;
     }
     struct connection *c = &connections[slot];
-    *c =
-        (struct connection){.state = SYN_SENT, .remote = ip, .remote_port = port, .buffer = buffer};
+    *c = (struct connection){
+        .state = SYN_SENT, .remote = ip, .remote_port = port, .buffer = buffer, .listener = -1};
     c->local_port = next_port;
     next_port = next_port == LAST_PORT ? FIRST_PORT : (uint16_t)(next_port + 1);
     if (!net_next_hop_locked(ip, c->remote_mac)) {
@@ -254,8 +335,7 @@ int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms)
         net_unlock();
         return TCP_NO_ROUTE;
     }
-    const uint32_t initial =
-        (uint32_t)(pit_ticks() * 2654435761u) ^ ((uint32_t)c->local_port << 16);
+    const uint32_t initial = initial_sequence(c->local_port);
     c->send_unacked = initial;
     c->send_next = initial + 1; /* the SYN */
     const uint64_t until = net_now_ms() + timeout_ms;
@@ -273,6 +353,60 @@ int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms)
     }
     net_unlock();
     return result;
+}
+
+int tcp_listen(uint16_t port)
+{
+    uint8_t mac[6];
+    struct net_config config;
+    if (!net_info(mac, &config) || config.address == 0) {
+        return TCP_NO_NETWORK;
+    }
+    net_lock();
+    int slot = -1;
+    for (int i = 0; i < TCP_CONNECTIONS; i++) {
+        if (connections[i].state == LISTEN && connections[i].local_port == port) {
+            net_unlock();
+            return TCP_IN_USE;
+        }
+        if (connections[i].state == FREE && slot < 0) {
+            slot = i;
+        }
+    }
+    if (slot >= 0) {
+        connections[slot] =
+            (struct connection){.state = LISTEN, .local_port = port, .listener = -1};
+    }
+    net_unlock();
+    return slot >= 0 ? slot : TCP_NO_RESOURCES;
+}
+
+int tcp_accept(int listener, uint64_t timeout_ms)
+{
+    net_lock();
+    const struct connection *l = get(listener);
+    if (l == NULL || l->state != LISTEN) {
+        net_unlock();
+        return TCP_CLOSED;
+    }
+    const uint64_t until = net_now_ms() + timeout_ms;
+    for (;;) {
+        net_poll_locked();
+        for (int i = 0; i < TCP_CONNECTIONS; i++) {
+            struct connection *k = &connections[i];
+            if (k->listener == listener && !k->accepted &&
+                (k->state == ESTABLISHED || k->state == CLOSED)) {
+                k->accepted = true;
+                net_unlock();
+                return i;
+            }
+        }
+        if (net_now_ms() >= until) {
+            net_unlock();
+            return TCP_TIMEOUT;
+        }
+        net_wait_locked();
+    }
 }
 
 int tcp_send(int connection, const void *data, size_t size, uint64_t timeout_ms)
@@ -393,6 +527,8 @@ const char *tcp_error_name(int error)
         return "no network";
     case TCP_CLOSED:
         return "connection closed";
+    case TCP_IN_USE:
+        return "port already in use";
     }
     return "unknown error";
 }

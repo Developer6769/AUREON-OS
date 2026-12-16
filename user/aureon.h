@@ -11,13 +11,36 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SYS_EXIT     0
-#define SYS_WRITE    1
-#define SYS_READ_KEY 2
-#define SYS_SLEEP    3
-#define SYS_TIME     4
-#define SYS_GETPID   5
-#define SYS_YIELD    6
+#define SYS_EXIT        0
+#define SYS_WRITE       1
+#define SYS_READ_KEY    2
+#define SYS_SLEEP       3
+#define SYS_TIME        4
+#define SYS_GETPID      5
+#define SYS_YIELD       6
+#define SYS_READ_FILE   7
+#define SYS_WRITE_FILE  8
+#define SYS_APPEND_FILE 9
+#define SYS_LIST        10
+#define SYS_POLL_KEY    11
+#define SYS_CLEAR       12
+#define SYS_MOVE_CURSOR 13
+#define SYS_SCREEN_SIZE 14
+
+/* Errors (negative results). File errors are -100 minus the kernel's
+ * enum vfs_error. */
+#define ERR_BAD_CALL    (-1)
+#define ERR_BAD_ADDRESS (-2)
+#define ERR_NOT_FOUND   (-101)
+#define ERR_EXISTS      (-102)
+#define ERR_NOT_DIR     (-103)
+#define ERR_IS_DIR      (-104)
+
+/* Keys read_key() and poll_key() return besides ASCII. */
+#define KEY_UP    0x80
+#define KEY_DOWN  0x81
+#define KEY_LEFT  0x82
+#define KEY_RIGHT 0x83
 
 static inline long syscall3(long number, long a, long b, long c)
 {
@@ -90,6 +113,70 @@ static inline void print_number(unsigned long value)
         value /= 10;
     } while (value != 0);
     write(digits + at, sizeof digits - at);
+}
+
+/* Read up to `size` bytes of the file at `path`: the count, or an error. */
+static inline long read_file(const char *path, void *buffer, size_t size)
+{
+    return syscall3(SYS_READ_FILE, (long)path, (long)buffer, (long)size);
+}
+
+/* Replace (or add to) the file at `path`: the size written, or an error. */
+static inline long write_file(const char *path, const void *data, size_t size)
+{
+    return syscall3(SYS_WRITE_FILE, (long)path, (long)data, (long)size);
+}
+
+static inline long append_file(const char *path, const void *data, size_t size)
+{
+    return syscall3(SYS_APPEND_FILE, (long)path, (long)data, (long)size);
+}
+
+/* A directory's entries, one a line, directories ending in '/'. */
+static inline long list(const char *path, char *buffer, size_t size)
+{
+    return syscall3(SYS_LIST, (long)path, (long)buffer, (long)size);
+}
+
+/* A key if one is waiting, otherwise -1 at once. */
+static inline int poll_key(void)
+{
+    return (int)syscall3(SYS_POLL_KEY, 0, 0, 0);
+}
+
+static inline void clear_screen(void)
+{
+    syscall3(SYS_CLEAR, 0, 0, 0);
+}
+
+static inline void move_cursor(unsigned int x, unsigned int y)
+{
+    syscall3(SYS_MOVE_CURSOR, (long)x, (long)y, 0);
+}
+
+static inline void screen_size(unsigned int *columns, unsigned int *rows)
+{
+    const long size = syscall3(SYS_SCREEN_SIZE, 0, 0, 0);
+    *columns = (unsigned int)(size >> 16);
+    *rows = (unsigned int)(size & 0xffff);
+}
+
+static inline const char *error_name(long error)
+{
+    switch (error) {
+    case ERR_BAD_ADDRESS:
+        return "bad address";
+    case ERR_NOT_FOUND:
+        return "no such file or directory";
+    case ERR_EXISTS:
+        return "already exists";
+    case ERR_NOT_DIR:
+        return "not a directory";
+    case ERR_IS_DIR:
+        return "is a directory";
+    default:
+        return "error";
+    }
 }
 
 #endif /* AUREON_USER_AUREON_H */

@@ -78,6 +78,16 @@ uint64_t sched_current_space(void);
 /* Sleep until thread `id` has ended. */
 void sched_wait(uint32_t id);
 
+/*
+ * Ask thread `id` to end. A user program ends the next time it would
+ * return to user mode (after a system call or an interrupt), so that it
+ * never dies holding a lock in the kernel; a sleeping one is woken.
+ */
+void sched_request_exit(uint32_t id);
+
+/* Whether the running thread has been asked to end. */
+bool sched_exit_requested(void);
+
 /* Fill `out` with up to `max` live threads, by id; returns how many. */
 size_t sched_list(struct sched_info *out, size_t max);
 

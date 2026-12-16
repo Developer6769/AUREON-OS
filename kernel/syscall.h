@@ -19,9 +19,21 @@
 #define SYS_TIME     4 /* time(): milliseconds since boot */
 #define SYS_GETPID   5 /* getpid(): the thread id */
 #define SYS_YIELD    6 /* yield(): let other threads run */
+/* Files: paths are absolute, or relative to the shell's current directory.
+ * Errors are SYSCALL_ERROR_FILE - (enum vfs_error). */
+#define SYS_READ_FILE   7  /* read_file(path, buffer, size): bytes read */
+#define SYS_WRITE_FILE  8  /* write_file(path, data, size): replace a file */
+#define SYS_APPEND_FILE 9  /* append_file(path, data, size): add to a file */
+#define SYS_LIST        10 /* list(path, buffer, size): "name\n" or "dir/\n" lines */
+/* The screen. */
+#define SYS_POLL_KEY    11 /* poll_key(): a key, or -1 if none is waiting */
+#define SYS_CLEAR       12 /* clear(): clear the screen */
+#define SYS_MOVE_CURSOR 13 /* move_cursor(x, y): from 0, 0 at the top left */
+#define SYS_SCREEN_SIZE 14 /* screen_size(): columns << 16 | rows */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
+#define SYSCALL_ERROR_FILE        (-100)
 
 /* Handle the system call in `frame`, called from interrupt_dispatch(). */
 void syscall_dispatch(struct interrupt_frame *frame);

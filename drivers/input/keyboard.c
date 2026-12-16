@@ -19,6 +19,8 @@
 static struct scancode_decoder decoder;
 static struct ring_buffer typed;
 static volatile uint64_t event_count = 0;
+static volatile bool interrupt_requested;
+static volatile bool catching; /* Ctrl+C is an interrupt, not a key */
 
 static void keyboard_irq_handler(struct interrupt_frame *frame)
 {
@@ -32,7 +34,9 @@ static void keyboard_irq_handler(struct interrupt_frame *frame)
         }
         event_count = event_count + 1;
         const uint8_t typed_byte = scancode_typed_byte(&event);
-        if (typed_byte != 0) {
+        if (typed_byte == KEYBOARD_CTRL_C && catching) {
+            interrupt_requested = true; /* for the shell, not the queue */
+        } else if (typed_byte != 0) {
             (void)ring_buffer_put(&typed, typed_byte);
         }
     }
@@ -58,6 +62,19 @@ bool keyboard_read_char(char *c)
     }
     *c = (char)byte;
     return true;
+}
+
+void keyboard_catch_interrupt(bool catch)
+{
+    catching = catch;
+    interrupt_requested = false;
+}
+
+bool keyboard_take_interrupt(void)
+{
+    const bool requested = interrupt_requested;
+    interrupt_requested = false;
+    return requested;
 }
 
 uint64_t keyboard_event_count(void)

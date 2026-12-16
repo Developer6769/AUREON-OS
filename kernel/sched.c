@@ -26,6 +26,7 @@ struct thread {
     uint64_t wake_tick; /* while sleeping */
     uint64_t space;     /* user address space (PML4), or 0: the kernel's */
     uint64_t ticks;
+    bool exit_requested; /* end at the next return to user mode */
 };
 
 void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
@@ -174,6 +175,7 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
     t->space = space;
     t->id = next_id++;
     t->ticks = 0;
+    t->exit_requested = false; /* the slot may be a stopped thread's */
     size_t i = 0;
     for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
         t->name[i] = name[i];
@@ -259,6 +261,24 @@ uint64_t sched_current_space(void)
 const char *sched_current_name(void)
 {
     return current->name;
+}
+
+void sched_request_exit(uint32_t id)
+{
+    const bool enabled = cpu_interrupts_save();
+    struct thread *t = find(id);
+    if (t != NULL && t != &threads[0]) {
+        t->exit_requested = true;
+        if (t->state == SCHED_SLEEPING) {
+            t->wake_tick = 0; /* wake it, to notice */
+        }
+    }
+    cpu_interrupts_restore(enabled);
+}
+
+bool sched_exit_requested(void)
+{
+    return current != NULL && current->exit_requested;
 }
 
 void sched_wait(uint32_t id)

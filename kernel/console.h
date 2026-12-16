@@ -11,6 +11,7 @@
 #define AUREON_KERNEL_CONSOLE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Write one character. */
@@ -38,6 +39,15 @@ void console_set_prompt(bool prompt);
  * the ANSI sequence that does the same on a terminal, ESC [2J ESC [H.
  */
 void console_clear(void);
+
+/*
+ * Until console_capture_end(), keep the text written (by any thread) in
+ * `buffer` instead of showing it; past `size` bytes it is dropped. Returns
+ * the bytes kept, and whether any were dropped. Clearing the screen and
+ * moving the cursor still act on the screen.
+ */
+void console_capture_begin(char *buffer, size_t size);
+size_t console_capture_end(bool *overflow);
 
 /*
  * Put the cursor at column x, row y, from 0 (clamped to the screen). The
