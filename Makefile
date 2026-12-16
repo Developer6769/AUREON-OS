@@ -81,6 +81,7 @@ KERNEL_SRCS := \
 	drivers/rtc/rtc_decode.c \
 	arch/x86_64/cpuid_decode.c \
 	drivers/serial/uart16550.c \
+	drivers/net/e1000.c \
 	drivers/storage/ahci.c \
 	drivers/timer/pit.c \
 	drivers/video/fb_console.c \
@@ -219,6 +220,10 @@ HOST_TEST_CFLAGS := \
 	-fsanitize=address,undefined -fno-sanitize-recover=all \
 	-I. -Itests/unit
 
+# The disk `make run` attaches: made empty once, then kept between runs, so
+# what is saved on it stays. Delete it for a fresh one.
+RUN_DISK := $(BUILD_DIR)/disk.img
+
 QEMU_FLAGS := \
 	-machine q35 \
 	-m 256M \
@@ -228,10 +233,6 @@ QEMU_FLAGS := \
 	-cdrom $(ISO_IMAGE) \
 	-drive if=none,format=raw,id=disk0,file=$(RUN_DISK) \
 	-device ide-hd,drive=disk0,bus=ide.0
-
-# The disk `make run` attaches: made empty once, then kept between runs, so
-# what is saved on it stays. Delete it for a fresh one.
-RUN_DISK := $(BUILD_DIR)/disk.img
 
 $(RUN_DISK):
 	@mkdir -p $(dir $@)
