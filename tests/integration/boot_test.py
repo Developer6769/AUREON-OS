@@ -188,7 +188,7 @@ def keys_for(text: str) -> tuple[str, ...]:
     the few symbols the session uses) on a US keyboard."""
     names = {" ": "spc", ",": "comma", ".": "dot", "-": "minus",
              '"': "shift-apostrophe", "!": "shift-1",
-             "/": "slash"}
+             "/": "slash", "&": "shift-7"}
     keys = []
     for c in text:
         if c in names:
@@ -245,6 +245,10 @@ COMMANDS = [
     ("append", "file text", "add a line to a file"),
     ("edit", "file", "edit a file on the full screen"),
     ("rm", "path ...", "remove files and empty directories"),
+    ("ps", "", "list the threads"),
+    ("kill", "id", "end a thread"),
+    ("sleep", "seconds", "wait (with & : in the background)"),
+    ("primes", "limit", "count primes, to keep the CPU busy"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
     ("reboot", "", "restart the computer"),
@@ -447,6 +451,28 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("edit poem") + ("ret", "delete") + ("ctrl-q", "ctrl-q"), [lit(f"{PROMPT}edit poem")]),
     (keys_for("cat poem") + ("ret",), [
         lit(f"{PROMPT}cat poem"), lit("roses!"), lit("are red")]),
+    # Threads: the boot self-test's took ids 1 and 2, so a background job
+    # gets 3. ps lists it sleeping; kill ends it.
+    (keys_for("primes 1000") + ("ret",), [
+        lit(f"{PROMPT}primes 1000"), lit("168 primes below 1000")]),
+    (keys_for("sleep 30 &") + ("ret",), [
+        lit(f"{PROMPT}sleep 30 &"), lit("[3] sleep started in the background")]),
+    (keys_for("ps") + ("ret",), [
+        lit(f"{PROMPT}ps"),
+        lit("  ID  STATE       TICKS  NAME"),
+        r"   0  running  +[0-9]+  shell",
+        r"   3  sleeping +[0-9]+  sleep",
+    ]),
+    (keys_for("kill 3") + ("ret",), [lit(f"{PROMPT}kill 3")]),
+    (keys_for("kill 0") + ("ret",), [
+        lit(f"{PROMPT}kill 0"), lit("kill: no thread 0 to end (not the shell)")]),
+    (keys_for("ls &") + ("ret",), [
+        lit(f"{PROMPT}ls &"), lit("ls: cannot run in the background")]),
+    (keys_for("ps") + ("ret",), [
+        lit(f"{PROMPT}ps"),
+        lit("  ID  STATE       TICKS  NAME"),
+        r"   0  running  +[0-9]+  shell",
+    ]),
 ]
 
 

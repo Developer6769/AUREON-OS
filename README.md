@@ -44,12 +44,16 @@ firmware and Limine into its own C kernel, which:
 - moves the legacy PICs' interrupts off the exception vectors, puts the local
   APIC in virtual wire mode, starts a 100 Hz timer and checks, with
   interrupts enabled, that it ticks;
+- runs kernel threads, each on a guarded stack, under a preemptive
+  round-robin scheduler with a 50 ms time slice, and tests it at boot with
+  two threads that sleep, get preempted and exit;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 24 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 28 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
   `touch`, `cat`, `write`, `append`, `rm` over a filesystem in memory, and
-  `edit`, a full-screen text editor)
+  `edit`, a full-screen text editor, and the thread commands `ps`, `kill`,
+  `sleep`, `primes`; a trailing `&` runs a command in a background thread)
   with line editing, history, Tab completion and
   PageUp/PageDown scrollback, sleeping between keys. From the
   framebuffer's setup on, all output appears on screen as well as on the

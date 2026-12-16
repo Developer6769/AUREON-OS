@@ -39,6 +39,7 @@ struct command {
     const char *summary;
     size_t max_args; /* not counting the command name */
     void (*run)(size_t argc, char **argv);
+    bool background; /* safe to run in its own thread, with a trailing & */
 };
 
 static void write_dec(uint64_t value)
@@ -514,6 +515,120 @@ static void command_edit(size_t argc, char **argv)
     edit_file(&fs, current_directory, argv[1], wait_for_char);
 }
 
+/* A decimal number of at most 18 digits. */
+static bool parse_number(const char *text, uint64_t *value)
+{
+    uint64_t result = 0;
+    size_t digits = 0;
+    for (; text[digits] != '\0'; digits++) {
+        if (text[digits] < '0' || text[digits] > '9' || digits >= 18) {
+            return false;
+        }
+        result = result * 10 + (uint64_t)(text[digits] - '0');
+    }
+    *value = result;
+    return digits > 0;
+}
+
+static bool number_argument(const char *name, const char *text, uint64_t *value)
+{
+    if (parse_number(text, value)) {
+        return true;
+    }
+    console_write(name);
+    console_write(": not a number: ");
+    console_write(text);
+    console_putc('\n');
+    return false;
+}
+
+static void command_sleep(size_t argc, char **argv)
+{
+    uint64_t seconds;
+    if (!need_args(argc, 1, argv[0], "seconds") || !number_argument(argv[0], argv[1], &seconds)) {
+        return;
+    }
+    sched_sleep(seconds * 1000000000u / pit_tick_length_ns());
+}
+
+/* Count the primes below a number, the slow way: work for the CPU. */
+static void command_primes(size_t argc, char **argv)
+{
+    uint64_t limit;
+    if (!need_args(argc, 1, argv[0], "limit") || !number_argument(argv[0], argv[1], &limit)) {
+        return;
+    }
+    uint64_t count = 0;
+    for (uint64_t n = 2; n < limit; n++) {
+        bool prime = true;
+        for (uint64_t d = 2; d * d <= n; d++) {
+            if (n % d == 0) {
+                prime = false;
+                break;
+            }
+        }
+        count += prime;
+    }
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, count);
+    console_write(number);
+    console_write(" primes below ");
+    console_write(argv[1]);
+    console_putc('\n');
+}
+
+static const char *state_name(const struct sched_info *info)
+{
+    if (info->current) {
+        return "running";
+    }
+    return info->state == SCHED_SLEEPING ? "sleeping" : "ready";
+}
+
+/* Write `text` right-aligned in `width` columns. */
+static void write_right(const char *text, size_t width)
+{
+    for (size_t i = strlen(text); i < width; i++) {
+        console_putc(' ');
+    }
+    console_write(text);
+}
+
+static void command_ps(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    struct sched_info threads[SCHED_MAX_THREADS];
+    const size_t count = sched_list(threads, SCHED_MAX_THREADS);
+    console_write("  ID  STATE       TICKS  NAME\n");
+    for (size_t i = 0; i < count; i++) {
+        char number[FORMAT_DEC_U64_BUFFER_SIZE];
+        format_dec_u64(number, sizeof number, threads[i].id);
+        write_right(number, 4);
+        console_write("  ");
+        const char *state = state_name(&threads[i]);
+        console_write(state);
+        format_dec_u64(number, sizeof number, threads[i].ticks);
+        write_right(number, 17 - strlen(state));
+        console_write("  ");
+        console_write(threads[i].name);
+        console_putc('\n');
+    }
+}
+
+static void command_kill(size_t argc, char **argv)
+{
+    uint64_t id;
+    if (!need_args(argc, 1, argv[0], "id") || !number_argument(argv[0], argv[1], &id)) {
+        return;
+    }
+    if (id > UINT32_MAX || !sched_kill((uint32_t)id)) {
+        console_write("kill: no thread ");
+        console_write(argv[1]);
+        console_write(" to end (not the shell)\n");
+    }
+}
+
 /* The starting tree: a few directories and a file to read. */
 static void fs_setup(void)
 {
@@ -536,30 +651,34 @@ static void fs_setup(void)
 }
 
 static const struct command commands[] = {
-    {"help", "", "list the commands", 0, command_help},
-    {"echo", "[text ...]", "print the arguments", SHELL_ARGS_MAX, command_echo},
-    {"version", "", "print the kernel version", 0, command_version},
-    {"uptime", "", "time since the timer started", 0, command_uptime},
-    {"mem", "", "physical memory and heap use", 0, command_mem},
-    {"stats", "", "interrupt and keyboard counters", 0, command_stats},
-    {"pci", "", "list the PCI devices found at boot", 0, command_pci},
-    {"cpu", "", "the processor: vendor, model, features", 0, command_cpu},
-    {"date", "", "the date and time from the CMOS clock", 0, command_date},
-    {"history", "", "the lines typed so far", 0, command_history},
-    {"ls", "[path]", "list a directory", 1, command_ls},
-    {"cd", "[path]", "change directory (to / without one)", 1, command_cd},
-    {"pwd", "", "print the current directory", 0, command_pwd},
-    {"mkdir", "dir ...", "make directories", SHELL_ARGS_MAX, command_mkdir},
-    {"touch", "file ...", "make empty files", SHELL_ARGS_MAX, command_touch},
-    {"cat", "file ...", "print files", SHELL_ARGS_MAX, command_cat},
-    {"write", "file text", "replace a file's text", SHELL_ARGS_MAX, command_write},
-    {"append", "file text", "add a line to a file", SHELL_ARGS_MAX, command_append},
-    {"edit", "file", "edit a file on the full screen", 1, command_edit},
-    {"rm", "path ...", "remove files and empty directories", SHELL_ARGS_MAX, command_rm},
-    {"clear", "", "clear the screen", 0, command_clear},
-    {"about", "", "about this system", 0, command_about},
-    {"reboot", "", "restart the computer", 0, command_reboot},
-    {"shutdown", "", "power the computer off", 0, command_shutdown},
+    {"help", "", "list the commands", 0, command_help, false},
+    {"echo", "[text ...]", "print the arguments", SHELL_ARGS_MAX, command_echo, true},
+    {"version", "", "print the kernel version", 0, command_version, false},
+    {"uptime", "", "time since the timer started", 0, command_uptime, false},
+    {"mem", "", "physical memory and heap use", 0, command_mem, false},
+    {"stats", "", "interrupt and keyboard counters", 0, command_stats, false},
+    {"pci", "", "list the PCI devices found at boot", 0, command_pci, false},
+    {"cpu", "", "the processor: vendor, model, features", 0, command_cpu, false},
+    {"date", "", "the date and time from the CMOS clock", 0, command_date, false},
+    {"history", "", "the lines typed so far", 0, command_history, false},
+    {"ls", "[path]", "list a directory", 1, command_ls, false},
+    {"cd", "[path]", "change directory (to / without one)", 1, command_cd, false},
+    {"pwd", "", "print the current directory", 0, command_pwd, false},
+    {"mkdir", "dir ...", "make directories", SHELL_ARGS_MAX, command_mkdir, false},
+    {"touch", "file ...", "make empty files", SHELL_ARGS_MAX, command_touch, false},
+    {"cat", "file ...", "print files", SHELL_ARGS_MAX, command_cat, false},
+    {"write", "file text", "replace a file's text", SHELL_ARGS_MAX, command_write, false},
+    {"append", "file text", "add a line to a file", SHELL_ARGS_MAX, command_append, false},
+    {"edit", "file", "edit a file on the full screen", 1, command_edit, false},
+    {"rm", "path ...", "remove files and empty directories", SHELL_ARGS_MAX, command_rm, false},
+    {"ps", "", "list the threads", 0, command_ps, false},
+    {"kill", "id", "end a thread", 1, command_kill, false},
+    {"sleep", "seconds", "wait (with & : in the background)", 1, command_sleep, true},
+    {"primes", "limit", "count primes, to keep the CPU busy", 1, command_primes, true},
+    {"clear", "", "clear the screen", 0, command_clear, false},
+    {"about", "", "about this system", 0, command_about, false},
+    {"reboot", "", "restart the computer", 0, command_reboot, false},
+    {"shutdown", "", "power the computer off", 0, command_shutdown, false},
 };
 
 #define COMMAND_COUNT (sizeof commands / sizeof commands[0])
@@ -600,6 +719,56 @@ static const struct command *find_command(const char *name)
     return NULL;
 }
 
+/* A command run in its own thread: a copy of its arguments. */
+struct job {
+    const struct command *command;
+    size_t argc;
+    char *argv[SHELL_ARGS_MAX + 1];
+    char text[LINE_EDITOR_MAX + 1];
+};
+
+static void run_job(void *argument)
+{
+    struct job *job = argument;
+    job->command->run(job->argc, job->argv);
+    kfree(job);
+}
+
+static void start_job(const struct command *command, size_t argc, char **argv)
+{
+    struct job *job = kmalloc(sizeof *job);
+    if (job == NULL) {
+        console_write("out of memory\n");
+        return;
+    }
+    job->command = command;
+    job->argc = argc;
+    size_t used = 0;
+    for (size_t i = 0; i < argc; i++) {
+        job->argv[i] = &job->text[used];
+        for (const char *c = argv[i];; c++) {
+            job->text[used++] = *c;
+            if (*c == '\0') {
+                break;
+            }
+        }
+    }
+    job->argv[argc] = NULL;
+    const uint32_t id = sched_spawn(command->name, run_job, job);
+    if (id == 0) {
+        kfree(job);
+        console_write("cannot start a thread: too many running\n");
+        return;
+    }
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, id);
+    console_write("[");
+    console_write(number);
+    console_write("] ");
+    console_write(command->name);
+    console_write(" started in the background\n");
+}
+
 void shell_execute(char *line)
 {
     char *argv[SHELL_ARGS_MAX + 1];
@@ -612,6 +781,11 @@ void shell_execute(char *line)
         console_putc('\n');
         return;
     }
+    /* A last argument "&" runs the command in the background. */
+    const bool background = argc > 0 && strcmp(argv[argc - 1], "&") == 0;
+    if (background) {
+        argc--;
+    }
     if (argc == 0) {
         return;
     }
@@ -622,9 +796,18 @@ void shell_execute(char *line)
         console_write(" (type 'help' for a list)\n");
         return;
     }
+    if (background && !command->background) {
+        console_write(command->name);
+        console_write(": cannot run in the background\n");
+        return;
+    }
     if (argc - 1 > command->max_args) {
         console_write(command->name);
         console_write(": too many arguments\n");
+        return;
+    }
+    if (background) {
+        start_job(command, argc, argv);
         return;
     }
     command->run(argc, argv);
