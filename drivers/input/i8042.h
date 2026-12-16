@@ -45,9 +45,19 @@ const char *i8042_result_name(enum i8042_result result);
 
 /*
  * If the controller holds a byte from the keyboard, read it into `*byte`
- * and return true. A byte from port 2 (the mouse) is read and discarded,
- * and false is returned. Meant for the IRQ 1 handler.
+ * and return true. A byte from port 2 (the mouse) is left for the mouse's
+ * handler (or, with no mouse enabled, read and discarded), and false is
+ * returned. Meant for the IRQ 1 handler.
  */
 bool i8042_read_keyboard_byte(uint8_t *byte);
+
+/* Turn on the mouse on the second port, reporting on IRQ 12. False if
+ * there is none. Once is enough; again does nothing. */
+bool i8042_enable_mouse(void);
+
+/* A waiting byte from the mouse, without waiting. */
+bool i8042_read_mouse_byte(uint8_t *byte);
+
+#define I8042_MOUSE_IRQ 12
 
 #endif /* AUREON_DRIVERS_INPUT_I8042_H */
