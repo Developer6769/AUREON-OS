@@ -88,29 +88,88 @@ static char lower(char c)
     return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
 }
 
-/* ---- Sectors, through the one-sector cache ------------------------------ */
+#define ZERO_BATCH 8 /* sectors fat_format() writes at once */
 
-static enum fat_result load(struct fat_fs *fs, uint64_t lba)
+/* ---- Sectors, through the write-back cache -------------------------------- */
+
+static enum fat_result write_back(struct fat_fs *fs, struct fat_cached_sector *s)
 {
-    if (fs->cache_valid && fs->cached_lba == lba) {
-        return FAT_OK;
+    if (s->valid && s->dirty) {
+        if (!fs->device.write(fs->device.context, s->lba, 1, s->data)) {
+            return FAT_IO_ERROR;
+        }
+        s->dirty = false;
     }
-    fs->cache_valid = false;
-    if (lba >= fs->device.sectors || !fs->device.read(fs->device.context, lba, 1, fs->cache)) {
-        return FAT_IO_ERROR;
-    }
-    fs->cached_lba = lba;
-    fs->cache_valid = true;
     return FAT_OK;
 }
 
-/* Write the cached sector back. */
-static enum fat_result store(struct fat_fs *fs)
+/* Write every changed sector, in order of address. */
+static enum fat_result flush(struct fat_fs *fs)
 {
-    if (!fs->device.write(fs->device.context, fs->cached_lba, 1, fs->cache)) {
-        fs->cache_valid = false;
+    for (;;) {
+        struct fat_cached_sector *lowest = NULL;
+        for (int i = 0; i < FAT_CACHE_SECTORS; i++) {
+            struct fat_cached_sector *s = &fs->cached[i];
+            if (s->valid && s->dirty && (lowest == NULL || s->lba < lowest->lba)) {
+                lowest = s;
+            }
+        }
+        if (lowest == NULL) {
+            return FAT_OK;
+        }
+        const enum fat_result r = write_back(fs, lowest);
+        if (r != FAT_OK) {
+            return r;
+        }
+    }
+}
+
+/* Make sector `lba` the current one, reading it unless `fresh` (the
+ * caller fills all of it). */
+static enum fat_result get_sector(struct fat_fs *fs, uint64_t lba, bool fresh)
+{
+    if (lba >= fs->device.sectors) {
         return FAT_IO_ERROR;
     }
+    struct fat_cached_sector *victim = &fs->cached[0];
+    for (int i = 0; i < FAT_CACHE_SECTORS; i++) {
+        struct fat_cached_sector *s = &fs->cached[i];
+        if (s->valid && s->lba == lba) {
+            s->last_used = ++fs->cache_clock;
+            fs->current = s;
+            fs->cache = s->data;
+            return FAT_OK;
+        }
+        if (!s->valid || (victim->valid && s->last_used < victim->last_used)) {
+            victim = s;
+        }
+    }
+    const enum fat_result r = write_back(fs, victim);
+    if (r != FAT_OK) {
+        return r;
+    }
+    victim->valid = false;
+    if (!fresh && !fs->device.read(fs->device.context, lba, 1, victim->data)) {
+        return FAT_IO_ERROR;
+    }
+    victim->lba = lba;
+    victim->valid = true;
+    victim->dirty = false;
+    victim->last_used = ++fs->cache_clock;
+    fs->current = victim;
+    fs->cache = victim->data;
+    return FAT_OK;
+}
+
+static enum fat_result load(struct fat_fs *fs, uint64_t lba)
+{
+    return get_sector(fs, lba, false);
+}
+
+/* The current sector has changed: write it back later. */
+static enum fat_result store(struct fat_fs *fs)
+{
+    fs->current->dirty = true;
     return FAT_OK;
 }
 
@@ -179,14 +238,13 @@ static enum fat_result next_cluster(struct fat_fs *fs, uint32_t cluster, uint32_
 static enum fat_result zero_cluster(struct fat_fs *fs, uint32_t cluster)
 {
     const uint64_t lba = cluster_lba(fs, cluster);
-    fill(fs->cache, 0, FAT_SECTOR_SIZE);
     for (uint32_t i = 0; i < fs->sectors_per_cluster; i++) {
-        fs->cached_lba = lba + i;
-        fs->cache_valid = true;
-        const enum fat_result r = store(fs);
+        const enum fat_result r = get_sector(fs, lba + i, true);
         if (r != FAT_OK) {
             return r;
         }
+        fill(fs->cache, 0, FAT_SECTOR_SIZE);
+        store(fs);
     }
     return FAT_OK;
 }
@@ -906,16 +964,14 @@ enum fat_result fat_format(const struct fat_device *device, const char *label)
     }
 
     uint8_t sector[FAT_SECTOR_SIZE];
-    /* Reserved sectors and the FATs start out zero. */
     fill(sector, 0, sizeof sector);
-    for (uint32_t lba = 0; lba < reserved + fats * fat_sectors; lba++) {
-        if (!device->write(device->context, lba, 1, sector)) {
-            return FAT_IO_ERROR;
-        }
-    }
-    /* The root directory, cluster 2. */
-    for (uint32_t i = 0; i < spc; i++) {
-        if (!device->write(device->context, reserved + fats * fat_sectors + i, 1, sector)) {
+    /* Reserved sectors, the FATs and the root directory (cluster 2) start
+     * out zero: written ZERO_BATCH sectors at a time. */
+    static const uint8_t zeros[ZERO_BATCH * FAT_SECTOR_SIZE];
+    const uint32_t zeroed = reserved + fats * fat_sectors + spc;
+    for (uint32_t lba = 0; lba < zeroed; lba += ZERO_BATCH) {
+        const uint32_t count = zeroed - lba < ZERO_BATCH ? zeroed - lba : ZERO_BATCH;
+        if (!device->write(device->context, lba, count, zeros)) {
             return FAT_IO_ERROR;
         }
     }
@@ -1186,14 +1242,10 @@ static enum fat_result append_data(struct fat_fs *fs, struct found *entry, const
         if (n > size - written) {
             n = size - written;
         }
-        if (in_sector == 0 && n == FAT_SECTOR_SIZE) {
-            fs->cached_lba = lba; /* the whole sector is new: no need to read it */
-            fs->cache_valid = true;
-        } else {
-            r = load(fs, lba);
-            if (r != FAT_OK) {
-                break;
-            }
+        /* A whole new sector need not be read first. */
+        r = get_sector(fs, lba, in_sector == 0 && n == FAT_SECTOR_SIZE);
+        if (r != FAT_OK) {
+            break;
         }
         copy(fs->cache + in_sector, data + written, n);
         r = store(fs);
@@ -1208,8 +1260,8 @@ static enum fat_result append_data(struct fat_fs *fs, struct found *entry, const
     return r != FAT_OK ? r : u;
 }
 
-enum fat_result fat_write(struct fat_fs *fs, const char *path, const void *data, uint32_t size,
-                          bool append)
+static enum fat_result write_file(struct fat_fs *fs, const char *path, const void *data,
+                                  uint32_t size, bool append)
 {
     size_t directory_length, name_length;
     const char *name;
@@ -1249,7 +1301,7 @@ enum fat_result fat_write(struct fat_fs *fs, const char *path, const void *data,
     return size == 0 ? FAT_OK : append_data(fs, &entry, data, size);
 }
 
-enum fat_result fat_mkdir(struct fat_fs *fs, const char *path)
+static enum fat_result make_directory(struct fat_fs *fs, const char *path)
 {
     size_t directory_length, name_length;
     const char *name;
@@ -1311,7 +1363,7 @@ static bool visit_any(struct found *found, void *context)
     return true;
 }
 
-enum fat_result fat_remove(struct fat_fs *fs, const char *path)
+static enum fat_result remove_path(struct fat_fs *fs, const char *path)
 {
     struct target t;
     enum fat_result r = walk(fs, path, text_length(path), &t);
@@ -1388,4 +1440,29 @@ const char *fat_result_name(enum fat_result result)
         return "filesystem damaged";
     }
     return "unknown error";
+}
+
+/* The calls that change the disk: each writes everything back before it
+ * returns, even after an error, so that the disk stays consistent. */
+
+static enum fat_result flushed(struct fat_fs *fs, enum fat_result r)
+{
+    const enum fat_result f = flush(fs);
+    return r != FAT_OK ? r : f;
+}
+
+enum fat_result fat_write(struct fat_fs *fs, const char *path, const void *data, uint32_t size,
+                          bool append)
+{
+    return flushed(fs, write_file(fs, path, data, size, append));
+}
+
+enum fat_result fat_mkdir(struct fat_fs *fs, const char *path)
+{
+    return flushed(fs, make_directory(fs, path));
+}
+
+enum fat_result fat_remove(struct fat_fs *fs, const char *path)
+{
+    return flushed(fs, remove_path(fs, path));
 }
