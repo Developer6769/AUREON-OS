@@ -787,7 +787,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # A script: comments skipped, $1 is the first argument.
     (keys_for('write /tmp/s "# a script"') + ("ret",), [lit(f'{PROMPT}write /tmp/s "# a script"')]),
     (keys_for("append /tmp/s echo hello $1") + ("ret",), [lit(f"{PROMPT}append /tmp/s echo hello $1")]),
-    (keys_for("append /tmp/s calc $1 * 2") + ("ret",), [lit(f"{PROMPT}append /tmp/s calc $1 * 2")]),
+    # (Quoted: typed bare, the * would become the names in the directory.)
+    (keys_for('append /tmp/s calc "$1 * 2"') + ("ret",), [lit(f'{PROMPT}append /tmp/s calc "$1 * 2"')]),
     (keys_for("run /tmp/s 21") + ("ret",), [
         lit(f"{PROMPT}run /tmp/s 21"), lit("hello 21"), lit("42  0x2a")]),
     # sort, uniq, and pipes: each command's output is the next one's file.
