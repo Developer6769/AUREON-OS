@@ -94,6 +94,7 @@ KERNEL_SRCS := \
 	lib/line_editor.c \
 	lib/line_style.c \
 	lib/format.c \
+	lib/elf.c \
 	lib/ramfs.c \
 	lib/text_editor.c \
 	lib/string.c
@@ -134,6 +135,7 @@ UNIT_TEST_LINK_test_rtc := drivers/rtc/rtc_decode.c
 UNIT_TEST_LINK_test_cpuid := arch/x86_64/cpuid_decode.c
 UNIT_TEST_LINK_test_ramfs := lib/ramfs.c
 UNIT_TEST_LINK_test_text_editor := lib/text_editor.c
+UNIT_TEST_LINK_test_elf := lib/elf.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
