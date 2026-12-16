@@ -11,6 +11,8 @@
 #ifndef AUREON_KERNEL_VFS_H
 #define AUREON_KERNEL_VFS_H
 
+#include "lib/fat.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -35,6 +37,7 @@ enum vfs_error {
     VFS_NO_DISK,
     VFS_NOT_FAT,
     VFS_DISK_TOO_SMALL,
+    VFS_READ_ONLY, /* in /proc */
 };
 
 struct vfs_stat {
@@ -54,8 +57,20 @@ enum vfs_error vfs_mount_disk(void);
 /* Write an empty FAT32 filesystem over the whole disk, then mount it. */
 enum vfs_error vfs_format_disk(const char *label);
 
+/* Take the disk's filesystem away from /disk (everything written is on
+ * the disk already). VFS_NO_DISK if nothing is mounted. */
+enum vfs_error vfs_unmount_disk(void);
+
+/* Check the mounted disk's filesystem (see fat_check()); with `fix`, free
+ * lost clusters. VFS_NO_DISK if nothing is mounted. */
+enum vfs_error vfs_check_disk(bool fix, struct fat_check *report, fat_problem_fn problem,
+                              void *context);
+
 /* Whether the disk is mounted; its label and sizes in bytes if so. */
 bool vfs_disk_usage(char label[12], uint64_t *total, uint64_t *free);
+
+/* "FAT12", "FAT16" or "FAT32": the mounted disk's filesystem ("" if none). */
+const char *vfs_disk_type(void);
 
 /* Bytes of file data in memory. */
 size_t vfs_memory_bytes(void);

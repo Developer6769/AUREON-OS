@@ -6,6 +6,8 @@
 #include "arch/x86_64/cpu.h"
 #include "drivers/storage/ahci.h"
 #include "kernel/console.h"
+#include "kernel/devfs.h"
+#include "kernel/procfs.h"
 #include "kernel/programs.h"
 #include "kernel/sched.h"
 #include "kernel/version.h"
@@ -13,6 +15,7 @@
 #include "lib/format.h"
 #include "lib/path.h"
 #include "lib/ramfs.h"
+#include "lib/string.h"
 #include "mm/kheap.h"
 
 #include <stdbool.h>
@@ -139,9 +142,11 @@ const char *vfs_error_name(enum vfs_error error)
     case VFS_NO_DISK:
         return "no disk";
     case VFS_NOT_FAT:
-        return "no FAT32 filesystem on the disk";
+        return "no FAT filesystem on the disk";
     case VFS_DISK_TOO_SMALL:
         return "disk too small for FAT32";
+    case VFS_READ_ONLY:
+        return "read-only";
     }
     return "unknown error";
 }
@@ -162,6 +167,8 @@ void vfs_init(void)
     ramfs_mkdir(&memory_fs, memory_fs.root, "home");
     ramfs_mkdir(&memory_fs, memory_fs.root, "tmp");
     ramfs_mkdir(&memory_fs, memory_fs.root, "disk");
+    ramfs_mkdir(&memory_fs, memory_fs.root, "proc"); /* served by procfs.c */
+    ramfs_mkdir(&memory_fs, memory_fs.root, "dev");  /* served by devfs.c */
     if (ramfs_create(&memory_fs, memory_fs.root, "readme.txt", &file) == RAMFS_OK) {
         ramfs_write(&memory_fs, file, readme, sizeof readme - 1, false);
     }
@@ -205,7 +212,9 @@ static void log_mount(void)
     uint64_t total, free;
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
     vfs_disk_usage(label, &total, &free);
-    console_write("[fs] " VFS_DISK_PATH ": FAT32 volume \"");
+    console_write("[fs] " VFS_DISK_PATH ": ");
+    console_write(vfs_disk_type());
+    console_write(" volume \"");
     console_write(label);
     console_write("\", ");
     format_dec_u64(number, sizeof number, total / 1024 / 1024);
@@ -237,6 +246,32 @@ enum vfs_error vfs_mount_disk(void)
     return VFS_OK;
 }
 
+enum vfs_error vfs_unmount_disk(void)
+{
+    lock();
+    if (!disk_mounted) {
+        return unlock(VFS_NO_DISK);
+    }
+    disk_mounted = false;
+    return unlock(VFS_OK);
+}
+
+enum vfs_error vfs_check_disk(bool fix, struct fat_check *report, fat_problem_fn problem,
+                              void *context)
+{
+    lock();
+    if (!disk_mounted) {
+        return unlock(VFS_NO_DISK);
+    }
+    void *memory = kmalloc(fat_check_memory(&disk_fs));
+    if (memory == NULL) {
+        return unlock(VFS_NO_MEMORY);
+    }
+    const enum fat_result r = fat_check(&disk_fs, memory, fix, report, problem, context);
+    kfree(memory);
+    return unlock(from_fat(r));
+}
+
 enum vfs_error vfs_format_disk(const char *label)
 {
     struct fat_device device;
@@ -251,6 +286,14 @@ enum vfs_error vfs_format_disk(const char *label)
         return from_fat(r);
     }
     return vfs_mount_disk();
+}
+
+const char *vfs_disk_type(void)
+{
+    if (!disk_mounted) {
+        return "";
+    }
+    return disk_fs.type == 12 ? "FAT12" : disk_fs.type == 16 ? "FAT16" : "FAT32";
 }
 
 bool vfs_disk_usage(char label[12], uint64_t *total, uint64_t *free)
@@ -288,10 +331,45 @@ static const char *on_disk(const char *path)
     return path + sizeof VFS_DISK_PATH - 1;
 }
 
+/* For a path inside /proc, its name there ("meminfo"); otherwise NULL.
+ * /proc itself is a directory in memory. */
+static const char *in_proc(const char *path)
+{
+    if (!path_within(path, PROCFS_PATH) || strcmp(path, PROCFS_PATH) == 0) {
+        return NULL;
+    }
+    return path + sizeof PROCFS_PATH; /* past "/proc/" */
+}
+
+/* The same for /dev. */
+static const char *in_dev(const char *path)
+{
+    if (!path_within(path, DEVFS_PATH) || strcmp(path, DEVFS_PATH) == 0) {
+        return NULL;
+    }
+    return path + sizeof DEVFS_PATH;
+}
+
 enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat)
 {
     if (!memory_ready) {
         return VFS_NO_MEMORY;
+    }
+    const char *proc = in_proc(path);
+    const char *dev = in_dev(path);
+    if (proc != NULL || dev != NULL) {
+        char *data;
+        size_t size;
+        const bool read =
+            proc != NULL ? procfs_read(proc, &data, &size) : devfs_read(dev, &data, &size);
+        if (!read) {
+            const bool exists = proc != NULL ? procfs_exists(proc) : devfs_exists(dev);
+            return exists ? VFS_NO_MEMORY : VFS_NOT_FOUND;
+        }
+        kfree(data);
+        stat->directory = false;
+        stat->size = size;
+        return VFS_OK;
     }
     lock();
     const char *disk_path = on_disk(path);
@@ -327,6 +405,26 @@ enum vfs_error vfs_list(const char *path, vfs_list_fn callback, void *context)
     if (!memory_ready) {
         return VFS_NO_MEMORY;
     }
+    if (strcmp(path, PROCFS_PATH) == 0) {
+        for (size_t i = 0; i < procfs_count(); i++) {
+            callback(context, procfs_name(i), false, 0); /* sizes vary: 0 */
+        }
+        return VFS_OK;
+    }
+    if (strcmp(path, DEVFS_PATH) == 0) {
+        for (size_t i = 0; i < devfs_count(); i++) {
+            callback(context, devfs_name(i), false, 0);
+        }
+        return VFS_OK;
+    }
+    const char *proc = in_proc(path);
+    if (proc != NULL) {
+        return procfs_exists(proc) ? VFS_NOT_DIRECTORY : VFS_NOT_FOUND;
+    }
+    const char *dev = in_dev(path);
+    if (dev != NULL) {
+        return devfs_exists(dev) ? VFS_NOT_DIRECTORY : VFS_NOT_FOUND;
+    }
     lock();
     const char *disk_path = on_disk(path);
     if (disk_path != NULL) {
@@ -353,6 +451,24 @@ enum vfs_error vfs_read_all(const char *path, void **data, size_t *size)
     *size = 0;
     if (!memory_ready) {
         return VFS_NO_MEMORY;
+    }
+    const char *proc = in_proc(path);
+    if (proc != NULL) {
+        char *text;
+        if (!procfs_read(proc, &text, size)) {
+            return procfs_exists(proc) ? VFS_NO_MEMORY : VFS_NOT_FOUND;
+        }
+        *data = text;
+        return VFS_OK;
+    }
+    const char *dev = in_dev(path);
+    if (dev != NULL) {
+        char *bytes;
+        if (!devfs_read(dev, &bytes, size)) {
+            return devfs_exists(dev) ? VFS_NO_MEMORY : VFS_NOT_FOUND;
+        }
+        *data = bytes;
+        return VFS_OK;
     }
     lock();
     const char *disk_path = on_disk(path);
@@ -412,6 +528,16 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
     if (!memory_ready) {
         return VFS_NO_MEMORY;
     }
+    if (path_within(path, PROCFS_PATH)) {
+        return VFS_READ_ONLY;
+    }
+    const char *dev = in_dev(path);
+    if (dev != NULL) {
+        return devfs_write(dev, data, size) ? VFS_OK : VFS_NOT_FOUND;
+    }
+    if (strcmp(path, DEVFS_PATH) == 0) {
+        return VFS_IS_DIRECTORY;
+    }
     lock();
     const char *disk_path = on_disk(path);
     if (disk_path != NULL) {
@@ -433,6 +559,9 @@ enum vfs_error vfs_mkdir(const char *path)
     if (!memory_ready) {
         return VFS_NO_MEMORY;
     }
+    if (path_within(path, PROCFS_PATH) || path_within(path, DEVFS_PATH)) {
+        return VFS_READ_ONLY;
+    }
     lock();
     const char *disk_path = on_disk(path);
     if (disk_path != NULL) {
@@ -449,6 +578,10 @@ enum vfs_error vfs_remove(const char *path, const char *cwd)
     /* Not where the shell is, or above it; not the mount point. */
     if (path_within(cwd, path)) {
         return VFS_BUSY;
+    }
+    if (path_within(path, PROCFS_PATH) || path_within(path, DEVFS_PATH)) {
+        return strcmp(path, PROCFS_PATH) == 0 || strcmp(path, DEVFS_PATH) == 0 ? VFS_BUSY
+                                                                               : VFS_READ_ONLY;
     }
     lock();
     if (disk_mounted && path_within(VFS_DISK_PATH, path)) {

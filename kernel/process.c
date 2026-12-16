@@ -3,6 +3,7 @@
  */
 #include "kernel/process.h"
 
+#include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
 #include "kernel/console.h"
 #include "kernel/sched.h"
@@ -116,6 +117,41 @@ static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], uin
     return at;
 }
 
+/* The last few exits, oldest overwritten first. */
+#define EXIT_RECORDS 32
+static struct {
+    uint32_t id; /* 0: unused */
+    int status;
+} exits[EXIT_RECORDS];
+static size_t next_exit;
+
+void process_record_exit(uint32_t id, int status)
+{
+    const bool enabled = cpu_interrupts_save();
+    for (size_t i = 0; i < EXIT_RECORDS; i++) {
+        if (exits[i].id == id) {
+            exits[i].status = status;
+            cpu_interrupts_restore(enabled);
+            return;
+        }
+    }
+    exits[next_exit].id = id;
+    exits[next_exit].status = status;
+    next_exit = (next_exit + 1) % EXIT_RECORDS;
+    cpu_interrupts_restore(enabled);
+}
+
+bool process_exit_status(uint32_t id, int *status)
+{
+    for (size_t i = 0; i < EXIT_RECORDS; i++) {
+        if (exits[i].id == id && id != 0) {
+            *status = exits[i].status;
+            return true;
+        }
+    }
+    return false;
+}
+
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
                        char *const argv[], const char **error)
 {
@@ -190,5 +226,6 @@ __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint
         console_write(hex);
     }
     console_write("; process ended\n");
+    process_record_exit(sched_current_id(), PROCESS_STATUS_FAULT);
     sched_exit();
 }
