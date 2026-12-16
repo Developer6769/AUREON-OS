@@ -14,6 +14,7 @@
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
 #include "kernel/console.h"
+#include "kernel/edit.h"
 #include "kernel/power.h"
 #include "kernel/version.h"
 #include "lib/args.h"
@@ -502,13 +503,23 @@ static void command_append(size_t argc, char **argv)
     write_words(argc, argv, true);
 }
 
+static char wait_for_char(void);
+
+static void command_edit(size_t argc, char **argv)
+{
+    if (!fs_check(argv[0]) || !need_args(argc, 1, argv[0], "file")) {
+        return;
+    }
+    edit_file(&fs, current_directory, argv[1], wait_for_char);
+}
+
 /* The starting tree: a few directories and a file to read. */
 static void fs_setup(void)
 {
     static const char readme[] =
         "Welcome to " AUREON_NAME ".\n"
         "This filesystem lives in memory: what you write is gone after a reboot.\n"
-        "Try: ls, cd, mkdir, write, cat, rm. Type 'help' for every command.\n";
+        "Try: ls, cd, mkdir, edit, cat, rm. Type 'help' for every command.\n";
     if (ramfs_init(&fs, kmalloc, kfree) != RAMFS_OK) {
         console_write("[fs] out of memory; file commands disabled\n");
         return;
@@ -542,6 +553,7 @@ static const struct command commands[] = {
     {"cat", "file ...", "print files", SHELL_ARGS_MAX, command_cat},
     {"write", "file text", "replace a file's text", SHELL_ARGS_MAX, command_write},
     {"append", "file text", "add a line to a file", SHELL_ARGS_MAX, command_append},
+    {"edit", "file", "edit a file on the full screen", 1, command_edit},
     {"rm", "path ...", "remove files and empty directories", SHELL_ARGS_MAX, command_rm},
     {"clear", "", "clear the screen", 0, command_clear},
     {"about", "", "about this system", 0, command_about},

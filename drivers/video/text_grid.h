@@ -92,6 +92,10 @@ uint8_t text_grid_attribute(const struct text_grid *grid, uint32_t x, uint32_t y
  * scrollback and redraw. The current attribute is kept. */
 void text_grid_clear(struct text_grid *grid);
 
+/* Put the cursor at (x, y), each clamped to the grid; the view returns to
+ * the bottom. Nothing is drawn but what the view needs. */
+void text_grid_move_cursor(struct text_grid *grid, uint32_t x, uint32_t y);
+
 /* Keep up to `capacity` scrolled-off rows in `cells` and `attributes`
  * (capacity * columns bytes each). Any rows kept before are dropped. */
 void text_grid_set_scrollback(struct text_grid *grid, char *cells, uint8_t *attributes,

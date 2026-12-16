@@ -57,6 +57,7 @@ KERNEL_SRCS := \
 	kernel/cmdline.c \
 	kernel/selftest.c \
 	kernel/shell.c \
+	kernel/edit.c \
 	kernel/power.c \
 	kernel/console.c \
 	arch/x86_64/gdt.c \
