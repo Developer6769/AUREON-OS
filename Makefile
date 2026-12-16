@@ -58,6 +58,7 @@ KERNEL_SRCS := \
 	kernel/selftest.c \
 	kernel/shell.c \
 	kernel/edit.c \
+	kernel/sched.c \
 	kernel/power.c \
 	kernel/console.c \
 	arch/x86_64/gdt.c \
@@ -101,7 +102,8 @@ KERNEL_SRCS := \
 # assembly file can never collide with a C file of the same base name.
 KERNEL_ASM_SRCS := \
 	arch/x86_64/gdt_load.asm \
-	arch/x86_64/isr_stubs.asm
+	arch/x86_64/isr_stubs.asm \
+	arch/x86_64/context_switch.asm
 
 KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o) $(KERNEL_ASM_SRCS:%.asm=$(OBJ_DIR)/%.asm.o)
 KERNEL_DEPS := $(KERNEL_OBJS:.o=.d)

@@ -16,6 +16,7 @@
 #include "kernel/console.h"
 #include "kernel/edit.h"
 #include "kernel/power.h"
+#include "kernel/sched.h"
 #include "kernel/version.h"
 #include "lib/args.h"
 #include "lib/format.h"
@@ -658,6 +659,12 @@ static char wait_for_char(void)
         if (keyboard_read_char(&c)) {
             cpu_enable_interrupts();
             return c;
+        }
+        if (sched_others_ready()) {
+            /* Background threads run while nothing is typed. */
+            cpu_enable_interrupts();
+            sched_yield();
+            continue;
         }
         cpu_enable_interrupts_and_wait();
     }

@@ -1,0 +1,87 @@
+/*
+ * kernel/sched.h - Kernel threads and a preemptive round-robin scheduler.
+ *
+ * Every thread runs in ring 0 on its own 16 KiB stack (with an unmapped
+ * guard page below it). The code that calls sched_init() becomes thread 0,
+ * the shell. The timer interrupt counts each thread's ticks; after
+ * SCHED_QUANTUM_TICKS of them, the next ready thread takes over when the
+ * interrupt returns. Threads can also give up the CPU (sched_yield()),
+ * sleep for a number of ticks, and exit.
+ *
+ * Data shared between threads needs protecting: with interrupts disabled,
+ * no other thread can run (there is one CPU). The kernel heap and the
+ * console are protected that way.
+ */
+#ifndef AUREON_KERNEL_SCHED_H
+#define AUREON_KERNEL_SCHED_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define SCHED_MAX_THREADS   16
+#define SCHED_NAME_MAX      15
+#define SCHED_QUANTUM_TICKS 5 /* 50 ms at 100 Hz */
+
+enum sched_state {
+    SCHED_UNUSED,
+    SCHED_READY,    /* running, or waiting for its turn */
+    SCHED_SLEEPING, /* until its wake tick */
+    SCHED_DEAD,     /* exited; its stack is freed soon */
+};
+
+struct sched_info {
+    uint32_t id;
+    char name[SCHED_NAME_MAX + 1];
+    enum sched_state state;
+    bool current;
+    uint64_t ticks; /* timer ticks it was running for */
+};
+
+/* Make the running code thread 0, named `name`. */
+void sched_init(const char *name);
+
+/*
+ * Start a thread that runs entry(argument); returning from entry() ends it.
+ * Returns its id, or 0 if there is no free slot or no memory.
+ */
+uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argument);
+
+/* Let the next ready thread run, if there is one. */
+void sched_yield(void);
+
+/* Sleep for at least `ticks` timer ticks. */
+void sched_sleep(uint64_t ticks);
+
+/* End the running thread. Thread 0 cannot exit. */
+__attribute__((noreturn)) void sched_exit(void);
+
+/* End thread `id`: false if there is none, or it is thread 0 or the caller. */
+bool sched_kill(uint32_t id);
+
+/* Whether thread `id` exists and has not exited. */
+bool sched_alive(uint32_t id);
+
+/* The running thread's id. */
+uint32_t sched_current_id(void);
+
+/* Fill `out` with up to `max` live threads, by id; returns how many. */
+size_t sched_list(struct sched_info *out, size_t max);
+
+/* Called by the timer interrupt on every tick. */
+void sched_tick(void);
+
+/* Called as an interrupt returns, with interrupts disabled: switch threads
+ * if the running one's time is up. */
+void sched_irq_exit(void);
+
+/* Whether a thread other than the running one is ready to run. */
+bool sched_others_ready(void);
+
+/* Context switches since boot. */
+uint64_t sched_switch_count(void);
+
+/* Boot test: two threads share the CPU, sleep and exit. Panics on failure. */
+void sched_self_test(void);
+
+#endif /* AUREON_KERNEL_SCHED_H */

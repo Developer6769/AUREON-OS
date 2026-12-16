@@ -8,6 +8,7 @@
 #include "arch/x86_64/irq.h"
 #include "drivers/timer/pit_divisor.h"
 #include "kernel/panic.h"
+#include "kernel/sched.h"
 
 #include <stdint.h>
 
@@ -31,6 +32,7 @@ static void pit_irq_handler(struct interrupt_frame *frame)
 {
     (void)frame;
     ticks++;
+    sched_tick();
 }
 
 void pit_init(uint32_t hz)
