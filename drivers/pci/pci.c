@@ -24,6 +24,28 @@ static uint32_t config_read(uint8_t bus, uint8_t device, uint8_t function, uint8
     return inl(PCI_CONFIG_DATA);
 }
 
+uint32_t pci_read32(const struct pci_function *f, uint8_t offset)
+{
+    return config_read(f->bus, f->device, f->function, offset);
+}
+
+void pci_write32(const struct pci_function *f, uint8_t offset, uint32_t value)
+{
+    outl(PCI_CONFIG_ADDRESS, pci_config_address(f->bus, f->device, f->function, offset));
+    outl(PCI_CONFIG_DATA, value);
+}
+
+const struct pci_function *pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if)
+{
+    for (size_t i = 0; i < recorded; i++) {
+        if (functions[i].class_code == class_code && functions[i].subclass == subclass &&
+            functions[i].prog_if == prog_if) {
+            return &functions[i];
+        }
+    }
+    return NULL;
+}
+
 /* Record the function if it answers; returns whether it did. */
 static int probe(uint8_t bus, uint8_t device, uint8_t function, size_t *found, uint8_t *header_type)
 {

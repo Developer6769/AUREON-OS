@@ -23,6 +23,7 @@
 #include "drivers/input/keyboard.h"
 #include "drivers/pci/pci.h"
 #include "drivers/serial/uart16550.h"
+#include "drivers/storage/ahci.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
@@ -606,6 +607,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     sched_self_test();
     const bool have_keyboard = init_keyboard();
     init_pci();
+    ahci_init();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);

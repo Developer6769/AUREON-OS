@@ -25,4 +25,18 @@ size_t pci_scan(void);
 size_t pci_function_count(void);
 const struct pci_function *pci_function_at(size_t index);
 
+/* Read or write a 32-bit configuration register (offset a multiple of 4). */
+uint32_t pci_read32(const struct pci_function *function, uint8_t offset);
+void pci_write32(const struct pci_function *function, uint8_t offset, uint32_t value);
+
+/* The first recorded function of this class, subclass and programming
+ * interface, or NULL. */
+const struct pci_function *pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if);
+
+#define PCI_REG_COMMAND           0x04
+#define PCI_COMMAND_MEMORY        (1u << 1)
+#define PCI_COMMAND_BUS_MASTER    (1u << 2)
+#define PCI_COMMAND_NO_INTERRUPTS (1u << 10)
+#define PCI_REG_BAR(n)            (0x10 + 4 * (n))
+
 #endif /* AUREON_DRIVERS_PCI_PCI_H */
