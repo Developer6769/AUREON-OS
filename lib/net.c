@@ -287,3 +287,81 @@ bool net_udp_parse(const uint8_t *data, size_t size, net_ip source, net_ip desti
     udp->payload_size = length - NET_UDP_HEADER;
     return true;
 }
+
+/* ---- TCP ----------------------------------------------------------------- */
+
+size_t net_tcp_header_size(uint8_t flags)
+{
+    return (flags & NET_TCP_SYN) != 0 ? NET_TCP_HEADER + 4 : NET_TCP_HEADER;
+}
+
+size_t net_tcp_build(uint8_t *out, size_t size, net_ip source, net_ip destination,
+                     const struct net_tcp *segment, uint16_t mss, size_t payload_size)
+{
+    const size_t header = net_tcp_header_size(segment->flags);
+    if (size < header || payload_size > size - header || header + payload_size > 0xffffu) {
+        return 0;
+    }
+    net_put16(out, segment->source_port);
+    net_put16(out + 2, segment->destination_port);
+    net_put32(out + 4, segment->sequence);
+    net_put32(out + 8, segment->acknowledgment);
+    out[12] = (uint8_t)(header / 4 << 4);
+    out[13] = segment->flags;
+    net_put16(out + 14, segment->window);
+    net_put16(out + 16, 0);
+    net_put16(out + 18, 0); /* urgent pointer */
+    if (header > NET_TCP_HEADER) {
+        out[20] = 2; /* MSS */
+        out[21] = 4;
+        net_put16(out + 22, mss);
+    }
+    const size_t length = header + payload_size;
+    net_put16(out + 16,
+              net_checksum_finish(net_sum(
+                  out, length, net_pseudo_sum(source, destination, NET_PROTO_TCP, length))));
+    return length;
+}
+
+bool net_tcp_parse(const uint8_t *data, size_t size, net_ip source, net_ip destination,
+                   struct net_tcp *tcp)
+{
+    if (size < NET_TCP_HEADER) {
+        return false;
+    }
+    const size_t header = (size_t)(data[12] >> 4) * 4;
+    if (header < NET_TCP_HEADER || header > size ||
+        net_checksum_finish(
+            net_sum(data, size, net_pseudo_sum(source, destination, NET_PROTO_TCP, size))) != 0) {
+        return false;
+    }
+    tcp->source_port = net_get16(data);
+    tcp->destination_port = net_get16(data + 2);
+    tcp->sequence = net_get32(data + 4);
+    tcp->acknowledgment = net_get32(data + 8);
+    tcp->flags = data[13];
+    tcp->window = net_get16(data + 14);
+    tcp->mss = 0;
+    /* Options: look for MSS, skip the rest. */
+    size_t i = NET_TCP_HEADER;
+    while (i < header) {
+        const uint8_t kind = data[i];
+        if (kind == 0) {
+            break;
+        }
+        if (kind == 1) {
+            i++;
+            continue;
+        }
+        if (i + 1 >= header || data[i + 1] < 2 || i + data[i + 1] > header) {
+            return false;
+        }
+        if (kind == 2 && data[i + 1] == 4) {
+            tcp->mss = net_get16(data + i + 2);
+        }
+        i += data[i + 1];
+    }
+    tcp->payload = data + header;
+    tcp->payload_size = size - header;
+    return true;
+}

@@ -165,6 +165,79 @@ static void test_udp(void)
     CHECK_EQ(net_udp_build(packet, 10, 1, 2, 3, 4, 5), 0);
 }
 
+static void test_tcp(void)
+{
+    uint8_t packet[200];
+    struct net_tcp syn = {.source_port = 50000,
+                          .destination_port = 80,
+                          .sequence = 0x01020304,
+                          .acknowledgment = 0,
+                          .flags = NET_TCP_SYN,
+                          .window = 65535};
+    CHECK_EQ(net_tcp_header_size(NET_TCP_SYN), 24);
+    CHECK_EQ(net_tcp_header_size(NET_TCP_ACK | NET_TCP_PSH), 20);
+    size_t n = net_tcp_build(packet, sizeof packet, 0x0a00020f, 0x0a000202, &syn, 1460, 0);
+    CHECK_EQ(n, 24);
+    CHECK_EQ(packet[12], 0x60);
+    CHECK_EQ(packet[13], NET_TCP_SYN);
+    /* The checksum, computed independently. */
+    uint8_t whole[12 + 200];
+    net_put32(whole, 0x0a00020f);
+    net_put32(whole + 4, 0x0a000202);
+    whole[8] = 0;
+    whole[9] = NET_PROTO_TCP;
+    net_put16(whole + 10, (uint16_t)n);
+    memcpy(whole + 12, packet, n);
+    CHECK_EQ(reference_checksum(whole, 12 + n), 0);
+    struct net_tcp parsed;
+    CHECK_EQ(net_tcp_parse(packet, n, 0x0a00020f, 0x0a000202, &parsed), true);
+    CHECK_EQ(parsed.source_port, 50000);
+    CHECK_EQ(parsed.destination_port, 80);
+    CHECK_EQ(parsed.sequence, 0x01020304u);
+    CHECK_EQ(parsed.flags, NET_TCP_SYN);
+    CHECK_EQ(parsed.window, 65535);
+    CHECK_EQ(parsed.mss, 1460);
+    CHECK_EQ(parsed.payload_size, 0);
+    CHECK_EQ(net_tcp_parse(packet, n, 0x0a00020f, 0x0a000203, &parsed), false);
+
+    /* Data, odd-sized, after a header with NOP and timestamp options. */
+    struct net_tcp data = {.source_port = 80,
+                           .destination_port = 50000,
+                           .sequence = 7,
+                           .acknowledgment = 0x01020305,
+                           .flags = NET_TCP_ACK | NET_TCP_PSH,
+                           .window = 1000};
+    memcpy(packet + 20, "GET / HTTP/1.0", 15);
+    n = net_tcp_build(packet, sizeof packet, 1, 2, &data, 0, 15);
+    CHECK_EQ(n, 35);
+    CHECK_EQ(net_tcp_parse(packet, n, 1, 2, &parsed), true);
+    CHECK_EQ(parsed.acknowledgment, 0x01020305u);
+    CHECK_EQ(parsed.payload_size, 15);
+    CHECK_EQ(memcmp(parsed.payload, "GET / HTTP/1.0", 15), 0);
+    CHECK_EQ(parsed.mss, 0);
+    uint8_t options[60] = {0};
+    memcpy(options, packet, 20);
+    options[12] = 0x80; /* 32 bytes */
+    const uint8_t opts[12] = {1, 1, 8, 10, 0, 0, 0, 1, 0, 0, 0, 2};
+    memcpy(options + 20, opts, sizeof opts);
+    memcpy(options + 32, "xyz", 3);
+    net_put16(options + 16, 0);
+    net_put16(options + 16,
+              net_checksum_finish(net_sum(options, 35, net_pseudo_sum(1, 2, NET_PROTO_TCP, 35))));
+    CHECK_EQ(net_tcp_parse(options, 35, 1, 2, &parsed), true);
+    CHECK_EQ(parsed.payload_size, 3);
+    CHECK_EQ(parsed.payload[0], 'x');
+    options[23] = 40; /* an option running past the header */
+    net_put16(options + 16, 0);
+    net_put16(options + 16,
+              net_checksum_finish(net_sum(options, 35, net_pseudo_sum(1, 2, NET_PROTO_TCP, 35))));
+    CHECK_EQ(net_tcp_parse(options, 35, 1, 2, &parsed), false);
+    options[12] = 0xf0; /* a header longer than the segment */
+    CHECK_EQ(net_tcp_parse(options, 35, 1, 2, &parsed), false);
+    CHECK_EQ(net_tcp_build(packet, 23, 1, 2, &syn, 1460, 0), 0);
+    CHECK_EQ(net_tcp_parse(packet, 19, 1, 2, &parsed), false);
+}
+
 int main(void)
 {
     test_checksum();
@@ -172,5 +245,6 @@ int main(void)
     test_eth_arp();
     test_ip_icmp();
     test_udp();
+    test_tcp();
     UNIT_TEST_MAIN_END("net");
 }

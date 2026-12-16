@@ -155,4 +155,37 @@ size_t net_udp_build(uint8_t *out, size_t size, net_ip source, net_ip destinatio
 bool net_udp_parse(const uint8_t *data, size_t size, net_ip source, net_ip destination,
                    struct net_udp *udp);
 
+/* ---- TCP ----------------------------------------------------------------- */
+
+#define NET_TCP_HEADER 20 /* without options */
+#define NET_TCP_FIN    0x01
+#define NET_TCP_SYN    0x02
+#define NET_TCP_RST    0x04
+#define NET_TCP_PSH    0x08
+#define NET_TCP_ACK    0x10
+
+struct net_tcp {
+    uint16_t source_port;
+    uint16_t destination_port;
+    uint32_t sequence;
+    uint32_t acknowledgment;
+    uint8_t flags;
+    uint16_t window;
+    uint16_t mss; /* from a SYN's MSS option, or 0 */
+    const uint8_t *payload;
+    size_t payload_size;
+};
+
+/* The TCP header size net_tcp_build() writes for `flags`: with an MSS
+ * option on a SYN. */
+size_t net_tcp_header_size(uint8_t flags);
+
+/* A TCP header and checksum for the `payload_size` bytes already in
+ * out[net_tcp_header_size(flags) ...]. `mss` goes into a SYN's option. */
+size_t net_tcp_build(uint8_t *out, size_t size, net_ip source, net_ip destination,
+                     const struct net_tcp *segment, uint16_t mss, size_t payload_size);
+/* Checks the header length and the checksum. */
+bool net_tcp_parse(const uint8_t *data, size_t size, net_ip source, net_ip destination,
+                   struct net_tcp *tcp);
+
 #endif /* AUREON_LIB_NET_H */
