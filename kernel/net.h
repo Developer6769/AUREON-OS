@@ -33,6 +33,18 @@ bool net_dhcp(void);
 /* Whether there is a card; its MAC address and the configuration if so. */
 bool net_info(uint8_t mac[6], struct net_config *config);
 
+/* What the stack has counted since it started. */
+struct net_stats {
+    uint64_t frames_in, frames_out;
+    uint64_t arp_in, icmp_in, udp_in, tcp_in;
+    uint64_t ignored; /* not for us, or not understood */
+};
+void net_get_stats(struct net_stats *stats);
+
+/* The ARP cache: up to `max` addresses with their MAC addresses. Returns
+ * how many there are. */
+size_t net_arp_entries(net_ip *ips, uint8_t (*macs)[6], size_t max);
+
 /* Handle the frames that have arrived: answer ARP and pings, keep UDP
  * datagrams for net_udp_receive(). */
 void net_poll(void);

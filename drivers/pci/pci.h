@@ -34,6 +34,7 @@ void pci_write32(const struct pci_function *function, uint8_t offset, uint32_t v
 const struct pci_function *pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if);
 
 #define PCI_REG_COMMAND           0x04
+#define PCI_COMMAND_IO            (1u << 0)
 #define PCI_COMMAND_MEMORY        (1u << 1)
 #define PCI_COMMAND_BUS_MASTER    (1u << 2)
 #define PCI_COMMAND_NO_INTERRUPTS (1u << 10)
