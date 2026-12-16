@@ -13,9 +13,10 @@
  * \ / : * ? " < > | is allowed; names that are not plain upper-case 8.3
  * names get long-name entries, and a generated short name (NAME~1.TXT).
  *
- * One sector is cached; every change is written through at once, so the
- * disk is always consistent after a call returns. Only one call may run at
- * a time on a given filesystem.
+ * FAT_CACHE_SECTORS sectors are cached. Changes collect in the cache and
+ * are all written before fat_write(), fat_mkdir() and fat_remove() return,
+ * so the disk is consistent after every call. Only one call may run at a
+ * time on a given filesystem.
  */
 #ifndef AUREON_LIB_FAT_H
 #define AUREON_LIB_FAT_H
@@ -24,8 +25,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FAT_SECTOR_SIZE 512
-#define FAT_NAME_MAX    255
+#define FAT_SECTOR_SIZE   512
+#define FAT_CACHE_SECTORS 16
+#define FAT_NAME_MAX      255
 
 struct fat_device {
     void *context;
@@ -60,10 +62,16 @@ struct fat_fs {
     uint32_t cluster_count;
     uint32_t next_free; /* where the next search for a free cluster starts */
     char label[12];
-    /* The one-sector cache. */
-    uint64_t cached_lba;
-    bool cache_valid;
-    uint8_t cache[FAT_SECTOR_SIZE];
+    /* The sector cache, and the sector the last load() or claim() gave. */
+    struct fat_cached_sector {
+        uint64_t lba;
+        bool valid, dirty;
+        uint32_t last_used;
+        uint8_t data[FAT_SECTOR_SIZE];
+    } cached[FAT_CACHE_SECTORS];
+    uint32_t cache_clock;
+    struct fat_cached_sector *current;
+    uint8_t *cache; /* current->data */
 };
 
 struct fat_stat {
