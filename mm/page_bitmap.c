@@ -107,6 +107,33 @@ bool page_bitmap_free(struct page_bitmap *bitmap, uint64_t page)
     return true;
 }
 
+uint64_t page_bitmap_alloc_range(struct page_bitmap *bitmap, uint64_t count)
+{
+    if (count == 0 || count > bitmap->free_count) {
+        return PAGE_BITMAP_NONE;
+    }
+    uint64_t run = 0;
+    for (uint64_t page = 0; page < bitmap->page_count; page++) {
+        /* A whole word in use: skip it. */
+        if (page % PAGE_BITMAP_BITS_PER_WORD == 0 &&
+            bitmap->words[word_index(page)] == UINT64_MAX) {
+            run = 0;
+            page += PAGE_BITMAP_BITS_PER_WORD - 1;
+            continue;
+        }
+        if (page_bitmap_is_used(bitmap, page)) {
+            run = 0;
+            continue;
+        }
+        if (++run == count) {
+            const uint64_t first = page + 1 - count;
+            page_bitmap_reserve_range(bitmap, first, count);
+            return first;
+        }
+    }
+    return PAGE_BITMAP_NONE;
+}
+
 bool page_bitmap_is_used(const struct page_bitmap *bitmap, uint64_t page)
 {
     return page >= bitmap->page_count || (bitmap->words[word_index(page)] & bit_mask(page)) != 0;

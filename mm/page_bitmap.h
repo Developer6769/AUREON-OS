@@ -49,6 +49,11 @@ void page_bitmap_reserve_range(struct page_bitmap *bitmap, uint64_t first, uint6
  * PAGE_BITMAP_NONE if every page is in use. */
 uint64_t page_bitmap_alloc(struct page_bitmap *bitmap);
 
+/* Mark the lowest run of `count` free pages in a row used and return its
+ * first page's index, or PAGE_BITMAP_NONE if there is no such run (or
+ * count is 0). For devices that need contiguous memory. */
+uint64_t page_bitmap_alloc_range(struct page_bitmap *bitmap, uint64_t count);
+
 /*
  * Mark one page free. Returns false, changing nothing, if `page` is out of
  * range or already free: a double free is a bug the caller should report.
