@@ -56,7 +56,7 @@ jobs:
       - name: Unit tests (host)
         run: make unit-test
 
-      - name: FAT32 against mtools
+      - name: FAT12/16/32 and the disk tools against mtools
         run: make test-fat
 
       - name: Build kernel and ISO
@@ -67,6 +67,12 @@ jobs:
 
       - name: Shutdown and reboot tests in QEMU
         run: make test-power
+
+      - name: Network on virtio-net in QEMU
+        run: make test-virtio
+
+      - name: Install on a disk, then boot it alone
+        run: make test-install
 
       - name: Fault-injection tests in QEMU
         run: make test-faults
