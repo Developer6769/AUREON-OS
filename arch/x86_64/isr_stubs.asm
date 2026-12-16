@@ -82,6 +82,10 @@ ISR_NO_ERROR_CODE    vector
 ; Save all general-purpose registers, call interrupt_dispatch(frame), restore
 ; them (including any changes the handler made in the frame), drop the vector
 ; and error code, and return to the interrupted code.
+; System calls from user mode: INT 0x80 (see kernel/syscall.h).
+global isr_stub_128
+ISR_NO_ERROR_CODE    128
+
 isr_common:
     push rax
     push rbx

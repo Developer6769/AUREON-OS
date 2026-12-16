@@ -47,6 +47,13 @@ firmware and Limine into its own C kernel, which:
 - runs kernel threads, each on a guarded stack, under a preemptive
   round-robin scheduler with a 50 ms time slice, and tests it at boot with
   two threads that sleep, get preempted and exit;
+- runs user programs in ring 3: static ELF64 executables (built from
+  `user/*.c` into the kernel and installed in `/bin`), each in its own
+  address space with W^X segments and a 64 KiB stack, talking to the
+  kernel through `int 0x80` system calls (`exit`, `write`, `read_key`,
+  `sleep`, `time`, `getpid`, `yield`) whose pointers are checked; a fault
+  in a program ends only that program. Type a program's name (`hello`,
+  `spin`, `fault`) or path to run it, with `&` to run it in the background;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
   done starts a shell of 28 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,

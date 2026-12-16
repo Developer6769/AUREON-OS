@@ -21,6 +21,7 @@
 #define IDT_IRQ_BASE        32 /* the first IRQ vector, PIC_MASTER_VECTOR */
 #define IDT_IRQ_COUNT       16
 #define IDT_STUB_COUNT      (IDT_IRQ_BASE + IDT_IRQ_COUNT)
+#define IDT_SYSCALL_VECTOR  0x80
 
 /*
  * Fill in the exception and IRQ gates and load the IDT with LIDT. Requires

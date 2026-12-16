@@ -47,6 +47,14 @@ void sched_init(const char *name);
  */
 uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argument);
 
+/*
+ * Like sched_spawn(), for a thread that runs in user address space `space`
+ * (see vmm_space_create()), which it then owns: the space is destroyed
+ * when the thread ends. If the thread cannot start, the caller keeps it.
+ */
+uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *argument),
+                        void *argument);
+
 /* Let the next ready thread run, if there is one. */
 void sched_yield(void);
 
@@ -62,8 +70,13 @@ bool sched_kill(uint32_t id);
 /* Whether thread `id` exists and has not exited. */
 bool sched_alive(uint32_t id);
 
-/* The running thread's id. */
+/* The running thread's id, name, and user address space (0 if none). */
 uint32_t sched_current_id(void);
+const char *sched_current_name(void);
+uint64_t sched_current_space(void);
+
+/* Sleep until thread `id` has ended. */
+void sched_wait(uint32_t id);
 
 /* Fill `out` with up to `max` live threads, by id; returns how many. */
 size_t sched_list(struct sched_info *out, size_t max);

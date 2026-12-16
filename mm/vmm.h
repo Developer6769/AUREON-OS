@@ -112,6 +112,33 @@ uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages);
 uint64_t vmm_kernel_root(void);
 
 /*
+ * User address spaces. Each has its own PML4: the lower half (below
+ * VMM_USER_END) holds its user pages, the upper half is the kernel's, shared.
+ */
+#define VMM_USER_END 0x0000800000000000ull
+
+/* A new address space with an empty user half: its PML4's physical
+ * address, or 0 if there is no memory. */
+uint64_t vmm_space_create(void);
+
+/* Map a new zeroed page at `virtual_address` in the user half of `root`,
+ * user-accessible, with `flags` (PTE_WRITABLE, PTE_NO_EXECUTE). Returns
+ * where the kernel can write it, or 0 on failure (no memory, already
+ * mapped, not in the user half). */
+uint64_t vmm_space_map_new(uint64_t root, uint64_t virtual_address, uint64_t flags);
+
+/* Translate a user-half address of `root`, as vmm_translate() does. */
+bool vmm_space_translate(uint64_t root, uint64_t virtual_address, uint64_t *physical_address,
+                         uint64_t *flags);
+
+/* Free every page and table of the user half of `root`, and `root`. If it
+ * is the loaded one, the kernel's is loaded first. */
+void vmm_space_destroy(uint64_t root);
+
+/* Load address space `root` (0: the kernel's) into CR3, if not loaded. */
+void vmm_space_switch(uint64_t root);
+
+/*
  * Check the live address space once, after vmm_init(): CR3 holds the kernel
  * root; text, rodata and data have their intended permissions; and a page
  * mapped at an unused address can be written there, read back through the

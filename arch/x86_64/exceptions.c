@@ -9,6 +9,8 @@
 #include "arch/x86_64/irq.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
+#include "kernel/process.h"
+#include "kernel/syscall.h"
 #include "lib/format.h"
 
 #include <stdint.h>
@@ -144,6 +146,16 @@ void interrupt_dispatch(struct interrupt_frame *frame)
          * so returning simply resumes execution. */
         breakpoint_count++;
         return;
+    }
+
+    if (frame->vector == IDT_SYSCALL_VECTOR) {
+        syscall_dispatch(frame);
+        return;
+    }
+    if ((frame->cs & 3) == 3) {
+        /* A user program's fault ends the program, not the kernel. */
+        process_fault(frame->vector, frame->rip,
+                      frame->vector == EXCEPTION_VECTOR_PAGE_FAULT ? cpu_read_cr2() : 0);
     }
 
     report_exception(frame);
