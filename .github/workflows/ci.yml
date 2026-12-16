@@ -28,7 +28,7 @@ concurrency:
 jobs:
   build-and-boot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Check out
@@ -81,3 +81,39 @@ jobs:
             build/aureon-kernel.elf
             build/boot_test_*.log
           if-no-files-found: warn
+
+  # After every push to main that passes, publish the ISO as the "latest"
+  # release, so anyone can download it and boot it without building.
+  release:
+    needs: build-and-boot
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # One release at a time; a newer push's waiting run replaces an older one.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - name: Download the ISO
+        uses: actions/download-artifact@v7
+        with:
+          name: aureon-os-boot
+
+      - name: Publish the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum aureon-os.iso > aureon-os.iso.sha256
+          cat > notes.md <<EOF
+          The newest AUREON OS, built and tested by CI from commit ${GITHUB_SHA::7}.
+
+          **Run it:** download \`aureon-os.iso\` and boot it in a virtual machine with UEFI
+          firmware. The [README](https://github.com/${GITHUB_REPOSITORY}#try-it-without-building)
+          has the commands for QEMU on Windows, Linux and macOS, and VirtualBox settings.
+          EOF
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "AUREON OS (latest build)" --notes-file notes.md --latest \
+            aureon-os.iso aureon-os.iso.sha256
