@@ -107,6 +107,7 @@ KERNEL_SRCS := \
 	lib/net.c \
 	lib/dhcp.c \
 	lib/dns.c \
+	lib/http.c \
 	lib/ramfs.c \
 	lib/text_editor.c \
 	lib/string.c
@@ -154,6 +155,7 @@ UNIT_TEST_LINK_test_path := lib/path.c
 UNIT_TEST_LINK_test_net := lib/net.c
 UNIT_TEST_LINK_test_dhcp := lib/dhcp.c
 UNIT_TEST_LINK_test_dns := lib/dns.c
+UNIT_TEST_LINK_test_http := lib/http.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
