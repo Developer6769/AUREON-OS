@@ -39,7 +39,7 @@ struct fat_device {
 enum fat_result {
     FAT_OK = 0,
     FAT_IO_ERROR,      /* the device failed */
-    FAT_NOT_FAT,       /* mount: not a FAT32 filesystem */
+    FAT_NOT_FAT,       /* mount: not a FAT12, FAT16 or FAT32 filesystem */
     FAT_TOO_SMALL,     /* format: under FAT32's minimum (about 33 MiB) */
     FAT_NOT_FOUND,     /* no such file or directory */
     FAT_EXISTS,        /* already exists */
@@ -51,14 +51,20 @@ enum fat_result {
     FAT_CORRUPT,       /* a cluster chain points outside the disk */
 };
 
+/* The root of a FAT12 or FAT16 volume: a fixed area, not a cluster. */
+#define FAT_FIXED_ROOT 1u
+
 struct fat_fs {
     struct fat_device device;
     uint32_t sectors_per_cluster;
     uint32_t reserved_sectors;
     uint32_t fat_count;
-    uint32_t fat_sectors; /* per FAT */
-    uint32_t root_cluster;
-    uint64_t data_start; /* sector of cluster 2 */
+    uint32_t fat_sectors;  /* per FAT */
+    uint32_t root_cluster; /* FAT12/16: FAT_FIXED_ROOT, the root is not in a cluster */
+    uint32_t type;         /* 12, 16 or 32 */
+    uint64_t root_start;   /* FAT12/16: the root directory's first sector */
+    uint32_t root_entries; /* FAT12/16: how many entries it holds */
+    uint64_t data_start;   /* sector of cluster 2 */
     uint32_t cluster_count;
     uint32_t next_free; /* where the next search for a free cluster starts */
     char label[12];
@@ -116,5 +122,33 @@ uint32_t fat_cluster_bytes(const struct fat_fs *fs);
 
 /* A short description of a result, such as "no such file or directory". */
 const char *fat_result_name(enum fat_result result);
+
+/* ---- Checking (fsck) ---------------------------------------------------- */
+
+struct fat_check {
+    uint32_t files, directories;
+    uint32_t used_clusters;   /* reached from the root */
+    uint32_t lost_clusters;   /* marked used in the FAT, but reached from nothing */
+    uint32_t cross_links;     /* clusters two chains (or a loop) share */
+    uint32_t bad_chains;      /* chains that leave the disk or run into a free cluster */
+    uint32_t size_mismatches; /* files whose size and chain length disagree */
+    bool incomplete;          /* more directories than could be followed */
+};
+
+/* Called for each problem fat_check() finds: what, and the entry's name
+ * ("" for lost clusters). */
+typedef void (*fat_problem_fn)(void *context, const char *problem, const char *name);
+
+/* The bytes of memory fat_check() needs for `fs`. */
+size_t fat_check_memory(const struct fat_fs *fs);
+
+/*
+ * Check the filesystem: follow every directory from the root and every
+ * file's cluster chain, then look for clusters the FAT marks used that
+ * nothing reached. With `fix_lost`, those are freed. `memory` is
+ * fat_check_memory() bytes. `problem` may be NULL.
+ */
+enum fat_result fat_check(struct fat_fs *fs, void *memory, bool fix_lost, struct fat_check *report,
+                          fat_problem_fn problem, void *context);
 
 #endif /* AUREON_LIB_FAT_H */

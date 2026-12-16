@@ -318,6 +318,228 @@ static void test_input_image(const char *path)
     disk_sectors = DISK_SECTORS;
 }
 
+/*
+ * A FAT12 or FAT16 volume as other systems make them: a 1.44 MB floppy
+ * (FAT12: 224 root entries, 1-sector clusters) or 32 MiB (FAT16: 512 root
+ * entries, 4-sector clusters).
+ */
+static void make_small_fat(int type)
+{
+    const uint32_t sectors = type == 12 ? 2880 : 65536;
+    const uint32_t spc = type == 12 ? 1 : 4;
+    const uint32_t root_entries = type == 12 ? 224 : 512;
+    const uint32_t fat_sectors = type == 12 ? 9 : 64;
+    memset(disk, 0, (size_t)sectors * FAT_SECTOR_SIZE);
+    disk_sectors = sectors;
+    uint8_t *b = disk;
+    b[0] = 0xeb;
+    b[1] = 0x3c;
+    b[2] = 0x90;
+    memcpy(b + 3, "MSDOS5.0", 8);
+    b[11] = 0x00; /* 512 bytes a sector */
+    b[12] = 0x02;
+    b[13] = (uint8_t)spc;
+    b[14] = 1; /* reserved sectors */
+    b[16] = 2; /* FATs */
+    b[17] = (uint8_t)(root_entries & 0xff);
+    b[18] = (uint8_t)(root_entries >> 8);
+    b[19] = (uint8_t)(sectors & 0xff); /* 16-bit total: both fit */
+    b[20] = (uint8_t)(sectors >> 8);
+    if (sectors > 0xffff) {
+        b[19] = b[20] = 0;
+        b[32] = (uint8_t)sectors;
+        b[33] = (uint8_t)(sectors >> 8);
+        b[34] = (uint8_t)(sectors >> 16);
+    }
+    b[21] = 0xf8;
+    b[22] = (uint8_t)fat_sectors;
+    b[38] = 0x29;
+    memcpy(b + 43, type == 12 ? "FLOPPY     " : "SMALLDISK  ", 11);
+    memcpy(b + 54, type == 12 ? "FAT12   " : "FAT16   ", 8);
+    b[510] = 0x55;
+    b[511] = 0xaa;
+    for (uint32_t copy = 0; copy < 2; copy++) {
+        uint8_t *fat = disk + (1 + (size_t)copy * fat_sectors) * FAT_SECTOR_SIZE;
+        if (type == 12) {
+            fat[0] = 0xf8; /* entries 0 and 1: the media byte, then end */
+            fat[1] = 0xff;
+            fat[2] = 0xff;
+        } else {
+            fat[0] = 0xf8;
+            fat[1] = fat[2] = fat[3] = 0xff;
+        }
+    }
+}
+
+static void test_small_fat(int type)
+{
+    make_small_fat(type);
+    struct fat_fs fs;
+    struct fat_device d = device();
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    CHECK_EQ(fs.type, (uint32_t)type);
+    CHECK_EQ(strcmp(fs.label, type == 12 ? "FLOPPY" : "SMALLDISK"), 0);
+    uint32_t free_before;
+    CHECK_EQ(fat_free_clusters(&fs, &free_before), FAT_OK);
+    CHECK_EQ(free_before, type == 12 ? 2847u : 16343u);
+
+    /* Files in the fixed root, a directory, and a big file whose chain on
+     * FAT12 runs past cluster 341, where entries straddle FAT sectors. */
+    CHECK_EQ(fat_write(&fs, "hello.txt", "hi\n", 3, false), FAT_OK);
+    CHECK_EQ(fat_mkdir(&fs, "Some Directory"), FAT_OK);
+    static uint8_t big[300 * 1024];
+    for (size_t i = 0; i < sizeof big; i++) {
+        big[i] = (uint8_t)(i * 7 + i / 512);
+    }
+    CHECK_EQ(fat_write(&fs, "Some Directory/A long file name.bin", big, sizeof big, false), FAT_OK);
+    CHECK_EQ(fat_write(&fs, "Some Directory/A long file name.bin", "tail", 4, true), FAT_OK);
+
+    /* All of it again from a fresh mount. */
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    CHECK_EQ(file_is(&fs, "hello.txt", "hi\n", 3), true);
+    struct fat_stat st;
+    CHECK_EQ(fat_stat(&fs, "Some Directory/A long file name.bin", &st), FAT_OK);
+    CHECK_EQ(st.size, (uint32_t)sizeof big + 4);
+    static uint8_t back[300 * 1024 + 4];
+    CHECK_EQ(fat_read(&fs, "Some Directory/A long file name.bin", 0, back, sizeof back, &st.size),
+             FAT_OK);
+    CHECK_EQ(memcmp(back, big, sizeof big), 0);
+    CHECK_EQ(memcmp(back + sizeof big, "tail", 4), 0);
+    CHECK_EQ(fat_stat(&fs, "Some Directory/..", &st), FAT_OK);
+    CHECK_EQ(st.directory, true);
+    CHECK_EQ(file_is(&fs, "Some Directory/../hello.txt", "hi\n", 3), true);
+
+    /* The fixed root fills up: no growing it. */
+    enum fat_result r = FAT_OK;
+    uint32_t made = 0;
+    for (; made < 1000 && r == FAT_OK; made++) {
+        char name[16];
+        snprintf(name, sizeof name, "F%u.TXT", made);
+        r = fat_write(&fs, name, "x", 1, false);
+    }
+    CHECK_EQ(r, FAT_FULL);
+    /* Every root entry used, less the few hello.txt and the directory take. */
+    const uint32_t root_entries = type == 12 ? 224u : 512u;
+    CHECK_EQ(made - 1 > root_entries - 8 && made - 1 < root_entries, true);
+
+    /* Removing everything gives every cluster back. */
+    for (uint32_t i = 0; i + 1 < made; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "F%u.TXT", i);
+        CHECK_EQ(fat_remove(&fs, name), FAT_OK);
+    }
+    CHECK_EQ(fat_remove(&fs, "Some Directory/A long file name.bin"), FAT_OK);
+    CHECK_EQ(fat_remove(&fs, "Some Directory"), FAT_OK);
+    CHECK_EQ(fat_remove(&fs, "hello.txt"), FAT_OK);
+    uint32_t free_after;
+    CHECK_EQ(fat_free_clusters(&fs, &free_after), FAT_OK);
+    CHECK_EQ(free_after, free_before);
+    disk_sectors = DISK_SECTORS;
+}
+
+/* Set a FAT32 entry in both FAT copies, straight on the disk. */
+static void set_fat(const struct fat_fs *fs, uint32_t cluster, uint32_t value)
+{
+    for (uint32_t copy = 0; copy < fs->fat_count; copy++) {
+        uint8_t *p =
+            disk +
+            ((size_t)fs->reserved_sectors + (size_t)copy * fs->fat_sectors) * FAT_SECTOR_SIZE +
+            (size_t)cluster * 4;
+        p[0] = (uint8_t)value;
+        p[1] = (uint8_t)(value >> 8);
+        p[2] = (uint8_t)(value >> 16);
+        p[3] = (uint8_t)(value >> 24);
+    }
+}
+
+static int problems;
+static void count_problem(void *context, const char *problem, const char *name)
+{
+    (void)context;
+    (void)problem;
+    (void)name;
+    problems++;
+}
+
+/* Check, after mounting the disk afresh. */
+static struct fat_check check(struct fat_fs *fs, bool fix)
+{
+    struct fat_device d = device();
+    CHECK_EQ(fat_mount(fs, &d), FAT_OK);
+    void *memory = malloc(fat_check_memory(fs));
+    struct fat_check report;
+    problems = 0;
+    CHECK_EQ(fat_check(fs, memory, fix, &report, count_problem, NULL), FAT_OK);
+    free(memory);
+    return report;
+}
+
+static void test_check(void)
+{
+    memset(disk, 0, (size_t)DISK_SECTORS * FAT_SECTOR_SIZE);
+    struct fat_device d = device();
+    CHECK_EQ(fat_format(&d, "CHECK"), FAT_OK);
+    struct fat_fs fs;
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    /* Clusters in order: the root 2, a.txt 3, dir 4, b.bin from 5 on. */
+    const uint32_t cluster_bytes = fat_cluster_bytes(&fs);
+    static uint8_t b[8000];
+    memset(b, 'b', sizeof b);
+    CHECK_EQ(fat_write(&fs, "a.txt", "aaa", 3, false), FAT_OK);
+    CHECK_EQ(fat_mkdir(&fs, "dir"), FAT_OK);
+    CHECK_EQ(fat_write(&fs, "dir/b.bin", b, sizeof b, false), FAT_OK);
+    CHECK_EQ(fat_mkdir(&fs, "dir/sub"), FAT_OK);
+    CHECK_EQ(fat_write(&fs, "dir/sub/c.txt", "c", 1, false), FAT_OK);
+    CHECK_EQ(fat_write(&fs, "empty", "", 0, false), FAT_OK);
+    const uint32_t b_clusters = (uint32_t)((sizeof b + cluster_bytes - 1) / cluster_bytes);
+    CHECK_EQ(b_clusters > 2, true);
+
+    struct fat_check r = check(&fs, false);
+    CHECK_EQ(r.files, 4u);
+    CHECK_EQ(r.directories, 2u);
+    CHECK_EQ(r.used_clusters, 1u + 1u + 1u + b_clusters + 1u + 1u);
+    CHECK_EQ(r.lost_clusters + r.cross_links + r.bad_chains + r.size_mismatches, 0u);
+    CHECK_EQ(problems, 0);
+
+    /* A cluster marked used that no file has: lost; fixing frees it. */
+    set_fat(&fs, fs.cluster_count, 0x0fffffffu);
+    r = check(&fs, false);
+    CHECK_EQ(r.lost_clusters, 1u);
+    CHECK_EQ(problems, 1);
+    r = check(&fs, true);
+    CHECK_EQ(r.lost_clusters, 1u);
+    r = check(&fs, false);
+    CHECK_EQ(r.lost_clusters, 0u);
+
+    /* b.bin's chain cut after its first cluster: its size no longer fits,
+     * and the rest of its clusters are lost. */
+    set_fat(&fs, 5, 0x0fffffffu);
+    r = check(&fs, false);
+    CHECK_EQ(r.size_mismatches, 1u);
+    CHECK_EQ(r.lost_clusters, b_clusters - 1);
+    set_fat(&fs, 5, 6); /* mended */
+    r = check(&fs, false);
+    CHECK_EQ(r.size_mismatches + r.lost_clusters, 0u);
+
+    /* a.txt's chain run on into b.bin's: cross-linked. */
+    set_fat(&fs, 3, 6);
+    r = check(&fs, false);
+    CHECK_EQ(r.cross_links, 1u);
+    CHECK_EQ(r.size_mismatches, 1u); /* a.txt: 3 bytes, but several clusters */
+    set_fat(&fs, 3, 0x0fffffffu);
+
+    /* A chain into a free cluster, and one off the disk. */
+    set_fat(&fs, 5, fs.cluster_count + 1); /* a free cluster, the last */
+    r = check(&fs, false);
+    CHECK_EQ(r.bad_chains, 1u);
+    set_fat(&fs, 5, 0x0ffffff0u); /* past the last cluster */
+    r = check(&fs, false);
+    CHECK_EQ(r.bad_chains, 1u);
+    set_fat(&fs, 5, 6);
+    r = check(&fs, false);
+    CHECK_EQ(r.bad_chains + r.cross_links + r.lost_clusters + r.size_mismatches, 0u);
+}
+
 int main(void)
 {
     disk = calloc(DISK_SECTORS, FAT_SECTOR_SIZE);
@@ -327,6 +549,9 @@ int main(void)
     } else {
         test_format_and_files();
         test_full_and_errors();
+        test_small_fat(12);
+        test_small_fat(16);
+        test_check();
     }
     free(disk);
     UNIT_TEST_MAIN_END("fat");

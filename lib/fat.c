@@ -185,32 +185,95 @@ static uint64_t cluster_lba(const struct fat_fs *fs, uint32_t cluster)
     return fs->data_start + (uint64_t)(cluster - 2) * fs->sectors_per_cluster;
 }
 
-static enum fat_result get_entry(struct fat_fs *fs, uint32_t cluster, uint32_t *value)
+/* A byte of FAT copy `copy`, at `offset` bytes into it. */
+static enum fat_result fat_byte(struct fat_fs *fs, uint32_t copy, uint64_t offset, uint8_t **byte)
 {
-    const uint64_t offset = (uint64_t)cluster * 4;
-    const enum fat_result r = load(fs, fs->reserved_sectors + offset / FAT_SECTOR_SIZE);
+    const uint64_t lba =
+        fs->reserved_sectors + (uint64_t)copy * fs->fat_sectors + offset / FAT_SECTOR_SIZE;
+    const enum fat_result r = load(fs, lba);
     if (r == FAT_OK) {
-        *value = get32(fs->cache + offset % FAT_SECTOR_SIZE) & FAT_MASK;
+        *byte = fs->cache + offset % FAT_SECTOR_SIZE;
     }
     return r;
+}
+
+/* A cluster's FAT entry, as FAT32 would have it: ends of chains are
+ * FAT_EOC whatever the type. */
+static enum fat_result get_entry(struct fat_fs *fs, uint32_t cluster, uint32_t *value)
+{
+    uint8_t *p;
+    enum fat_result r;
+    if (fs->type == 32) {
+        const uint64_t offset = (uint64_t)cluster * 4;
+        r = fat_byte(fs, 0, offset, &p);
+        if (r == FAT_OK) {
+            *value = get32(p) & FAT_MASK;
+        }
+        return r;
+    }
+    if (fs->type == 16) {
+        r = fat_byte(fs, 0, (uint64_t)cluster * 2, &p);
+        if (r == FAT_OK) {
+            *value = get16(p);
+            *value = *value >= 0xfff8u ? FAT_EOC : *value;
+        }
+        return r;
+    }
+    /* FAT12: 12 bits at cluster * 1.5 bytes; the two bytes may lie in
+     * different sectors. */
+    const uint64_t offset = (uint64_t)cluster * 3 / 2;
+    uint32_t low, high;
+    r = fat_byte(fs, 0, offset, &p);
+    if (r != FAT_OK) {
+        return r;
+    }
+    low = *p;
+    r = fat_byte(fs, 0, offset + 1, &p);
+    if (r != FAT_OK) {
+        return r;
+    }
+    high = *p;
+    const uint32_t pair = low | high << 8;
+    *value = cluster & 1 ? pair >> 4 : pair & 0xfffu;
+    *value = *value >= 0xff8u ? FAT_EOC : *value;
+    return FAT_OK;
 }
 
 /* Set a cluster's entry in every copy of the FAT. */
 static enum fat_result set_entry(struct fat_fs *fs, uint32_t cluster, uint32_t value)
 {
-    const uint64_t offset = (uint64_t)cluster * 4;
     for (uint32_t i = 0; i < fs->fat_count; i++) {
-        const uint64_t lba =
-            fs->reserved_sectors + (uint64_t)i * fs->fat_sectors + offset / FAT_SECTOR_SIZE;
-        enum fat_result r = load(fs, lba);
-        if (r != FAT_OK) {
-            return r;
-        }
-        uint8_t *p = fs->cache + offset % FAT_SECTOR_SIZE;
-        put32(p, (get32(p) & ~FAT_MASK) | (value & FAT_MASK));
-        r = store(fs);
-        if (r != FAT_OK) {
-            return r;
+        uint8_t *p;
+        enum fat_result r;
+        if (fs->type == 32) {
+            r = fat_byte(fs, i, (uint64_t)cluster * 4, &p);
+            if (r != FAT_OK) {
+                return r;
+            }
+            put32(p, (get32(p) & ~FAT_MASK) | (value & FAT_MASK));
+            store(fs);
+        } else if (fs->type == 16) {
+            r = fat_byte(fs, i, (uint64_t)cluster * 2, &p);
+            if (r != FAT_OK) {
+                return r;
+            }
+            put16(p, value >= FAT_END ? 0xffffu : value);
+            store(fs);
+        } else {
+            const uint32_t v = value >= FAT_END ? 0xfffu : value & 0xfffu;
+            const uint64_t offset = (uint64_t)cluster * 3 / 2;
+            r = fat_byte(fs, i, offset, &p);
+            if (r != FAT_OK) {
+                return r;
+            }
+            *p = (uint8_t)(cluster & 1 ? (*p & 0x0fu) | (v << 4 & 0xf0u) : v & 0xffu);
+            store(fs);
+            r = fat_byte(fs, i, offset + 1, &p);
+            if (r != FAT_OK) {
+                return r;
+            }
+            *p = (uint8_t)(cluster & 1 ? v >> 4 : (*p & 0xf0u) | (v >> 8 & 0x0fu));
+            store(fs);
         }
     }
     return FAT_OK;
@@ -328,23 +391,33 @@ struct cursor {
     uint32_t index; /* entry within the cluster */
 };
 
-static uint32_t entries_per_cluster(const struct fat_fs *fs)
+/* Entries in a directory's cluster, or in a FAT12/16 root. */
+static uint32_t entries_per_cluster(const struct fat_fs *fs, uint32_t cluster)
 {
+    if (cluster == FAT_FIXED_ROOT) {
+        return fs->root_entries;
+    }
     return fs->sectors_per_cluster * (FAT_SECTOR_SIZE / ENTRY_SIZE);
 }
 
 static struct slot cursor_slot(const struct fat_fs *fs, const struct cursor *c)
 {
     const uint32_t per_sector = FAT_SECTOR_SIZE / ENTRY_SIZE;
-    return (struct slot){cluster_lba(fs, c->cluster) + c->index / per_sector,
-                         (c->index % per_sector) * ENTRY_SIZE};
+    const uint64_t first =
+        c->cluster == FAT_FIXED_ROOT ? fs->root_start : cluster_lba(fs, c->cluster);
+    return (struct slot){first + c->index / per_sector, (c->index % per_sector) * ENTRY_SIZE};
 }
 
-/* Step to the next entry; *end at the end of the chain. */
+/* Step to the next entry; *end at the end of the chain (or of a fixed
+ * root). */
 static enum fat_result advance(struct fat_fs *fs, struct cursor *c, bool *end)
 {
     *end = false;
-    if (++c->index < entries_per_cluster(fs)) {
+    if (++c->index < entries_per_cluster(fs, c->cluster)) {
+        return FAT_OK;
+    }
+    if (c->cluster == FAT_FIXED_ROOT) {
+        *end = true;
         return FAT_OK;
     }
     uint32_t next;
@@ -818,6 +891,9 @@ static enum fat_result find_free_slots(struct fat_fs *fs, uint32_t directory, si
             return r;
         }
         if (end) {
+            if (current == FAT_FIXED_ROOT) {
+                return FAT_FULL; /* a FAT12/16 root cannot grow */
+            }
             uint32_t added;
             r = alloc_cluster(fs, current, true, &added);
             if (r != FAT_OK) {
@@ -1057,29 +1133,42 @@ enum fat_result fat_mount(struct fat_fs *fs, const struct fat_device *device)
     fs->sectors_per_cluster = spc;
     fs->reserved_sectors = get16(b + 14);
     fs->fat_count = b[16];
-    fs->fat_sectors = get32(b + 36);
-    fs->root_cluster = get32(b + 44);
+    fs->root_entries = get16(b + 17);
+    /* FAT12/16 give the FAT's size in 16 bits, FAT32 in 32. */
+    fs->fat_sectors = get16(b + 22) != 0 ? get16(b + 22) : get32(b + 36);
     if (b[510] != 0x55 || b[511] != 0xaa || get16(b + 11) != FAT_SECTOR_SIZE || spc == 0 ||
         (spc & (spc - 1)) != 0 || fs->reserved_sectors == 0 || fs->fat_count == 0 ||
-        get16(b + 17) != 0 || get16(b + 22) != 0 || fs->fat_sectors == 0 ||
-        total > device->sectors) {
+        fs->fat_sectors == 0 || total > device->sectors) {
         return FAT_NOT_FAT;
     }
-    fs->data_start = fs->reserved_sectors + (uint64_t)fs->fat_count * fs->fat_sectors;
+    fs->root_start = fs->reserved_sectors + (uint64_t)fs->fat_count * fs->fat_sectors;
+    const uint64_t root_sectors =
+        ((uint64_t)fs->root_entries * ENTRY_SIZE + FAT_SECTOR_SIZE - 1) / FAT_SECTOR_SIZE;
+    fs->data_start = fs->root_start + root_sectors;
     if (fs->data_start >= total) {
         return FAT_NOT_FAT;
     }
     fs->cluster_count = (uint32_t)((total - fs->data_start) / spc);
+    /* The type follows from the number of clusters (Microsoft's rule). */
+    fs->type = fs->cluster_count < 4085 ? 12 : fs->cluster_count < MIN_CLUSTERS ? 16 : 32;
+    if ((fs->type == 32) != (fs->root_entries == 0)) {
+        return FAT_NOT_FAT; /* FAT32 has no fixed root; the others must */
+    }
     /* Also no more clusters than the FAT has entries for. */
-    const uint64_t entries = (uint64_t)fs->fat_sectors * (FAT_SECTOR_SIZE / 4);
+    const uint64_t fat_bytes = (uint64_t)fs->fat_sectors * FAT_SECTOR_SIZE;
+    const uint64_t entries = fs->type == 32   ? fat_bytes / 4
+                             : fs->type == 16 ? fat_bytes / 2
+                                              : fat_bytes * 2 / 3;
     if (fs->cluster_count + 2 > entries) {
         fs->cluster_count = (uint32_t)(entries - 2);
     }
-    if (fs->cluster_count < MIN_CLUSTERS || !valid_cluster(fs, fs->root_cluster)) {
+    fs->root_cluster = fs->type == 32 ? get32(b + 44) : FAT_FIXED_ROOT;
+    if (fs->type == 32 && !valid_cluster(fs, fs->root_cluster)) {
         return FAT_NOT_FAT;
     }
+    const size_t label_at = fs->type == 32 ? 71 : 43;
     for (int i = 0; i < 11; i++) {
-        fs->label[i] = (char)b[71 + i];
+        fs->label[i] = (char)b[label_at + (size_t)i];
     }
     int end = 11;
     while (end > 0 && fs->label[end - 1] == ' ') {
@@ -1411,6 +1500,162 @@ enum fat_result fat_free_clusters(struct fat_fs *fs, uint32_t *free_clusters)
     return FAT_OK;
 }
 
+/* ---- Checking ------------------------------------------------------------ */
+
+#define CHECK_QUEUE 1024 /* directories waiting to be read */
+
+struct checker {
+    struct fat_fs *fs;
+    uint8_t *seen; /* a bit for each cluster */
+    uint32_t *queue;
+    size_t queued, done;
+    struct fat_check *report;
+    fat_problem_fn problem;
+    void *context;
+};
+
+size_t fat_check_memory(const struct fat_fs *fs)
+{
+    const size_t bitmap = ((size_t)fs->cluster_count + 2 + 7) / 8;
+    return (bitmap + 3) / 4 * 4 + CHECK_QUEUE * sizeof(uint32_t);
+}
+
+static void tell(struct checker *k, const char *problem, const char *name)
+{
+    if (k->problem != NULL) {
+        k->problem(k->context, problem, name);
+    }
+}
+
+static bool seen(const struct checker *k, uint32_t cluster)
+{
+    return (k->seen[cluster / 8] >> (cluster % 8) & 1) != 0;
+}
+
+/*
+ * Mark a chain's clusters. Returns its length in clusters, or 0 if it is
+ * broken (and reported): a cluster outside the disk or free, or one some
+ * chain already has.
+ */
+static uint32_t mark_chain(struct checker *k, uint32_t cluster, const char *name)
+{
+    struct fat_fs *fs = k->fs;
+    uint32_t length = 0;
+    for (;;) {
+        if (!valid_cluster(fs, cluster)) {
+            k->report->bad_chains++;
+            tell(k, "its cluster chain leaves the disk", name);
+            return 0;
+        }
+        if (seen(k, cluster)) {
+            k->report->cross_links++;
+            tell(k, "shares clusters with another chain (cross-linked)", name);
+            return 0;
+        }
+        k->seen[cluster / 8] |= (uint8_t)(1u << (cluster % 8));
+        k->report->used_clusters++;
+        length++;
+        uint32_t value;
+        if (get_entry(fs, cluster, &value) != FAT_OK) {
+            return 0;
+        }
+        if (value >= FAT_END) {
+            return length;
+        }
+        if (value == 0) {
+            k->report->bad_chains++;
+            tell(k, "its cluster chain runs into a free cluster", name);
+            return 0;
+        }
+        cluster = value;
+    }
+}
+
+static bool check_entry(struct found *found, void *context)
+{
+    struct checker *k = context;
+    const uint32_t cluster_bytes = fat_cluster_bytes(k->fs);
+    if ((found->attributes & ATTR_DIRECTORY) != 0) {
+        k->report->directories++;
+        if (found->cluster == 0) {
+            k->report->bad_chains++;
+            tell(k, "a directory without clusters", found->name);
+            return false;
+        }
+        if (mark_chain(k, found->cluster, found->name) == 0) {
+            return false;
+        }
+        if (k->queued - k->done < CHECK_QUEUE) {
+            k->queue[k->queued++ % CHECK_QUEUE] = found->cluster;
+        } else {
+            k->report->incomplete = true;
+        }
+        return false;
+    }
+    k->report->files++;
+    const uint32_t needed = (uint32_t)(((uint64_t)found->size + cluster_bytes - 1) / cluster_bytes);
+    if (found->cluster == 0) {
+        if (found->size != 0) {
+            k->report->size_mismatches++;
+            tell(k, "has a size but no clusters", found->name);
+        }
+        return false;
+    }
+    const uint32_t length = mark_chain(k, found->cluster, found->name);
+    if (length != 0 && length != needed) {
+        k->report->size_mismatches++;
+        tell(k, "its size does not match its cluster chain", found->name);
+    }
+    return false;
+}
+
+enum fat_result fat_check(struct fat_fs *fs, void *memory, bool fix_lost, struct fat_check *report,
+                          fat_problem_fn problem, void *context)
+{
+    *report = (struct fat_check){0};
+    const size_t bitmap = ((size_t)fs->cluster_count + 2 + 7) / 8;
+    struct checker k = {
+        fs,      memory, (uint32_t *)(void *)((uint8_t *)memory + (bitmap + 3) / 4 * 4),
+        0,       0,      report,
+        problem, context};
+    fill(k.seen, 0, bitmap);
+    if (fs->root_cluster != FAT_FIXED_ROOT && mark_chain(&k, fs->root_cluster, "/") == 0) {
+        return FAT_CORRUPT; /* without the root there is nothing to follow */
+    }
+    k.queue[k.queued++] = fs->root_cluster;
+    while (k.done < k.queued) {
+        const uint32_t directory = k.queue[k.done++ % CHECK_QUEUE];
+        bool stopped;
+        const enum fat_result r = scan(fs, directory, check_entry, &k, &stopped);
+        if (r == FAT_CORRUPT) {
+            report->bad_chains++;
+            tell(&k, "a directory's cluster chain is broken", "");
+        } else if (r != FAT_OK) {
+            return r;
+        }
+    }
+    for (uint32_t c = 2; c < fs->cluster_count + 2; c++) {
+        uint32_t value;
+        enum fat_result r = get_entry(fs, c, &value);
+        if (r != FAT_OK) {
+            return r;
+        }
+        if (value != 0 && !seen(&k, c)) {
+            report->lost_clusters++;
+            if (fix_lost) {
+                r = set_entry(fs, c, 0);
+                if (r != FAT_OK) {
+                    return r;
+                }
+            }
+        }
+    }
+    if (report->lost_clusters != 0) {
+        tell(&k, fix_lost ? "lost clusters freed" : "lost clusters (in use, but in no file)", "");
+    }
+    return flush(fs);
+}
+
 const char *fat_result_name(enum fat_result result)
 {
     switch (result) {
@@ -1419,7 +1664,7 @@ const char *fat_result_name(enum fat_result result)
     case FAT_IO_ERROR:
         return "disk error";
     case FAT_NOT_FAT:
-        return "not a FAT32 filesystem";
+        return "not a FAT filesystem";
     case FAT_TOO_SMALL:
         return "disk too small for FAT32";
     case FAT_NOT_FOUND:
