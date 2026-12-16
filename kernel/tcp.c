@@ -1,0 +1,398 @@
+/*
+ * kernel/tcp.c - TCP client connections. See tcp.h.
+ *
+ * Every function here takes the network stack's lock; tcp_input() is
+ * called by kernel/net.c with it held.
+ */
+#include "kernel/tcp.h"
+
+#include "drivers/net/e1000.h"
+#include "drivers/timer/pit.h"
+#include "kernel/net.h"
+#include "kernel/net_internal.h"
+#include "lib/net.h"
+#include "mm/kheap.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define BUFFER_SIZE    65536u
+#define OUR_MSS        (E1000_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_TCP_HEADER)
+#define RETRANSMIT_MS  500
+#define CONNECT_RESEND 1000
+#define FIRST_PORT     40000
+#define LAST_PORT      60999
+
+enum state {
+    FREE,
+    SYN_SENT,
+    ESTABLISHED,
+    CLOSED, /* reset, or we have sent FIN: nothing more to send */
+};
+
+struct connection {
+    enum state state;
+    net_ip remote;
+    uint16_t remote_port, local_port;
+    uint8_t remote_mac[6];
+    uint32_t send_unacked; /* the oldest sequence number not yet acknowledged */
+    uint32_t send_next;
+    uint32_t receive_next;
+    uint16_t peer_mss;
+    uint8_t *buffer; /* received data: a ring of BUFFER_SIZE bytes */
+    size_t head, count;
+    bool fin_received, reset;
+};
+
+static struct connection connections[TCP_CONNECTIONS];
+static uint16_t next_port = FIRST_PORT;
+
+/* Sequence number comparisons, modulo 2^32. */
+static bool seq_before(uint32_t a, uint32_t b)
+{
+    return (int32_t)(a - b) < 0;
+}
+
+static bool seq_after_or_equal(uint32_t a, uint32_t b)
+{
+    return !seq_before(a, b);
+}
+
+static uint16_t window(const struct connection *c)
+{
+    const size_t free = BUFFER_SIZE - c->count;
+    return (uint16_t)(free > 0xffff ? 0xffff : free);
+}
+
+/* Send a segment with `payload_size` bytes already in place in `frame`. */
+static bool send_segment(uint8_t *frame, struct connection *c, uint8_t flags, uint32_t sequence,
+                         size_t payload_size)
+{
+    uint8_t *tcp = frame + NET_ETH_HEADER + NET_IP_HEADER;
+    const struct net_tcp segment = {
+        .source_port = c->local_port,
+        .destination_port = c->remote_port,
+        .sequence = sequence,
+        .acknowledgment = (flags & NET_TCP_ACK) != 0 ? c->receive_next : 0,
+        .flags = flags,
+        .window = window(c),
+    };
+    const size_t n = net_tcp_build(tcp, E1000_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER,
+                                   net_address(), c->remote, &segment, OUR_MSS, payload_size);
+    return n != 0 && net_send_ip_frame(frame, c->remote_mac, c->remote, NET_PROTO_TCP, n);
+}
+
+/* An acknowledgment of everything received so far (while handling input). */
+static void send_ack(struct connection *c)
+{
+    send_segment(net_frame_reply(), c, NET_TCP_ACK, c->send_next, 0);
+}
+
+/* Answer a segment for no connection with a reset (RFC 793, "CLOSED"). */
+static void send_reset(const uint8_t mac[6], const struct net_ip_packet *ip,
+                       const struct net_tcp *in)
+{
+    if ((in->flags & NET_TCP_RST) != 0) {
+        return;
+    }
+    struct connection c = {.remote = ip->source,
+                           .remote_port = in->source_port,
+                           .local_port = in->destination_port,
+                           .count = BUFFER_SIZE};
+    for (int i = 0; i < 6; i++) {
+        c.remote_mac[i] = mac[i];
+    }
+    if ((in->flags & NET_TCP_ACK) != 0) {
+        send_segment(net_frame_reply(), &c, NET_TCP_RST, in->acknowledgment, 0);
+    } else {
+        const uint32_t length = (uint32_t)in->payload_size + ((in->flags & NET_TCP_SYN) != 0) +
+                                ((in->flags & NET_TCP_FIN) != 0);
+        c.receive_next = in->sequence + length;
+        send_segment(net_frame_reply(), &c, NET_TCP_RST | NET_TCP_ACK, 0, 0);
+    }
+}
+
+void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
+{
+    struct net_tcp in;
+    if (!net_tcp_parse(ip->payload, ip->payload_size, ip->source, ip->destination, &in)) {
+        return;
+    }
+    struct connection *c = NULL;
+    for (int i = 0; i < TCP_CONNECTIONS; i++) {
+        struct connection *k = &connections[i];
+        if (k->state != FREE && k->remote == ip->source && k->remote_port == in.source_port &&
+            k->local_port == in.destination_port) {
+            c = k;
+        }
+    }
+    if (c == NULL) {
+        send_reset(source_mac, ip, &in);
+        return;
+    }
+    if ((in.flags & NET_TCP_RST) != 0) {
+        /* Believe it only if it is in our window (or answers our SYN). */
+        if (c->state == SYN_SENT
+                ? (in.flags & NET_TCP_ACK) != 0 && in.acknowledgment == c->send_next
+                : in.sequence == c->receive_next) {
+            c->reset = true;
+            c->state = CLOSED;
+        }
+        return;
+    }
+    if (c->state == SYN_SENT) {
+        if ((in.flags & (NET_TCP_SYN | NET_TCP_ACK)) == (NET_TCP_SYN | NET_TCP_ACK) &&
+            in.acknowledgment == c->send_next) {
+            c->receive_next = in.sequence + 1;
+            c->send_unacked = in.acknowledgment;
+            c->peer_mss = in.mss != 0 ? in.mss : 536;
+            c->state = ESTABLISHED;
+            send_ack(c);
+        }
+        return;
+    }
+    if ((in.flags & NET_TCP_ACK) != 0 && seq_before(c->send_unacked, in.acknowledgment) &&
+        seq_after_or_equal(c->send_next, in.acknowledgment)) {
+        c->send_unacked = in.acknowledgment;
+    }
+    bool acknowledge = in.payload_size > 0 || (in.flags & (NET_TCP_FIN | NET_TCP_SYN)) != 0;
+    if (in.sequence == c->receive_next && !c->fin_received) {
+        /* In order: keep what fits; the peer resends the rest. */
+        size_t take = in.payload_size;
+        if (take > BUFFER_SIZE - c->count) {
+            take = BUFFER_SIZE - c->count;
+        }
+        for (size_t i = 0; i < take; i++) {
+            c->buffer[(c->head + c->count + i) % BUFFER_SIZE] = in.payload[i];
+        }
+        c->count += take;
+        c->receive_next += (uint32_t)take;
+        if ((in.flags & NET_TCP_FIN) != 0 && take == in.payload_size) {
+            c->receive_next++;
+            c->fin_received = true;
+        }
+    }
+    if (acknowledge) {
+        send_ack(c);
+    }
+}
+
+/* Wait until `done` holds for `c`, up to `until`; false on timeout. */
+static bool wait_until(struct connection *c, bool (*done)(const struct connection *),
+                       uint64_t until)
+{
+    for (;;) {
+        net_poll_locked();
+        if (done(c)) {
+            return true;
+        }
+        if (net_now_ms() >= until) {
+            return false;
+        }
+        net_wait_locked();
+    }
+}
+
+static bool connected_or_reset(const struct connection *c)
+{
+    return c->state != SYN_SENT;
+}
+
+static bool all_acknowledged(const struct connection *c)
+{
+    return c->send_unacked == c->send_next || c->reset;
+}
+
+static bool readable(const struct connection *c)
+{
+    return c->count > 0 || c->fin_received || c->reset;
+}
+
+static void release(struct connection *c)
+{
+    if (c->buffer != NULL) {
+        kfree(c->buffer);
+    }
+    *c = (struct connection){.state = FREE};
+}
+
+static struct connection *get(int connection)
+{
+    if (connection < 0 || connection >= TCP_CONNECTIONS || connections[connection].state == FREE) {
+        return NULL;
+    }
+    return &connections[connection];
+}
+
+int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms)
+{
+    uint8_t mac[6];
+    struct net_config config;
+    if (!net_info(mac, &config) || config.address == 0) {
+        return TCP_NO_NETWORK;
+    }
+    net_lock();
+    int slot = -1;
+    for (int i = 0; i < TCP_CONNECTIONS && slot < 0; i++) {
+        if (connections[i].state == FREE) {
+            slot = i;
+        }
+    }
+    uint8_t *buffer = slot >= 0 ? kmalloc(BUFFER_SIZE) : NULL;
+    if (buffer == NULL) {
+        net_unlock();
+        return TCP_NO_RESOURCES;
+    }
+    struct connection *c = &connections[slot];
+    *c =
+        (struct connection){.state = SYN_SENT, .remote = ip, .remote_port = port, .buffer = buffer};
+    c->local_port = next_port;
+    next_port = next_port == LAST_PORT ? FIRST_PORT : (uint16_t)(next_port + 1);
+    if (!net_next_hop_locked(ip, c->remote_mac)) {
+        release(c);
+        net_unlock();
+        return TCP_NO_ROUTE;
+    }
+    const uint32_t initial =
+        (uint32_t)(pit_ticks() * 2654435761u) ^ ((uint32_t)c->local_port << 16);
+    c->send_unacked = initial;
+    c->send_next = initial + 1; /* the SYN */
+    const uint64_t until = net_now_ms() + timeout_ms;
+    int result = TCP_TIMEOUT;
+    while (net_now_ms() < until) {
+        send_segment(net_frame_out(), c, NET_TCP_SYN, initial, 0);
+        const uint64_t resend = net_now_ms() + CONNECT_RESEND;
+        if (wait_until(c, connected_or_reset, resend < until ? resend : until)) {
+            result = c->reset ? TCP_RESET : slot;
+            break;
+        }
+    }
+    if (result < 0) {
+        release(c);
+    }
+    net_unlock();
+    return result;
+}
+
+int tcp_send(int connection, const void *data, size_t size, uint64_t timeout_ms)
+{
+    net_lock();
+    struct connection *c = get(connection);
+    if (c == NULL || c->state != ESTABLISHED) {
+        const int error = c != NULL && c->reset ? TCP_RESET : TCP_CLOSED;
+        net_unlock();
+        return error;
+    }
+    const uint8_t *bytes = data;
+    size_t sent = 0;
+    int result = TCP_OK;
+    while (sent < size && result == TCP_OK) {
+        size_t n = size - sent;
+        if (n > c->peer_mss) {
+            n = c->peer_mss;
+        }
+        if (n > OUR_MSS) {
+            n = OUR_MSS;
+        }
+        const uint32_t sequence = c->send_next;
+        c->send_next += (uint32_t)n;
+        const uint64_t until = net_now_ms() + timeout_ms;
+        bool acknowledged = false;
+        while (!acknowledged && net_now_ms() < until) {
+            uint8_t *payload = net_frame_out() + NET_ETH_HEADER + NET_IP_HEADER + NET_TCP_HEADER;
+            for (size_t i = 0; i < n; i++) {
+                payload[i] = bytes[sent + i];
+            }
+            send_segment(net_frame_out(), c, NET_TCP_ACK | NET_TCP_PSH, sequence, n);
+            const uint64_t resend = net_now_ms() + RETRANSMIT_MS;
+            acknowledged = wait_until(c, all_acknowledged, resend < until ? resend : until);
+        }
+        if (c->reset) {
+            result = TCP_RESET;
+        } else if (!acknowledged) {
+            result = TCP_TIMEOUT;
+        }
+        sent += n;
+    }
+    net_unlock();
+    return result;
+}
+
+long tcp_receive(int connection, void *buffer, size_t size, uint64_t timeout_ms)
+{
+    net_lock();
+    struct connection *c = get(connection);
+    if (c == NULL) {
+        net_unlock();
+        return TCP_CLOSED;
+    }
+    if (!wait_until(c, readable, net_now_ms() + timeout_ms)) {
+        net_unlock();
+        return TCP_TIMEOUT;
+    }
+    if (c->count == 0) {
+        const long result = c->reset ? TCP_RESET : 0;
+        net_unlock();
+        return result;
+    }
+    const bool window_was_small = window(c) < OUR_MSS;
+    size_t n = c->count < size ? c->count : size;
+    uint8_t *out = buffer;
+    for (size_t i = 0; i < n; i++) {
+        out[i] = c->buffer[(c->head + i) % BUFFER_SIZE];
+    }
+    c->head = (c->head + n) % BUFFER_SIZE;
+    c->count -= n;
+    /* Tell a peer that had to stop that there is room again. */
+    if (window_was_small && window(c) >= OUR_MSS && c->state == ESTABLISHED) {
+        send_segment(net_frame_out(), c, NET_TCP_ACK, c->send_next, 0);
+    }
+    net_unlock();
+    return (long)n;
+}
+
+void tcp_close(int connection)
+{
+    net_lock();
+    struct connection *c = get(connection);
+    if (c == NULL) {
+        net_unlock();
+        return;
+    }
+    if (c->state == ESTABLISHED) {
+        const uint32_t sequence = c->send_next;
+        c->send_next++;
+        c->state = CLOSED;
+        const uint64_t until = net_now_ms() + 2000;
+        bool acknowledged = false;
+        while (!acknowledged && net_now_ms() < until) {
+            send_segment(net_frame_out(), c, NET_TCP_FIN | NET_TCP_ACK, sequence, 0);
+            const uint64_t resend = net_now_ms() + RETRANSMIT_MS;
+            acknowledged = wait_until(c, all_acknowledged, resend < until ? resend : until);
+        }
+    }
+    release(c);
+    net_unlock();
+}
+
+const char *tcp_error_name(int error)
+{
+    switch (error) {
+    case TCP_OK:
+        return "no error";
+    case TCP_TIMEOUT:
+        return "timed out";
+    case TCP_RESET:
+        return "connection refused or reset";
+    case TCP_NO_ROUTE:
+        return "no route to the host";
+    case TCP_NO_RESOURCES:
+        return "too many connections";
+    case TCP_NO_NETWORK:
+        return "no network";
+    case TCP_CLOSED:
+        return "connection closed";
+    }
+    return "unknown error";
+}

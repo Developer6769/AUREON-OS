@@ -41,7 +41,8 @@
 #define MCR_LOOPBACK 0x10
 
 /* Line status: transmit holding register empty (ready to accept a byte). */
-#define LSR_TX_EMPTY 0x20
+#define LSR_DATA_READY 0x01
+#define LSR_TX_EMPTY   0x20
 
 /*
  * The UART divides a 1.8432 MHz clock by 16, giving 115200 baud at divisor 1.
@@ -121,6 +122,15 @@ static void uart_transmit(uint8_t byte)
         }
     }
     /* Timed out: drop the byte rather than hang. Nothing to report it to yet. */
+}
+
+bool uart16550_read(char *c)
+{
+    if (!uart_ready || (uart_read_reg(REG_LINE_STATUS) & LSR_DATA_READY) == 0) {
+        return false;
+    }
+    *c = (char)uart_read_reg(REG_DATA);
+    return true;
 }
 
 void uart16550_putc(char c)

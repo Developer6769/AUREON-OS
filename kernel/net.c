@@ -7,6 +7,7 @@
 #include "drivers/net/e1000.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
+#include "kernel/net_internal.h"
 #include "kernel/sched.h"
 #include "lib/dhcp.h"
 #include "lib/dns.h"
@@ -56,6 +57,9 @@ static struct {
 
 static uint8_t frame_in[E1000_FRAME_MAX];
 static uint8_t frame_out[E1000_FRAME_MAX];
+/* For what is sent while frames are handled (replies, ACKs), so that a
+ * frame being put together in frame_out is left alone. */
+static uint8_t frame_reply[E1000_FRAME_MAX];
 
 /* ---- Taking turns -------------------------------------------------------- */
 
@@ -133,9 +137,10 @@ static void send_arp(uint16_t operation, const uint8_t eth_to[6], const uint8_t 
         .operation = operation, .sender_ip = config.address, .target_ip = target_ip};
     copy_mac(arp.sender_mac, our_mac);
     copy_mac(arp.target_mac, target_mac);
-    size_t n = net_eth_build(frame_out, sizeof frame_out, eth_to, our_mac, NET_ETHERTYPE_ARP);
-    n += net_arp_build(frame_out + n, sizeof frame_out - n, &arp);
-    e1000_send(frame_out, n);
+    uint8_t frame[NET_ETH_HEADER + NET_ARP_SIZE];
+    size_t n = net_eth_build(frame, sizeof frame, eth_to, our_mac, NET_ETHERTYPE_ARP);
+    n += net_arp_build(frame + n, sizeof frame - n, &arp);
+    e1000_send(frame, n);
 }
 
 static void handle_frame(const uint8_t *frame, size_t size);
@@ -182,6 +187,15 @@ static bool next_hop_mac(net_ip ip, uint8_t mac[6])
     return false;
 }
 
+bool net_send_ip_frame(uint8_t *frame, const uint8_t mac[6], net_ip destination, uint8_t protocol,
+                       size_t payload_size)
+{
+    net_eth_build(frame, E1000_FRAME_MAX, mac, our_mac, NET_ETHERTYPE_IP);
+    net_ip_build(frame + NET_ETH_HEADER, E1000_FRAME_MAX - NET_ETH_HEADER, protocol, config.address,
+                 destination, next_ip_id++, payload_size);
+    return e1000_send(frame, NET_ETH_HEADER + NET_IP_HEADER + payload_size);
+}
+
 /* Send the `payload_size` bytes at frame_out[NET_ETH_HEADER +
  * NET_IP_HEADER ...] as an IPv4 packet. The lock is held. */
 static bool send_ip(net_ip destination, uint8_t protocol, size_t payload_size)
@@ -190,10 +204,7 @@ static bool send_ip(net_ip destination, uint8_t protocol, size_t payload_size)
     if (!next_hop_mac(destination, mac)) {
         return false;
     }
-    net_eth_build(frame_out, sizeof frame_out, mac, our_mac, NET_ETHERTYPE_IP);
-    net_ip_build(frame_out + NET_ETH_HEADER, sizeof frame_out - NET_ETH_HEADER, protocol,
-                 config.address, destination, next_ip_id++, payload_size);
-    return e1000_send(frame_out, NET_ETH_HEADER + NET_IP_HEADER + payload_size);
+    return net_send_ip_frame(frame_out, mac, destination, protocol, payload_size);
 }
 
 /* ---- Receiving ----------------------------------------------------------- */
@@ -213,7 +224,7 @@ static void handle_arp(const struct net_eth *eth)
     }
 }
 
-static void handle_icmp(const struct net_ip_packet *ip)
+static void handle_icmp(const struct net_eth *eth, const struct net_ip_packet *ip)
 {
     struct net_icmp_echo echo;
     if (!net_icmp_echo_parse(ip->payload, ip->payload_size, &echo)) {
@@ -227,13 +238,13 @@ static void handle_icmp(const struct net_ip_packet *ip)
         }
         return;
     }
-    /* Someone pings us: answer with the same data. */
-    uint8_t *icmp = frame_out + NET_ETH_HEADER + NET_IP_HEADER;
-    const size_t room = sizeof frame_out - NET_ETH_HEADER - NET_IP_HEADER;
+    /* Someone pings us: answer with the same data, to where it came from. */
+    uint8_t *icmp = frame_reply + NET_ETH_HEADER + NET_IP_HEADER;
+    const size_t room = sizeof frame_reply - NET_ETH_HEADER - NET_IP_HEADER;
     const size_t n = net_icmp_echo_build(icmp, room, NET_ICMP_ECHO_REPLY, echo.id, echo.sequence,
                                          echo.data, echo.data_size);
     if (n != 0) {
-        send_ip(ip->source, NET_PROTO_ICMP, n);
+        net_send_ip_frame(frame_reply, eth->source, ip->source, NET_PROTO_ICMP, n);
     }
 }
 
@@ -277,10 +288,61 @@ static void handle_frame(const uint8_t *frame, size_t size)
         return;
     }
     if (ip.protocol == NET_PROTO_ICMP) {
-        handle_icmp(&ip);
+        handle_icmp(&eth, &ip);
     } else if (ip.protocol == NET_PROTO_UDP) {
         handle_udp(&ip);
+    } else if (ip.protocol == NET_PROTO_TCP && config.address != 0) {
+        tcp_input(eth.source, &ip);
     }
+}
+
+/* ---- For kernel/tcp.c (net_internal.h) ------------------------------------------ */
+
+void net_lock(void)
+{
+    lock();
+}
+
+void net_unlock(void)
+{
+    unlock();
+}
+
+void net_poll_locked(void)
+{
+    poll_locked();
+}
+
+void net_wait_locked(void)
+{
+    unlock();
+    pause_briefly();
+    lock();
+}
+
+uint64_t net_now_ms(void)
+{
+    return now_ms();
+}
+
+net_ip net_address(void)
+{
+    return config.address;
+}
+
+bool net_next_hop_locked(net_ip ip, uint8_t mac[6])
+{
+    return next_hop_mac(ip, mac);
+}
+
+uint8_t *net_frame_out(void)
+{
+    return frame_out;
+}
+
+uint8_t *net_frame_reply(void)
+{
+    return frame_reply;
 }
 
 /* ---- The interface ---------------------------------------------------- */
