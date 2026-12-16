@@ -243,6 +243,7 @@ COMMANDS = [
     ("cat", "file ...", "print files"),
     ("write", "file text", "replace a file's text"),
     ("append", "file text", "add a line to a file"),
+    ("cp", "from to", "copy a file"),
     ("edit", "file", "edit a file on the full screen"),
     ("rm", "path ...", "remove files and empty directories"),
     ("ps", "", "list the threads"),
@@ -250,6 +251,9 @@ COMMANDS = [
     ("sleep", "seconds", "wait (with & : in the background)"),
     ("primes", "limit", "count primes, to keep the CPU busy"),
     ("disk", "", "the SATA disk, if there is one"),
+    ("mount", "", "mount the disk's FAT32 at /disk"),
+    ("format", "disk [label]", "erase the disk: new FAT32"),
+    ("df", "", "space used and free"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
     ("reboot", "", "restart the computer"),
@@ -421,6 +425,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("ls") + ("ret",), [
         lit(f"{PROMPT}ls"),
         lit("bin/"),
+        lit("disk/"),
         lit("home/"),
         file_entry("readme.txt", sum(len(line) + 1 for line in README)),
         lit("tmp/"),
@@ -515,6 +520,45 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("disk") + ("ret",), [
         lit(f"{PROMPT}disk"),
         lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB')]),
+    # The disk: format it, then the same commands work on it.
+    (keys_for("format") + ("ret",), [
+        lit(f"{PROMPT}format"),
+        lit("format: this erases the whole disk; type 'format disk' to go ahead")]),
+    (keys_for("format disk") + ("ret",), [
+        lit(f"{PROMPT}format disk"),
+        lit("formatting the disk as FAT32..."),
+        r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free']),
+    (keys_for("cp readme.txt /disk") + ("ret",), [lit(f"{PROMPT}cp readme.txt /disk")]),
+    (keys_for('mkdir "/disk/My Projects"') + ("ret",), [
+        lit(f'{PROMPT}mkdir "/disk/My Projects"')]),
+    (keys_for('cd "/disk/My Projects"') + ("ret",), [lit(f'{PROMPT}cd "/disk/My Projects"')]),
+    (keys_for("write Meeting-Notes-2026.txt hello disk") + ("ret",), [
+        lit(f"{PROMPT}write Meeting-Notes-2026.txt hello disk")]),
+    (keys_for("append meeting-notes-2026.txt second line") + ("ret",), [
+        lit(f"{PROMPT}append meeting-notes-2026.txt second line")]),
+    (keys_for("cp /bin/hello ..") + ("ret",), [lit(f"{PROMPT}cp /bin/hello ..")]),
+    (keys_for("pwd") + ("ret",), [lit(f"{PROMPT}pwd"), lit("/disk/My Projects")]),
+    (keys_for("cat MEETING-NOTES-2026.TXT") + ("ret",), [
+        lit(f"{PROMPT}cat MEETING-NOTES-2026.TXT"), lit("hello disk"), lit("second line")]),
+    (keys_for("ls /disk") + ("ret",), [
+        lit(f"{PROMPT}ls /disk"),
+        file_entry("readme.txt", sum(len(line) + 1 for line in README)),
+        lit("My Projects/"),
+        r"hello +[1-9][0-9]* bytes"]),
+    (keys_for("../hello disk") + ("ret",), [
+        lit(f"{PROMPT}../hello disk"),
+        r"Hello from user mode! I am process [1-9][0-9]*\.",
+        lit("  argument 1: disk")]),
+    (keys_for("rm /disk") + ("ret",), [lit(f"{PROMPT}rm /disk"), lit("rm: /disk: in use")]),
+    (keys_for("rm ..") + ("ret",), [lit(f"{PROMPT}rm .."), lit("rm: ..: in use")]),
+    (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
+    (keys_for('rm "/disk/My Projects"') + ("ret",), [
+        lit(f'{PROMPT}rm "/disk/My Projects"'),
+        lit("rm: /disk/My Projects: directory not empty")]),
+    (keys_for("df") + ("ret",), [
+        lit(f"{PROMPT}df"),
+        r"/      in memory: [1-9][0-9]* bytes in files",
+        r'/disk  FAT32 "AUREON": [1-9][0-9]* KiB free of 6[0-9]{4} KiB']),
     (keys_for("cat /bin/nothing") + ("ret",), [
         lit(f"{PROMPT}cat /bin/nothing"),
         lit("cat: /bin/nothing: no such file or directory")]),
@@ -779,6 +823,8 @@ def expected_lines(case: str) -> list[str]:
             *common,
             # The empty disk the test attaches, on the AHCI controller.
             lit('[ahci] port 0: "QEMU HARDDISK", 64 MiB'),
+            lit("[fs] /disk: no FAT32 filesystem on the disk "
+                "(type 'format disk' to make one)"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
         ]

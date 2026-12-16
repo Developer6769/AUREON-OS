@@ -34,6 +34,7 @@
 #include "kernel/selftest.h"
 #include "kernel/shell.h"
 #include "kernel/version.h"
+#include "kernel/vfs.h"
 #include "lib/format.h"
 #include "mm/kheap.h"
 #include "mm/memmap.h"
@@ -608,6 +609,8 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     const bool have_keyboard = init_keyboard();
     init_pci();
     ahci_init();
+    vfs_init();
+    vfs_mount_disk();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);
