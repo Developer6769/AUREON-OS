@@ -249,6 +249,7 @@ COMMANDS = [
     ("kill", "id", "end a thread"),
     ("sleep", "seconds", "wait (with & : in the background)"),
     ("primes", "limit", "count primes, to keep the CPU busy"),
+    ("disk", "", "the SATA disk, if there is one"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
     ("reboot", "", "restart the computer"),
@@ -511,6 +512,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         r"process ended",
     ]),
     (keys_for("spin") + ("ret",), [lit(f"{PROMPT}spin"), lit("***** spin done")]),
+    (keys_for("disk") + ("ret",), [
+        lit(f"{PROMPT}disk"),
+        lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB')]),
     (keys_for("cat /bin/nothing") + ("ret",), [
         lit(f"{PROMPT}cat /bin/nothing"),
         lit("cat: /bin/nothing: no such file or directory")]),
@@ -773,6 +777,8 @@ def expected_lines(case: str) -> list[str]:
     if case == "normal":
         lines = [
             *common,
+            # The empty disk the test attaches, on the AHCI controller.
+            lit('[ahci] port 0: "QEMU HARDDISK", 64 MiB'),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
         ]
@@ -824,6 +830,9 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code}",
         "-drive", f"if=pflash,format=raw,file={args.ovmf_vars}",
         "-cdrom", str(args.iso),
+        # A SATA disk on the AHCI controller's first port, if given.
+        *(["-drive", f"if=none,format=raw,id=disk0,file={args.disk}",
+            "-device", "ide-hd,drive=disk0,bus=ide.0"] if args.disk else []),
     ]
 
 
@@ -1004,6 +1013,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--ovmf-vars", required=True, type=Path,
                         help="OVMF variable store to start from; it is never modified, "
                              "each run boots with a private copy")
+    parser.add_argument("--disk", default="",
+                        help="raw disk image to attach as a SATA disk (default: none)")
     parser.add_argument("--timeout", type=float, default=180.0,
                         help="seconds to wait for all expected lines (default: 60)")
     parser.add_argument("--log", default=None,

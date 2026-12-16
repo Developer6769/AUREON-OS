@@ -80,6 +80,7 @@ KERNEL_SRCS := \
 	drivers/rtc/rtc_decode.c \
 	arch/x86_64/cpuid_decode.c \
 	drivers/serial/uart16550.c \
+	drivers/storage/ahci.c \
 	drivers/timer/pit.c \
 	drivers/video/fb_console.c \
 	drivers/video/font.c \
@@ -219,7 +220,17 @@ QEMU_FLAGS := \
 	-no-reboot \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 	-drive if=pflash,format=raw,file=$(OVMF_VARS_COPY) \
-	-cdrom $(ISO_IMAGE)
+	-cdrom $(ISO_IMAGE) \
+	-drive if=none,format=raw,id=disk0,file=$(RUN_DISK) \
+	-device ide-hd,drive=disk0,bus=ide.0
+
+# The disk `make run` attaches: made empty once, then kept between runs, so
+# what is saved on it stays. Delete it for a fresh one.
+RUN_DISK := $(BUILD_DIR)/disk.img
+
+$(RUN_DISK):
+	@mkdir -p $(dir $@)
+	truncate -s 64M $@
 
 # ---------------------------------------------------------------------------
 # Targets
@@ -313,15 +324,15 @@ $(OVMF_VARS_COPY): $(OVMF_VARS)
 	cp $< $@
 
 # Headless: serial console on this terminal. Quit QEMU with Ctrl-A then X.
-run: $(ISO_IMAGE) $(OVMF_VARS_COPY)
+run: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
 	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio
 
 # With a display window (framebuffer), serial still on this terminal.
-run-gui: $(ISO_IMAGE) $(OVMF_VARS_COPY)
+run-gui: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
 	$(QEMU) $(QEMU_FLAGS) -serial mon:stdio
 
 # Freeze at startup and wait for GDB on localhost:1234. See docs/BUILDING.md.
-debug: $(ISO_IMAGE) $(OVMF_VARS_COPY)
+debug: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
 	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio -s -S
 
 # The tests start from the system variable store; boot_test.py gives each boot
@@ -329,8 +340,13 @@ debug: $(ISO_IMAGE) $(OVMF_VARS_COPY)
 BOOT_TEST := $(PYTHON) tests/integration/boot_test.py \
 	--qemu $(QEMU) --ovmf-code $(OVMF_CODE) --ovmf-vars $(OVMF_VARS)
 
+# The normal boot gets a fresh, empty 64 MiB disk.
+TEST_DISK := $(BUILD_DIR)/test-disk.img
+
 test: $(ISO_IMAGE)
-	$(BOOT_TEST) --case normal --iso $(ISO_IMAGE)
+	rm -f $(TEST_DISK)
+	truncate -s 64M $(TEST_DISK)
+	$(BOOT_TEST) --case normal --iso $(ISO_IMAGE) --disk $(TEST_DISK)
 
 # Boot every fault-injection image. All cases run even if one fails; the
 # target fails if any did.

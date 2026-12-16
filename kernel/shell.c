@@ -10,6 +10,7 @@
 #include "drivers/input/keyboard.h"
 #include "drivers/pci/pci.h"
 #include "drivers/rtc/rtc.h"
+#include "drivers/storage/ahci.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
@@ -631,6 +632,26 @@ static void command_kill(size_t argc, char **argv)
     }
 }
 
+static void command_disk(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    struct ahci_disk_info info;
+    if (!ahci_disk(&info)) {
+        console_write("no disk\n");
+        return;
+    }
+    console_putc('"');
+    console_write(info.model);
+    console_write("\" on AHCI port ");
+    write_dec(info.port);
+    console_write(": ");
+    write_dec(info.sectors);
+    console_write(" sectors of 512 bytes, ");
+    write_dec(info.sectors * AHCI_SECTOR_SIZE / 1024 / 1024);
+    console_write(" MiB\n");
+}
+
 /* The starting tree: a few directories and a file to read. */
 static void fs_setup(void)
 {
@@ -686,6 +707,7 @@ static const struct command commands[] = {
     {"kill", "id", "end a thread", 1, command_kill, false},
     {"sleep", "seconds", "wait (with & : in the background)", 1, command_sleep, true},
     {"primes", "limit", "count primes, to keep the CPU busy", 1, command_primes, true},
+    {"disk", "", "the SATA disk, if there is one", 0, command_disk, false},
     {"clear", "", "clear the screen", 0, command_clear, false},
     {"about", "", "about this system", 0, command_about, false},
     {"reboot", "", "restart the computer", 0, command_reboot, false},
