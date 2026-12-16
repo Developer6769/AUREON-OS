@@ -9,6 +9,7 @@
 #include "kernel/console.h"
 #include "kernel/sched.h"
 #include "lib/dhcp.h"
+#include "lib/dns.h"
 #include "lib/format.h"
 #include "lib/net.h"
 
@@ -508,4 +509,73 @@ bool net_dhcp(void)
     log_ip(config.address);
     console_putc('\n');
     return false;
+}
+
+/* ---- DNS ------------------------------------------------------------------- */
+
+enum net_lookup net_lookup(const char *name, net_ip server, uint16_t port, net_ip *ip)
+{
+    if (net_parse_ip(name, ip)) {
+        return NET_LOOKUP_FOUND;
+    }
+    if (!present) {
+        return NET_LOOKUP_NO_ANSWER;
+    }
+    if (server == 0) {
+        server = config.dns;
+    }
+    static uint8_t message[DNS_MESSAGE_MAX];
+    for (int attempt = 0; attempt < 2; attempt++) {
+        const uint16_t id = (uint16_t)(pit_ticks() * 2654435761u >> 7) ^ (uint16_t)attempt;
+        const uint16_t local_port = (uint16_t)(49152 + id % 16000);
+        const size_t n = dns_build_query(message, sizeof message, id, name);
+        if (n == 0) {
+            return NET_LOOKUP_BAD_NAME;
+        }
+        if (!net_udp_send(server, local_port, port, message, n)) {
+            continue;
+        }
+        const uint64_t until = now_ms() + 2000;
+        while (now_ms() < until) {
+            net_ip from;
+            uint16_t from_port;
+            const long got = net_udp_receive(local_port, message, sizeof message, until - now_ms(),
+                                             &from, &from_port);
+            if (got <= 0 || from != server || from_port != port) {
+                continue;
+            }
+            switch (dns_parse_answer(message, (size_t)got, id, ip)) {
+            case DNS_FOUND:
+                return NET_LOOKUP_FOUND;
+            case DNS_NO_ADDRESS:
+                return NET_LOOKUP_NO_ADDRESS;
+            case DNS_NO_NAME:
+                return NET_LOOKUP_NO_NAME;
+            case DNS_FAILED:
+                return NET_LOOKUP_FAILED;
+            case DNS_MALFORMED:
+                break; /* someone else's: keep waiting */
+            }
+        }
+    }
+    return NET_LOOKUP_NO_ANSWER;
+}
+
+const char *net_lookup_error(enum net_lookup result)
+{
+    switch (result) {
+    case NET_LOOKUP_FOUND:
+        return "found";
+    case NET_LOOKUP_NO_ADDRESS:
+        return "no IPv4 address";
+    case NET_LOOKUP_NO_NAME:
+        return "no such name";
+    case NET_LOOKUP_FAILED:
+        return "the DNS server failed";
+    case NET_LOOKUP_NO_ANSWER:
+        return "no answer from the DNS server";
+    case NET_LOOKUP_BAD_NAME:
+        return "not a valid name";
+    }
+    return "unknown error";
 }

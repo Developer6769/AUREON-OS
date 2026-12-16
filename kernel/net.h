@@ -54,4 +54,20 @@ bool net_udp_send(net_ip ip, uint16_t source_port, uint16_t destination_port, co
 long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_ms, net_ip *from,
                      uint16_t *from_port);
 
+enum net_lookup {
+    NET_LOOKUP_FOUND,
+    NET_LOOKUP_NO_ADDRESS,
+    NET_LOOKUP_NO_NAME,
+    NET_LOOKUP_FAILED,
+    NET_LOOKUP_NO_ANSWER,
+    NET_LOOKUP_BAD_NAME,
+};
+
+/*
+ * The IPv4 address of `name`: itself if it is one, otherwise from the DNS
+ * server at `server` (0: the configured one) and UDP `port`.
+ */
+enum net_lookup net_lookup(const char *name, net_ip server, uint16_t port, net_ip *ip);
+const char *net_lookup_error(enum net_lookup result);
+
 #endif /* AUREON_KERNEL_NET_H */

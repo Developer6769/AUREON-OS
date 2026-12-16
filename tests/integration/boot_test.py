@@ -187,7 +187,7 @@ def keys_for(text: str) -> tuple[str, ...]:
     """QEMU `sendkey` names that type `text` (lowercase letters, digits and
     the few symbols the session uses) on a US keyboard."""
     names = {" ": "spc", ",": "comma", ".": "dot", "-": "minus",
-             '"': "shift-apostrophe", "!": "shift-1",
+             '"': "shift-apostrophe", "!": "shift-1", ":": "shift-semicolon",
              "/": "slash", "&": "shift-7"}
     keys = []
     for c in text:
@@ -223,6 +223,52 @@ HOST_DATES = [(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta
               .strftime("%Y-%m-%d") for d in (-1, 0, 1)]
 
 
+# A DNS server for the guest, on the host's loopback, which QEMU's user
+# network shows the guest as its gateway, 10.0.2.2. It knows aureon.test,
+# and www.aureon.test as an alias of it; other names do not exist. The
+# socket is bound now, so its port can go into the typed commands.
+DNS_SOCKET = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+DNS_SOCKET.bind(("127.0.0.1", 0))
+DNS_SERVER = f"10.0.2.2:{DNS_SOCKET.getsockname()[1]}"
+DNS_ADDRESS = bytes([192, 0, 2, 10])
+
+
+def dns_answer(query: bytes) -> bytes | None:
+    """The answer to a query for one name, or None if it is not one."""
+    if len(query) < 17:
+        return None
+    end = query.index(0, 12)
+    labels, at = [], 12
+    while at < end:
+        labels.append(query[at + 1:at + 1 + query[at]].decode("ascii", "replace").lower())
+        at += 1 + query[at]
+    name = ".".join(labels)
+    question = query[12:end + 5]
+    header = query[:2]
+    a_record = lambda pointer: pointer + b"\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + DNS_ADDRESS
+    if name == "aureon.test":
+        return header + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + question + a_record(b"\xc0\x0c")
+    if name == "www.aureon.test":
+        # A CNAME to aureon.test (a pointer into the question), then its A.
+        cname = b"\xc0\x0c\x00\x05\x00\x01\x00\x00\x00\x3c\x00\x02\xc0\x10"
+        return (header + b"\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00" + question + cname
+                + a_record(b"\xc0\x10"))
+    return header + b"\x81\x83\x00\x01\x00\x00\x00\x00\x00\x00" + question
+
+
+def serve_dns() -> None:
+    while True:
+        try:
+            query, peer = DNS_SOCKET.recvfrom(512)
+            answer = dns_answer(query)
+            if answer is not None:
+                DNS_SOCKET.sendto(answer, peer)
+        except (OSError, ValueError):
+            pass
+
+
+threading.Thread(target=serve_dns, daemon=True).start()
+
 # The shell's commands as help lists them: name and usage, then summary.
 COMMANDS = [
     ("help", "", "list the commands"),
@@ -255,7 +301,8 @@ COMMANDS = [
     ("format", "disk [label]", "erase the disk: new FAT32"),
     ("df", "", "space used and free"),
     ("ifconfig", "", "the network card and addresses"),
-    ("ping", "address [count]", "send ICMP echo requests"),
+    ("ping", "host [count]", "send ICMP echo requests"),
+    ("host", "name [server]", "look a name up in DNS"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
     ("reboot", "", "restart the computer"),
@@ -402,9 +449,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  devices  6 PCI functions"),
         r"  uptime   [0-9]+ s",
     ]),
-    # "h" is the start of help and history: Tab lists both.
+    # "h" is the start of help, history and host: Tab lists them.
     (("h", "tab", "i", "tab", "ret"), [
-        lit("help  history"),
+        lit("help  history  host"),
         lit(f"{PROMPT}history"),
         r"   1  \S.*",
         r" +(1[0-6]|[2-9])  history",
@@ -569,8 +616,16 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("2 sent, 2 received")]),
     (keys_for("ping 10.0.2.99 1") + ("ret",), [
         lit(f"{PROMPT}ping 10.0.2.99 1"), lit("no reply: seq=1"), lit("1 sent, 0 received")]),
-    (keys_for("ping 10.0.2") + ("ret",), [
-        lit(f"{PROMPT}ping 10.0.2"), lit("ping: not an IPv4 address: 10.0.2")]),
+    (keys_for(f"host aureon.test {DNS_SERVER}") + ("ret",), [
+        lit(f"{PROMPT}host aureon.test {DNS_SERVER}"), lit("aureon.test has address 192.0.2.10")]),
+    (keys_for(f"host WWW.aureon.test {DNS_SERVER}") + ("ret",), [
+        lit(f"{PROMPT}host WWW.aureon.test {DNS_SERVER}"),
+        lit("WWW.aureon.test has address 192.0.2.10")]),
+    (keys_for(f"host nothing.test {DNS_SERVER}") + ("ret",), [
+        lit(f"{PROMPT}host nothing.test {DNS_SERVER}"),
+        lit("host: nothing.test: no such name")]),
+    (keys_for("ping bad..name") + ("ret",), [
+        lit(f"{PROMPT}ping bad..name"), lit("ping: bad..name: not a valid name")]),
     (keys_for("ifconfig") + ("ret",), [
         lit(f"{PROMPT}ifconfig"),
         lit("eth0  MAC 52:54:00:12:34:56, link up"),

@@ -25,6 +25,7 @@
 #include "kernel/version.h"
 #include "kernel/vfs.h"
 #include "lib/args.h"
+#include "lib/dns.h"
 #include "lib/format.h"
 #include "lib/key_codes.h"
 #include "lib/line_editor.h"
@@ -795,21 +796,66 @@ static void command_ifconfig(size_t argc, char **argv)
     console_write(" with errors\n");
 }
 
+/* `name`'s address, reporting failure as "command: name: reason". */
+static bool lookup(const char *command, const char *name, net_ip server, uint16_t port, net_ip *ip)
+{
+    const enum net_lookup result = net_lookup(name, server, port, ip);
+    if (result == NET_LOOKUP_FOUND) {
+        return true;
+    }
+    console_write(command);
+    console_write(": ");
+    console_write(name);
+    console_write(": ");
+    console_write(net_lookup_error(result));
+    console_putc('\n');
+    return false;
+}
+
+static void command_host(size_t argc, char **argv)
+{
+    if (!need_args(argc, 1, argv[0], "name [server[:port]]")) {
+        return;
+    }
+    net_ip server = 0;
+    uint64_t port = DNS_PORT;
+    if (argc > 2) {
+        char text[NET_IP_TEXT_SIZE];
+        size_t n = 0;
+        const char *s = argv[2];
+        while (s[n] != '\0' && s[n] != ':' && n < sizeof text - 1) {
+            text[n] = s[n];
+            n++;
+        }
+        text[n] = '\0';
+        if (!net_parse_ip(text, &server) ||
+            (s[n] == ':' && (!parse_number(s + n + 1, &port) || port == 0 || port > 65535)) ||
+            (s[n] != ':' && s[n] != '\0')) {
+            console_write("host: the server must be an address, with an optional :port\n");
+            return;
+        }
+    }
+    net_ip ip;
+    if (lookup(argv[0], argv[1], server, (uint16_t)port, &ip)) {
+        console_write(argv[1]);
+        console_write(" has address ");
+        write_ip(ip);
+        console_putc('\n');
+    }
+}
+
 static void command_ping(size_t argc, char **argv)
 {
     net_ip ip;
     uint64_t count = 4;
-    if (!need_args(argc, 1, argv[0], "address [count]")) {
-        return;
-    }
-    if (!net_parse_ip(argv[1], &ip)) {
-        console_write("ping: not an IPv4 address: ");
-        console_write(argv[1]);
-        console_putc('\n');
+    if (!need_args(argc, 1, argv[0], "host [count]")) {
         return;
     }
     if (argc > 2 && (!parse_number(argv[2], &count) || count == 0 || count > 100)) {
         console_write("ping: the count must be 1 to 100\n");
+        return;
+    }
+    if (!lookup(argv[0], argv[1], 0, DNS_PORT, &ip)) {
         return;
     }
     uint64_t received = 0;
@@ -896,7 +942,8 @@ static const struct command commands[] = {
     {"format", "disk [label]", "erase the disk: new FAT32", 2, command_format, false},
     {"df", "", "space used and free", 0, command_df, false},
     {"ifconfig", "", "the network card and addresses", 0, command_ifconfig, false},
-    {"ping", "address [count]", "send ICMP echo requests", 2, command_ping, false},
+    {"ping", "host [count]", "send ICMP echo requests", 2, command_ping, false},
+    {"host", "name [server]", "look a name up in DNS", 2, command_host, false},
     {"clear", "", "clear the screen", 0, command_clear, false},
     {"about", "", "about this system", 0, command_about, false},
     {"reboot", "", "restart the computer", 0, command_reboot, false},
