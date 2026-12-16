@@ -1,0 +1,48 @@
+/*
+ * kernel/tcp.h - TCP client connections over kernel/net.c.
+ *
+ * Connections are opened by us (no listening). Data is received in order
+ * into a 64 KiB buffer per connection, whose free space is the window we
+ * advertise; segments out of order are dropped and the peer resends them.
+ * Sending waits for each segment's acknowledgment before the next (with
+ * retransmission), which is plenty for requests.
+ */
+#ifndef AUREON_KERNEL_TCP_H
+#define AUREON_KERNEL_TCP_H
+
+#include "lib/net.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define TCP_CONNECTIONS 4
+
+enum tcp_error {
+    TCP_OK = 0,
+    TCP_TIMEOUT = -1,
+    TCP_RESET = -2,        /* refused, or reset by the peer */
+    TCP_NO_ROUTE = -3,     /* no ARP answer for the address or the gateway */
+    TCP_NO_RESOURCES = -4, /* every connection in use, or out of memory */
+    TCP_NO_NETWORK = -5,
+    TCP_CLOSED = -6, /* sending after the connection ended */
+};
+
+/* Connect to `ip`:`port`; a connection number (0 or more), or an error. */
+int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms);
+
+/* Send all of `data`; TCP_OK or an error. */
+int tcp_send(int connection, const void *data, size_t size, uint64_t timeout_ms);
+
+/*
+ * Wait up to `timeout_ms` for data, and copy up to `size` bytes of it.
+ * The count, 0 once the peer has closed and everything is read, or an
+ * error.
+ */
+long tcp_receive(int connection, void *buffer, size_t size, uint64_t timeout_ms);
+
+/* Close the connection (sending FIN if it is still open) and free it. */
+void tcp_close(int connection);
+
+const char *tcp_error_name(int error);
+
+#endif /* AUREON_KERNEL_TCP_H */

@@ -30,6 +30,9 @@ bool uart16550_is_ready(void);
 /* Transmit one byte, translating '\n' to "\r\n" for terminal compatibility. */
 void uart16550_putc(char c);
 
+/* The next byte received, if one is waiting (polled: no interrupt). */
+bool uart16550_read(char *c);
+
 /* Transmit a NUL-terminated string. A NULL pointer is ignored. */
 void uart16550_write(const char *str);
 

@@ -37,6 +37,8 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import screen_text
@@ -269,6 +271,31 @@ def serve_dns() -> None:
 
 threading.Thread(target=serve_dns, daemon=True).start()
 
+# An HTTP server for the guest, the same way: a short text file and a
+# 200000-byte one whose CRC-32 the guest must compute.
+HTTP_FILES = {
+    "/hello.txt": b"Hello over TCP!\n",
+    "/big.bin": bytes((i * 7 + i // 251) & 0xff for i in range(200000)),
+}
+
+
+class FileHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:  # noqa: N802 (the name http.server calls)
+        body = HTTP_FILES.get(self.path)
+        self.send_response(200 if body is not None else 404)
+        body = body if body is not None else b"not found\n"
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+HTTP_SERVER = ThreadingHTTPServer(("127.0.0.1", 0), FileHandler)
+HTTP_URL = f"http://10.0.2.2:{HTTP_SERVER.server_address[1]}"
+threading.Thread(target=HTTP_SERVER.serve_forever, daemon=True).start()
+
 # The shell's commands as help lists them: name and usage, then summary.
 COMMANDS = [
     ("help", "", "list the commands"),
@@ -303,6 +330,8 @@ COMMANDS = [
     ("ifconfig", "", "the network card and addresses"),
     ("ping", "host [count]", "send ICMP echo requests"),
     ("host", "name [server]", "look a name up in DNS"),
+    ("wget", "url [file]", "download a file over HTTP"),
+    ("crc32", "file ...", "CRC-32 and size of files"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
     ("reboot", "", "restart the computer"),
@@ -624,6 +653,26 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for(f"host nothing.test {DNS_SERVER}") + ("ret",), [
         lit(f"{PROMPT}host nothing.test {DNS_SERVER}"),
         lit("host: nothing.test: no such name")]),
+    # TCP: downloads, to memory and to the disk, checked by CRC-32.
+    (keys_for(f"wget {HTTP_URL}/hello.txt /tmp/hello.txt") + ("ret",), [
+        lit(f"{PROMPT}wget {HTTP_URL}/hello.txt /tmp/hello.txt"),
+        lit(f"connecting to {HTTP_URL[7:]}"),
+        lit("HTTP 200, 16 bytes saved to /tmp/hello.txt")]),
+    (keys_for("cat /tmp/hello.txt") + ("ret",), [
+        lit(f"{PROMPT}cat /tmp/hello.txt"), lit("Hello over TCP!")]),
+    (keys_for(f"wget {HTTP_URL}/big.bin /disk") + ("ret",), [
+        lit(f"{PROMPT}wget {HTTP_URL}/big.bin /disk"),
+        lit(f"connecting to {HTTP_URL[7:]}"),
+        lit("HTTP 200, 200000 bytes saved to /disk/big.bin")]),
+    (keys_for("crc32 /disk/big.bin") + ("ret",), [
+        lit(f"{PROMPT}crc32 /disk/big.bin"),
+        lit(f"{zlib.crc32(HTTP_FILES['/big.bin']):08x}  200000  /disk/big.bin")]),
+    (keys_for(f"wget {HTTP_URL}/missing") + ("ret",), [
+        lit(f"{PROMPT}wget {HTTP_URL}/missing"),
+        lit(f"connecting to {HTTP_URL[7:]}"),
+        lit("HTTP 404: nothing saved")]),
+    (keys_for("wget ftp://x/y") + ("ret",), [
+        lit(f"{PROMPT}wget ftp://x/y"), lit("wget: not an http:// URL: ftp://x/y")]),
     (keys_for("ping bad..name") + ("ret",), [
         lit(f"{PROMPT}ping bad..name"), lit("ping: bad..name: not a valid name")]),
     (keys_for("ifconfig") + ("ret",), [
@@ -1137,8 +1186,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                              "each run boots with a private copy")
     parser.add_argument("--disk", default="",
                         help="raw disk image to attach as a SATA disk (default: none)")
-    parser.add_argument("--timeout", type=float, default=180.0,
-                        help="seconds to wait for all expected lines (default: 60)")
+    parser.add_argument("--timeout", type=float, default=420.0,
+                        help="seconds to wait for all expected lines (default: 420)")
     parser.add_argument("--log", default=None,
                         help="file to save the captured serial output to "
                              "(default: build/boot_test_<case>.log; '' to disable)")

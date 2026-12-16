@@ -61,6 +61,7 @@ KERNEL_SRCS := \
 	kernel/sched.c \
 	kernel/vfs.c \
 	kernel/net.c \
+	kernel/tcp.c \
 	kernel/process.c \
 	kernel/syscall.c \
 	kernel/programs.c \
@@ -109,6 +110,7 @@ KERNEL_SRCS := \
 	lib/dns.c \
 	lib/http.c \
 	lib/crc32.c \
+	lib/term_input.c \
 	lib/ramfs.c \
 	lib/text_editor.c \
 	lib/string.c
@@ -158,6 +160,7 @@ UNIT_TEST_LINK_test_dhcp := lib/dhcp.c
 UNIT_TEST_LINK_test_dns := lib/dns.c
 UNIT_TEST_LINK_test_http := lib/http.c
 UNIT_TEST_LINK_test_crc32 := lib/crc32.c
+UNIT_TEST_LINK_test_term_input := lib/term_input.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
@@ -358,7 +361,10 @@ BOOT_TEST := $(PYTHON) tests/integration/boot_test.py \
 	--qemu $(QEMU) --ovmf-code $(OVMF_CODE) --ovmf-vars $(OVMF_VARS)
 
 # The normal boot gets a fresh, empty 64 MiB disk.
-TEST_DISK := $(BUILD_DIR)/test-disk.img
+# The empty disk `make test` attaches, in the system's temporary directory:
+# a build directory on a slow filesystem (such as a Windows drive under
+# WSL) makes every disk request slow.
+TEST_DISK ?= $(or $(TMPDIR),/tmp)/aureon-test-disk-$(shell id -u).img
 
 test: $(ISO_IMAGE)
 	rm -f $(TEST_DISK)

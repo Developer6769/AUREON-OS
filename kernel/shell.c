@@ -11,6 +11,7 @@
 #include "drivers/net/e1000.h"
 #include "drivers/pci/pci.h"
 #include "drivers/rtc/rtc.h"
+#include "drivers/serial/uart16550.h"
 #include "drivers/storage/ahci.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
@@ -22,16 +23,20 @@
 #include "kernel/process.h"
 #include "kernel/programs.h"
 #include "kernel/sched.h"
+#include "kernel/tcp.h"
 #include "kernel/version.h"
 #include "kernel/vfs.h"
 #include "lib/args.h"
+#include "lib/crc32.h"
 #include "lib/dns.h"
 #include "lib/format.h"
+#include "lib/http.h"
 #include "lib/key_codes.h"
 #include "lib/line_editor.h"
 #include "lib/path.h"
 #include "lib/ramfs.h"
 #include "lib/string.h"
+#include "lib/term_input.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
 
@@ -812,6 +817,231 @@ static bool lookup(const char *command, const char *name, net_ip server, uint16_
     return false;
 }
 
+/* The file name a download is saved under by default: the URL path's last
+ * part, without a query. */
+static void default_file_name(const char *path, char *out, size_t size)
+{
+    const char *start = path;
+    const char *end = path;
+    for (const char *c = path; *c != '\0' && *c != '?'; c++) {
+        if (*c == '/') {
+            start = c + 1;
+        }
+        end = c + 1;
+    }
+    size_t n = 0;
+    for (const char *c = start; c < end && n + 1 < size; c++) {
+        out[n++] = *c;
+    }
+    if (n == 0) {
+        const char *index = "index.html";
+        for (; index[n] != '\0' && n + 1 < size; n++) {
+            out[n] = index[n];
+        }
+    }
+    out[n] = '\0';
+}
+
+/* Fetch `url` over a connection already open, into a kmalloc()ed buffer.
+ * NULL (reported) on failure. */
+static uint8_t *http_fetch(int connection, const struct http_url *url, size_t *body_start,
+                           size_t *total, unsigned int *status)
+{
+    char request[HTTP_PATH_MAX + HTTP_HOST_MAX + 200];
+    const size_t length = http_build_request(request, sizeof request, url);
+    int error = tcp_send(connection, request, length, 5000);
+    if (error != TCP_OK) {
+        console_write("wget: sending the request: ");
+        console_write(tcp_error_name(error));
+        console_putc('\n');
+        return NULL;
+    }
+    size_t capacity = 16384, size = 0;
+    uint8_t *data = kmalloc(capacity);
+    struct http_response response = {0};
+    bool head_done = false;
+    while (data != NULL) {
+        if (size == capacity) {
+            if (capacity >= VFS_READ_MAX) {
+                console_write("wget: the file is larger than 8 MiB\n");
+                kfree(data);
+                return NULL;
+            }
+            uint8_t *bigger = kmalloc(capacity * 2);
+            if (bigger != NULL) {
+                for (size_t i = 0; i < size; i++) {
+                    bigger[i] = data[i];
+                }
+            }
+            kfree(data);
+            data = bigger;
+            capacity *= 2;
+            continue;
+        }
+        const long n = tcp_receive(connection, data + size, capacity - size, 10000);
+        if (n < 0) {
+            console_write("wget: receiving: ");
+            console_write(tcp_error_name((int)n));
+            console_putc('\n');
+            kfree(data);
+            return NULL;
+        }
+        if (n == 0) {
+            break;
+        }
+        size += (size_t)n;
+        if (!head_done) {
+            const enum http_head head = http_parse_head((const char *)data, size, &response);
+            if (head == HTTP_HEAD_BAD) {
+                console_write("wget: not an HTTP response\n");
+                kfree(data);
+                return NULL;
+            }
+            head_done = head == HTTP_HEAD_DONE;
+        }
+        /* Done when Content-Length bytes are in, even if the server keeps
+         * the connection open. */
+        if (head_done && response.content_length >= 0 &&
+            size - response.head_size >= (size_t)response.content_length) {
+            break;
+        }
+    }
+    if (data == NULL) {
+        console_write("wget: out of memory\n");
+        return NULL;
+    }
+    if (!head_done) {
+        console_write("wget: the connection closed before the response\n");
+        kfree(data);
+        return NULL;
+    }
+    if (response.chunked) {
+        console_write("wget: chunked transfer encoding is not supported\n");
+        kfree(data);
+        return NULL;
+    }
+    if (response.content_length >= 0 &&
+        size - response.head_size < (size_t)response.content_length) {
+        console_write("wget: the connection closed early\n");
+        kfree(data);
+        return NULL;
+    }
+    *body_start = response.head_size;
+    *total =
+        response.content_length >= 0 ? response.head_size + (size_t)response.content_length : size;
+    *status = response.status;
+    return data;
+}
+
+static void command_wget(size_t argc, char **argv)
+{
+    if (!need_args(argc, 1, argv[0], "url [file]")) {
+        return;
+    }
+    static struct http_url url;
+    if (!http_parse_url(argv[1], &url)) {
+        console_write("wget: not an http:// URL: ");
+        console_write(argv[1]);
+        console_putc('\n');
+        return;
+    }
+    char name[PATH_MAX_LENGTH + 1];
+    char path[PATH_MAX_LENGTH + 1];
+    default_file_name(url.path, name, sizeof name);
+    if (!resolve(argv[0], argc > 2 ? argv[2] : name, path)) {
+        return;
+    }
+    /* Into a directory: under the URL's file name. */
+    struct vfs_stat st;
+    if (vfs_stat(path, &st) == VFS_OK && st.directory) {
+        char inside[PATH_MAX_LENGTH + 1];
+        if (!path_resolve(path, name, inside, sizeof inside)) {
+            console_write("wget: path too long\n");
+            return;
+        }
+        for (size_t i = 0; i < sizeof path; i++) {
+            path[i] = inside[i];
+            if (inside[i] == '\0') {
+                break;
+            }
+        }
+    }
+    net_ip ip;
+    if (!lookup(argv[0], url.host, 0, DNS_PORT, &ip)) {
+        return;
+    }
+    console_write("connecting to ");
+    write_ip(ip);
+    console_putc(':');
+    write_dec(url.port);
+    console_putc('\n');
+    const int connection = tcp_connect(ip, url.port, 5000);
+    if (connection < 0) {
+        console_write("wget: ");
+        console_write(tcp_error_name(connection));
+        console_putc('\n');
+        return;
+    }
+    size_t body, total;
+    unsigned int status;
+    uint8_t *data = http_fetch(connection, &url, &body, &total, &status);
+    tcp_close(connection);
+    if (data == NULL) {
+        return;
+    }
+    console_write("HTTP ");
+    write_dec(status);
+    if (status != 200) {
+        console_write(": nothing saved\n");
+        kfree(data);
+        return;
+    }
+    const enum vfs_error error = vfs_write(path, data + body, total - body, false);
+    kfree(data);
+    if (error != VFS_OK) {
+        console_putc('\n');
+        fs_error(argv[0], path, error);
+        return;
+    }
+    console_write(", ");
+    write_dec(total - body);
+    console_write(" bytes saved to ");
+    console_write(path);
+    console_putc('\n');
+}
+
+static enum vfs_error crc(const char *path)
+{
+    void *data;
+    size_t size;
+    const enum vfs_error error = vfs_read_all(path, &data, &size);
+    if (error != VFS_OK) {
+        return error;
+    }
+    const uint32_t value = crc32_update(0, data, size);
+    kfree(data);
+    static const char hex[] = "0123456789abcdef";
+    char text[9];
+    for (int i = 0; i < 8; i++) {
+        text[i] = hex[(value >> (28 - 4 * i)) & 15];
+    }
+    text[8] = '\0';
+    console_write(text);
+    console_write("  ");
+    write_dec(size);
+    console_write("  ");
+    console_write(path);
+    console_putc('\n');
+    return VFS_OK;
+}
+
+static void command_crc32(size_t argc, char **argv)
+{
+    if (need_args(argc, 1, argv[0], "file ...")) {
+        for_each_path(argc, argv, crc);
+    }
+}
+
 static void command_host(size_t argc, char **argv)
 {
     if (!need_args(argc, 1, argv[0], "name [server[:port]]")) {
@@ -944,6 +1174,8 @@ static const struct command commands[] = {
     {"ifconfig", "", "the network card and addresses", 0, command_ifconfig, false},
     {"ping", "host [count]", "send ICMP echo requests", 2, command_ping, false},
     {"host", "name [server]", "look a name up in DNS", 2, command_host, false},
+    {"wget", "url [file]", "download a file over HTTP", 2, command_wget, false},
+    {"crc32", "file ...", "CRC-32 and size of files", SHELL_ARGS_MAX, command_crc32, false},
     {"clear", "", "clear the screen", 0, command_clear, false},
     {"about", "", "about this system", 0, command_about, false},
     {"reboot", "", "restart the computer", 0, command_reboot, false},
@@ -1159,11 +1391,34 @@ static void update_clock(void)
     }
 }
 
+/* Keys typed in a terminal on the serial port (see lib/term_input.h). */
+static struct term_input serial_input;
+static uint64_t serial_last_byte;
+
+static bool serial_key(char *key)
+{
+    if (term_input_take(&serial_input, key)) {
+        return true;
+    }
+    char byte;
+    while (uart16550_read(&byte)) {
+        serial_last_byte = pit_ticks();
+        if (term_input_feed(&serial_input, (uint8_t)byte, key)) {
+            return true;
+        }
+    }
+    /* An ESC with nothing after it for a tick or two is the Esc key. */
+    return pit_ticks() > serial_last_byte + 2 && term_input_idle(&serial_input, key);
+}
+
 static char wait_for_char(void)
 {
     for (;;) {
         update_clock();
         char c;
+        if (serial_key(&c)) {
+            return c;
+        }
         /* Check with interrupts off, so a key cannot arrive between the
          * check and the HLT and be left waiting. */
         cpu_disable_interrupts();
