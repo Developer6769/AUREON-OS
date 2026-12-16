@@ -13,6 +13,8 @@ DECLARE(hello);
 DECLARE(tree);
 DECLARE(worm);
 DECLARE(note);
+DECLARE(life);
+DECLARE(starfall);
 DECLARE(fault);
 DECLARE(spin);
 
@@ -22,7 +24,8 @@ DECLARE(spin);
     }
 
 const struct program programs[] = {
-    PROGRAM(hello), PROGRAM(tree), PROGRAM(worm), PROGRAM(note), PROGRAM(fault), PROGRAM(spin),
+    PROGRAM(hello), PROGRAM(tree),     PROGRAM(worm),  PROGRAM(note),
+    PROGRAM(life),  PROGRAM(starfall), PROGRAM(fault), PROGRAM(spin),
 };
 
 const size_t program_count = sizeof programs / sizeof programs[0];
