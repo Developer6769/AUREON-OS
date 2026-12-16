@@ -18,6 +18,7 @@
 #include "drivers/video/framebuffer.h"
 #include "kernel/boot_files.h"
 #include "kernel/console.h"
+#include "kernel/desktop.h"
 #include "kernel/edit.h"
 #include "kernel/net.h"
 #include "kernel/power.h"
@@ -1613,6 +1614,7 @@ static void command_calc(size_t argc, char **argv)
 }
 
 static void execute(char *typed);
+static void command_desktop(size_t argc, char **argv);
 static void command_find(size_t argc, char **argv);
 
 #define EXPANDED_LINE_MAX 511 /* a line with its variables' values */
@@ -3204,6 +3206,7 @@ static const struct command commands[] = {
     {"time", "command ...", "how long a command takes", SHELL_ARGS_MAX, command_time, false},
     {"which", "name ...", "what a name runs", SHELL_ARGS_MAX, command_which, false},
     {"neofetch", "", "the system at a glance, with a logo", 0, command_neofetch, false},
+    {"desktop", "", "the graphical desktop: icons, files, games", 0, command_desktop, false},
     {"alias", "[name command ...]", "a short name for a command", SHELL_ARGS_MAX, command_alias,
      false},
     {"unalias", "name ...", "forget aliases", SHELL_ARGS_MAX, command_unalias, false},
@@ -3927,6 +3930,47 @@ static bool serial_key(char *key)
     return pit_ticks() > serial_last_byte + 2 && term_input_idle(&serial_input, key);
 }
 
+static bool desktop_poll_key(char *key)
+{
+    update_clock();
+    if (serial_key(key)) {
+        return true;
+    }
+    return keyboard_read_char(key);
+}
+
+static void desktop_clock(char *text, size_t size)
+{
+    struct rtc_date date;
+    const char *abbreviation;
+    text[0] = '\0';
+    if (size >= RTC_DATE_TEXT_SIZE && read_local_time(&date, &abbreviation)) {
+        rtc_format(&date, text);
+    }
+}
+
+static void desktop_run_command(const char *command)
+{
+    char line[LINE_EDITOR_MAX + 1];
+    size_t n = 0;
+    for (; command[n] != '\0' && n < LINE_EDITOR_MAX; n++) {
+        line[n] = command[n];
+    }
+    line[n] = '\0';
+    execute(line);
+}
+
+/* desktop: the graphical desktop (kernel/desktop.c). */
+static void command_desktop(size_t argc, char **argv)
+{
+    (void)argc;
+    static const struct desktop_host host = {desktop_poll_key, desktop_clock, desktop_run_command};
+    if (!desktop_run(&host)) {
+        console_write(argv[0]);
+        console_write(": needs the framebuffer and 8 MiB of memory\n");
+    }
+}
+
 static char wait_for_char(void)
 {
     for (;;) {
@@ -4059,7 +4103,8 @@ void shell_run(void)
                   " " AUREON_VERSION_STRING COLOR_RESET "  \x1b[95m*\x1b[94m*\x1b[96m*" COLOR_RESET
                   "\n  " COLOR_NAME "help" COLOR_RESET " lists the commands, " COLOR_NAME
                   "ls /bin" COLOR_RESET " the programs; games: " COLOR_PROGRAM
-                  "starfall worm life" COLOR_RESET "\n\n");
+                  "starfall worm life" COLOR_RESET "\n  " COLOR_NAME "desktop" COLOR_RESET
+                  " opens the graphical desktop, with icons for everything\n\n");
     for (;;) {
         console_reset_color();
         console_set_prompt(true);

@@ -63,6 +63,7 @@ KERNEL_SRCS := \
 	kernel/procfs.c \
 	kernel/devfs.c \
 	kernel/boot_files.c \
+	kernel/desktop.c \
 	kernel/net.c \
 	kernel/tcp.c \
 	kernel/process.c \
@@ -79,6 +80,7 @@ KERNEL_SRCS := \
 	arch/x86_64/exceptions.c \
 	drivers/input/i8042.c \
 	drivers/input/keyboard.c \
+	drivers/input/mouse.c \
 	drivers/input/scancode.c \
 	drivers/pci/pci.c \
 	drivers/pci/pci_class.c \

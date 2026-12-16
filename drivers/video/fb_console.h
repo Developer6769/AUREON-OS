@@ -51,6 +51,11 @@ void fb_console_scroll_view(int32_t delta);
  * its right edge. NULL keeps that side as it is. At most 63 characters. */
 void fb_console_set_title(const char *left, const char *right);
 
+/* Hide the console while something else draws on the whole screen (the
+ * desktop): text still goes into the grid, but nothing is drawn. Showing
+ * it again redraws the title bar and every cell. */
+void fb_console_set_hidden(bool hide);
+
 /* Where the text grid's top left pixel is. */
 uint32_t fb_console_origin_x(void);
 uint32_t fb_console_origin_y(void);
