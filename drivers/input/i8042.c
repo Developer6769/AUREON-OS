@@ -23,6 +23,13 @@
 #define CMD_DISABLE_PORT2 0xa7
 #define CMD_DISABLE_PORT1 0xad
 #define CMD_ENABLE_PORT1  0xae
+#define CMD_ENABLE_PORT2  0xa8
+#define CMD_WRITE_PORT2   0xd4 /* the next data byte goes to the mouse */
+
+#define MOUSE_SET_DEFAULTS     0xf6
+#define MOUSE_ENABLE_REPORTING 0xf4
+
+static bool mouse_enabled;
 
 /* Configuration byte bits. */
 #define CONFIG_PORT1_IRQ       (1u << 0)
@@ -177,10 +184,65 @@ bool i8042_read_keyboard_byte(uint8_t *byte)
     if ((status & STATUS_OUTPUT_FULL) == 0) {
         return false;
     }
-    const uint8_t value = inb(I8042_DATA);
     if ((status & STATUS_FROM_PORT2) != 0) {
+        if (!mouse_enabled) {
+            (void)inb(I8042_DATA); /* nothing wants it */
+        }
+        return false; /* the mouse's: left for its handler */
+    }
+    *byte = inb(I8042_DATA);
+    return true;
+}
+
+bool i8042_read_mouse_byte(uint8_t *byte)
+{
+    const uint8_t status = inb(I8042_STATUS);
+    if ((status & STATUS_OUTPUT_FULL) == 0 || (status & STATUS_FROM_PORT2) == 0) {
         return false;
     }
-    *byte = value;
+    *byte = inb(I8042_DATA);
     return true;
+}
+
+/* Send a byte to the mouse and take its acknowledgement. */
+static bool send_to_mouse(uint8_t value)
+{
+    for (unsigned int attempt = 0; attempt < KEYBOARD_SEND_ATTEMPTS; attempt++) {
+        uint8_t reply;
+        if (!send_command(CMD_WRITE_PORT2) || !send_data(value) || !read_data(&reply)) {
+            return false;
+        }
+        if (reply == KEYBOARD_ACK) {
+            return true;
+        }
+        if (reply != KEYBOARD_RESEND) {
+            return false;
+        }
+    }
+    return false;
+}
+
+bool i8042_enable_mouse(void)
+{
+    if (mouse_enabled) {
+        return true;
+    }
+    /* Quiet while the second port is set up; the keyboard's IRQ must not
+     * take the replies meant for here. */
+    if (!send_command(CMD_DISABLE_PORT1) || !send_command(CMD_ENABLE_PORT2)) {
+        return false;
+    }
+    flush_output();
+    uint8_t config;
+    bool ok = send_command(CMD_READ_CONFIG) && read_data(&config);
+    if (ok) {
+        config &= (uint8_t)~CONFIG_PORT2_CLOCK_OFF;
+        config |= CONFIG_PORT2_IRQ;
+        ok = send_command(CMD_WRITE_CONFIG) && send_data(config) &&
+             send_to_mouse(MOUSE_SET_DEFAULTS) && send_to_mouse(MOUSE_ENABLE_REPORTING);
+    }
+    flush_output();
+    (void)send_command(CMD_ENABLE_PORT1);
+    mouse_enabled = ok;
+    return ok;
 }
