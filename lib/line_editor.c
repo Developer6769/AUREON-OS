@@ -70,6 +70,11 @@ void line_editor_set_words(struct line_editor *editor, const char *const *words,
     editor->word_count = count;
 }
 
+void line_editor_set_completer(struct line_editor *editor, line_editor_completer completer)
+{
+    editor->completer = completer;
+}
+
 void line_editor_set_prompt_hook(struct line_editor *editor,
                                  void (*hook)(void *context, bool prompt))
 {
@@ -156,17 +161,31 @@ static int starts_with(const char *word, const char *prefix, size_t length)
     return 1;
 }
 
+/* What a match is listed as: a path's last part (with its '/' if it is a
+ * directory), any other word whole. */
+static const char *shown_part(const char *word)
+{
+    const char *start = word;
+    for (const char *p = word; *p != '\0'; p++) {
+        if (*p == '/' && p[1] != '\0') {
+            start = p + 1;
+        }
+    }
+    return start;
+}
+
 /* Write the matches on a line of their own, then the prompt and the line
  * again, with the cursor back where it was. */
-static void list_matches(struct line_editor *editor, size_t prefix_length)
+static void list_matches(struct line_editor *editor, const char *const *words, size_t count,
+                         const char *prefix, size_t prefix_length)
 {
     const size_t cursor = editor->cursor;
     move_to_end(editor);
     put(editor, '\n');
     int first = 1;
-    for (size_t i = 0; i < editor->word_count; i++) {
-        const char *word = editor->words[i];
-        if (!starts_with(word, editor->line, prefix_length)) {
+    for (size_t i = 0; i < count; i++) {
+        const char *word = words[i];
+        if (!starts_with(word, prefix, prefix_length)) {
             continue;
         }
         if (!first) {
@@ -174,7 +193,7 @@ static void list_matches(struct line_editor *editor, size_t prefix_length)
             put(editor, ' ');
         }
         first = 0;
-        for (const char *p = word; *p != '\0'; p++) {
+        for (const char *p = shown_part(word); *p != '\0'; p++) {
             put(editor, *p);
         }
     }
@@ -197,23 +216,44 @@ static void list_matches(struct line_editor *editor, size_t prefix_length)
 
 static void complete(struct line_editor *editor)
 {
-    /* Only the first word, with the cursor at its end. */
-    const size_t prefix_length = editor->cursor;
-    for (size_t i = 0; i < prefix_length; i++) {
-        if (editor->line[i] == ' ') {
-            return;
-        }
-    }
+    /* The word that ends at the cursor (which must be at a word's end). */
     if (editor->cursor < editor->length && editor->line[editor->cursor] != ' ') {
         return;
+    }
+    size_t start = editor->cursor;
+    while (start > 0 && editor->line[start - 1] != ' ') {
+        start--;
+    }
+    const char *prefix = editor->line + start;
+    const size_t prefix_length = editor->cursor - start;
+
+    /* The first word from the command names; the others from the
+     * completer, if there is one. */
+    const char *const *words = editor->words;
+    size_t count = editor->word_count;
+    bool first_word = true;
+    for (size_t i = 0; i < start; i++) {
+        first_word &= editor->line[i] == ' ';
+    }
+    if (!first_word) {
+        char word[LINE_EDITOR_MAX + 1];
+        for (size_t i = 0; i < prefix_length; i++) {
+            word[i] = prefix[i];
+        }
+        word[prefix_length] = '\0';
+        count = editor->completer != NULL
+                    ? editor->completer(editor->context, word, editor->candidates,
+                                        LINE_EDITOR_CANDIDATES)
+                    : 0;
+        words = editor->candidates;
     }
 
     const char *match = NULL;
     size_t matches = 0;
     size_t common = 0; /* length of the start all matches share */
-    for (size_t i = 0; i < editor->word_count; i++) {
-        const char *word = editor->words[i];
-        if (!starts_with(word, editor->line, prefix_length)) {
+    for (size_t i = 0; i < count; i++) {
+        const char *word = words[i];
+        if (!starts_with(word, prefix, prefix_length)) {
             continue;
         }
         if (matches == 0) {
@@ -235,13 +275,16 @@ static void complete(struct line_editor *editor)
         insert(editor, match[i]);
     }
     if (matches == 1) {
+        if (common > 0 && match[common - 1] == '/') {
+            return; /* a directory: more may follow */
+        }
         if (editor->cursor == editor->length) {
             insert(editor, ' ');
         } else {
             put(editor, editor->line[editor->cursor++]); /* step over the space */
         }
     } else if (common == prefix_length) {
-        list_matches(editor, prefix_length);
+        list_matches(editor, words, count, prefix, prefix_length);
     }
 }
 
