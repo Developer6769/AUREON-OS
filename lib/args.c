@@ -13,6 +13,12 @@ static bool is_separator(char c)
 
 enum args_result args_split(char *line, char **argv, size_t max_args, size_t *argc)
 {
+    return args_split_quoted(line, argv, NULL, max_args, argc);
+}
+
+enum args_result args_split_quoted(char *line, char **argv, bool *quoted_out, size_t max_args,
+                                   size_t *argc)
+{
     /*
      * `read` scans the input; `write` builds the arguments in the same
      * buffer, never ahead of `read`, because removing quotes and adding
@@ -35,12 +41,18 @@ enum args_result args_split(char *line, char **argv, size_t max_args, size_t *ar
         if (count == max_args) {
             return ARGS_TOO_MANY;
         }
+        if (quoted_out != NULL) {
+            quoted_out[count] = false;
+        }
         argv[count++] = write;
 
         bool quoted = false;
         while (*read != '\0' && (quoted || !is_separator(*read))) {
             if (*read == '"') {
                 quoted = !quoted;
+                if (quoted_out != NULL) {
+                    quoted_out[count - 1] = true;
+                }
             } else {
                 *write++ = *read;
             }

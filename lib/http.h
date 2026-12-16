@@ -43,4 +43,25 @@ struct http_response {
 /* Read the status line and headers at the start of `data`. */
 enum http_head http_parse_head(const char *data, size_t size, struct http_response *response);
 
+/* The server side. */
+#define HTTP_METHOD_MAX 7
+
+struct http_request {
+    char method[HTTP_METHOD_MAX + 1]; /* "GET" */
+    char path[HTTP_PATH_MAX + 1];     /* decoded (%41 is 'A'), without ?query */
+};
+
+/*
+ * The request line at the start of `data`, once the whole head (up to a
+ * blank line) is there: "GET /path HTTP/1.x". HTTP_HEAD_BAD for anything
+ * else, a path not starting with '/', a bad %-escape or a NUL in it.
+ */
+enum http_head http_parse_request(const char *data, size_t size, struct http_request *request);
+
+/* "text/html", "text/plain", ... from a file name's extension. */
+const char *http_content_type(const char *name);
+
+/* "OK", "Not Found", ... for a status code. */
+const char *http_reason(unsigned int status);
+
 #endif /* AUREON_LIB_HTTP_H */

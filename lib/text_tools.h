@@ -40,4 +40,29 @@ bool text_contains(const char *line, size_t length, const char *pattern, bool ig
 void text_hexdump_line(char out[TEXT_HEXDUMP_LINE], uint64_t offset, const uint8_t *data,
                        size_t count);
 
+/* A line of a text: `length` bytes at `start`, without its '\n'. */
+struct text_line {
+    const char *start;
+    size_t length;
+};
+
+/* The lines of data[0 .. size), up to `max` of them; returns how many
+ * there are (which may be more than `max`). A final '\n' ends the last
+ * line rather than starting an empty one. */
+size_t text_split_lines(const char *data, size_t size, struct text_line *lines, size_t max);
+
+enum text_sort_flags {
+    TEXT_SORT_REVERSE = 1, /* largest first */
+    TEXT_SORT_NUMERIC = 2, /* by the number each line starts with */
+    TEXT_SORT_FOLD = 4,    /* case ignored */
+};
+
+/* Sort `count` lines (bytewise unless the flags say otherwise); equal
+ * lines keep their order. `scratch` holds `count` lines while it works. */
+void text_sort_lines(struct text_line *lines, size_t count, struct text_line *scratch,
+                     unsigned int flags);
+
+/* Whether two lines are equal, case ignored if asked. */
+bool text_lines_equal(struct text_line a, struct text_line b, bool ignore_case);
+
 #endif /* AUREON_LIB_TEXT_TOOLS_H */
