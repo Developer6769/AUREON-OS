@@ -6,6 +6,59 @@ An experimental 64-bit operating system for x86_64, written from scratch in C17
 and assembly. It boots through UEFI using the Limine bootloader and is
 developed and tested in QEMU.
 
+## Try it without building
+
+Every commit to `main` that passes the tests is published as a ready-made
+ISO: **[download `aureon-os.iso` from the latest release](https://github.com/Developer6769/AUREON-OS/releases/latest)**
+(`aureon-os.iso.sha256` next to it is its checksum). AUREON OS boots
+through UEFI, so the virtual machine needs UEFI firmware; the commands below
+include it. Give it 256 MB of memory or more.
+
+**QEMU on Windows** ([installer](https://qemu.weilnetz.de/w64/); it comes
+with the UEFI firmware), in PowerShell from the folder with the ISO:
+
+```powershell
+& "C:\Program Files\qemu\qemu-system-x86_64.exe" -machine q35 -m 256M `
+  -drive "if=pflash,format=raw,readonly=on,file=C:\Program Files\qemu\share\edk2-x86_64-code.fd" `
+  -cdrom aureon-os.iso
+```
+
+**QEMU on Linux** (`sudo apt install qemu-system-x86 ovmf` on Debian or
+Ubuntu):
+
+```bash
+qemu-system-x86_64 -machine q35 -m 256M \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -cdrom aureon-os.iso
+```
+
+Other distributions keep the firmware elsewhere, for example
+`/usr/share/edk2/x64/OVMF_CODE.4m.fd` on Arch or
+`/usr/share/edk2/ovmf/OVMF_CODE.fd` on Fedora.
+
+**QEMU on macOS** (`brew install qemu`):
+
+```bash
+qemu-system-x86_64 -machine q35 -m 256M \
+  -drive if=pflash,format=raw,readonly=on,file="$(brew --prefix qemu)/share/qemu/edk2-x86_64-code.fd" \
+  -cdrom aureon-os.iso
+```
+
+A window opens with the shell: type `help` for the commands, or `worm` for
+a game. The network works out of the box (try `host example.com`). To keep
+files across reboots, make a disk image (`qemu-img create -f raw disk.img
+64M`), add it with `-drive if=none,format=raw,id=disk0,file=disk.img
+-device ide-hd,drive=disk0,bus=ide.0`, and type `format disk` once in
+AUREON OS: the disk is then at `/disk`.
+
+**VirtualBox** (tested less than QEMU): create a virtual machine of type
+*Other*, version *Other/Unknown (64-bit)*, with 256 MB of memory; under
+*Settings > System* tick *Enable EFI*; under *Settings > Storage* put
+`aureon-os.iso` in the optical drive. Its default network card (Intel
+PRO/1000 MT) and SATA controller are ones AUREON OS drives.
+
+To build it yourself instead, see [Quick start](#quick-start).
+
 ## Status
 
 **Milestones 0.1 (first boot), 0.2 (CPU foundations), 0.3 (physical
@@ -51,21 +104,40 @@ firmware and Limine into its own C kernel, which:
   `user/*.c` into the kernel and installed in `/bin`), each in its own
   address space with W^X segments and a 64 KiB stack, talking to the
   kernel through `int 0x80` system calls (`exit`, `write`, `read_key`,
-  `sleep`, `time`, `getpid`, `yield`) whose pointers are checked; a fault
-  in a program ends only that program. Type a program's name (`hello`,
-  `spin`, `fault`) or path to run it, with `&` to run it in the background;
+  `poll_key`, `sleep`, `time`, `getpid`, `yield`, `read_file`,
+  `write_file`, `append_file`, `list`, `clear`, `move_cursor`,
+  `screen_size`) whose pointers are checked; a fault in a program ends only
+  that program, and Ctrl+C stops one. Type a program's name or path to run
+  it, with `&` to run it in the background: `worm` (a game: steer a
+  growing worm to the food), `tree` (a directory and everything under it),
+  `note` (keeps notes in `/home/notes.txt`), `hello`, `spin`, `fault`;
+- finds the Intel e1000/e1000e network card, gets an address by DHCP, and
+  speaks ARP, IPv4, ICMP, UDP, DNS and TCP: `ping` a host by name or
+  address, look names up with `host`, download files over HTTP with
+  `wget` (into memory or onto the disk), and serve files with `httpd`;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 32 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 54 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
-  `touch`, `cat`, `write`, `append`, `cp`, `rm` over one tree: a
+  `touch`, `cat`, `write`, `append`, `cp`, `mv`, `rm` over one tree: a
   filesystem in memory with the SATA disk's FAT32 volume (long file names,
   readable by mtools and other systems) mounted at `/disk`; `disk`,
-  `mount`, `format disk` and `df` for the disk;
+  `mount`, `format disk` and `df` for the disk; the text tools `head`,
+  `tail`, `wc`, `grep`, `sort`, `uniq`, `find`, `hexdump`, `crc32`,
+  `sha256` and `base64`; `calc`, an integer calculator with C's operators;
+  `run` for shell scripts (with `$1`...`$9`) and `set`/`unset` for
+  variables (`$NAME`, `${NAME}`); the network commands `ifconfig`,
+  `ping`, `host`, `wget` and `httpd`, a web server for files and
+  directory listings;
   `edit`, a full-screen text editor, and the thread commands `ps`, `kill`,
   `sleep`, `primes`; a trailing `&` runs a command in a background thread)
   with line editing, history, Tab completion and
-  PageUp/PageDown scrollback, sleeping between keys. From the
+  PageUp/PageDown scrollback, sleeping between keys. Wildcards (`*`, `?`,
+  `[a-z]`) in arguments become the matching names; pipes join commands
+  (`sort fruit | uniq -c | head -n 3`: each command's output becomes the
+  next one's file); `>` and `>>` save output to a file. The shell also
+  reads keys typed on the serial port, so `make run` works from a
+  terminal. From the
   framebuffer's setup on, all output appears on screen as well as on the
   serial port: under a title bar with a live clock, message tags in blue,
   the prompt in green, exception reports and panics in red.
@@ -218,7 +290,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.8 | User mode, system calls | **Done** (ELF64 programs in ring 3 with their own address spaces, `int 0x80`) |
 | 0.9 | VFS, filesystems, disk | **Done** (RAM filesystem, AHCI SATA driver, FAT32 with long names at `/disk`) |
 | 0.10 | Init, shell, utilities | Planned (a kernel shell exists; this is the user-mode one) |
-| 0.11 | Networking, hardening | Planned |
+| 0.11 | Networking, hardening | Networking **done** (e1000, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening planned |
 | 1.0 | Experimental release | Planned |
 
 ## License
