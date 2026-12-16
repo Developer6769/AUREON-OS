@@ -110,6 +110,13 @@ KERNEL_SRCS := \
 	lib/dns.c \
 	lib/http.c \
 	lib/crc32.c \
+	lib/expr.c \
+	lib/sha256.c \
+	lib/base64.c \
+	lib/expand.c \
+	lib/glob.c \
+	lib/diff.c \
+	lib/calendar.c \
 	lib/term_input.c \
 	lib/text_tools.c \
 	lib/ramfs.c \
@@ -161,6 +168,13 @@ UNIT_TEST_LINK_test_dhcp := lib/dhcp.c
 UNIT_TEST_LINK_test_dns := lib/dns.c
 UNIT_TEST_LINK_test_http := lib/http.c
 UNIT_TEST_LINK_test_crc32 := lib/crc32.c
+UNIT_TEST_LINK_test_expr := lib/expr.c
+UNIT_TEST_LINK_test_sha256 := lib/sha256.c
+UNIT_TEST_LINK_test_base64 := lib/base64.c
+UNIT_TEST_LINK_test_expand := lib/expand.c
+UNIT_TEST_LINK_test_glob := lib/glob.c
+UNIT_TEST_LINK_test_diff := lib/diff.c lib/text_tools.c
+UNIT_TEST_LINK_test_calendar := lib/calendar.c
 UNIT_TEST_LINK_test_term_input := lib/term_input.c
 UNIT_TEST_LINK_test_text_tools := lib/text_tools.c
 
@@ -283,7 +297,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # User programs (user/*.c): static ELF executables for ring 3, built into
 # the kernel image by kernel/programs.asm. No SSE: the kernel does not save
 # FPU state when it switches threads.
-USER_PROGRAMS := hello fault spin
+USER_PROGRAMS := hello fault spin tree worm note
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \

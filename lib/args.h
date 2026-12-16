@@ -12,6 +12,7 @@
 #ifndef AUREON_LIB_ARGS_H
 #define AUREON_LIB_ARGS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 enum args_result {
@@ -27,6 +28,11 @@ enum args_result {
  * must not be NULL; `argv` may be NULL only if `max_args` is 0.
  */
 enum args_result args_split(char *line, char **argv, size_t max_args, size_t *argc);
+
+/* The same, also telling for each argument whether any of it was quoted
+ * (quoted[i], for i < *argc; `quoted` has room for max_args). */
+enum args_result args_split_quoted(char *line, char **argv, bool *quoted, size_t max_args,
+                                   size_t *argc);
 
 /* A short description of a result, for error messages. */
 const char *args_result_name(enum args_result result);

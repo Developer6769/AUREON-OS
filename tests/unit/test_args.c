@@ -106,6 +106,24 @@ static void test_names(void)
     CHECK_EQ(strcmp(args_result_name(ARGS_UNTERMINATED_QUOTE), "unterminated quote"), 0);
 }
 
+static void test_quoted(void)
+{
+    char line[] = "find \"*.txt\" a\"b c\"d *.c \"\"";
+    char *argv[8];
+    bool quoted[8];
+    size_t argc;
+    CHECK_EQ(args_split_quoted(line, argv, quoted, 8, &argc), ARGS_OK);
+    CHECK_EQ(argc, 5);
+    CHECK_EQ(strcmp(argv[1], "*.txt"), 0);
+    CHECK_EQ(quoted[0], false);
+    CHECK_EQ(quoted[1], true);
+    CHECK_EQ(strcmp(argv[2], "ab cd"), 0);
+    CHECK_EQ(quoted[2], true);
+    CHECK_EQ(quoted[3], false);
+    CHECK_EQ(strcmp(argv[4], ""), 0);
+    CHECK_EQ(quoted[4], true);
+}
+
 int main(void)
 {
     test_empty_and_blank();
@@ -114,5 +132,6 @@ int main(void)
     test_errors();
     test_no_room();
     test_names();
+    test_quoted();
     UNIT_TEST_MAIN_END("args");
 }

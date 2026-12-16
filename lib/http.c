@@ -198,3 +198,140 @@ enum http_head http_parse_head(const char *data, size_t size, struct http_respon
     }
     return HTTP_HEAD_DONE;
 }
+
+/* Where the blank line ending the head is, or 0 if it has not come. */
+static size_t head_end(const char *data, size_t size)
+{
+    for (size_t i = 0; i + 1 < size; i++) {
+        if (data[i] == '\n' && data[i + 1] == '\n') {
+            return i + 2;
+        }
+        if (i + 3 < size && data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' &&
+            data[i + 3] == '\n') {
+            return i + 4;
+        }
+    }
+    return 0;
+}
+
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') {
+        return (c | 0x20) - 'a' + 10;
+    }
+    return -1;
+}
+
+enum http_head http_parse_request(const char *data, size_t size, struct http_request *request)
+{
+    if (head_end(data, size) == 0) {
+        return HTTP_HEAD_INCOMPLETE;
+    }
+    size_t i = 0, n = 0;
+    while (i < size && data[i] >= 'A' && data[i] <= 'Z') {
+        if (n == HTTP_METHOD_MAX) {
+            return HTTP_HEAD_BAD;
+        }
+        request->method[n++] = data[i++];
+    }
+    request->method[n] = '\0';
+    if (n == 0 || i >= size || data[i++] != ' ' || i >= size || data[i] != '/') {
+        return HTTP_HEAD_BAD;
+    }
+    n = 0;
+    bool query = false;
+    for (; i < size && data[i] != ' ' && data[i] != '\r' && data[i] != '\n'; i++) {
+        char c = data[i];
+        if (c == '?') {
+            query = true;
+        }
+        if (query) {
+            continue;
+        }
+        if (c == '%') {
+            const int high = i + 2 < size ? hex_digit(data[i + 1]) : -1;
+            const int low = i + 2 < size ? hex_digit(data[i + 2]) : -1;
+            if (high < 0 || low < 0 || (high == 0 && low == 0)) {
+                return HTTP_HEAD_BAD;
+            }
+            c = (char)(high * 16 + low);
+            i += 2;
+        }
+        if (n == HTTP_PATH_MAX) {
+            return HTTP_HEAD_BAD;
+        }
+        request->path[n++] = c;
+    }
+    request->path[n] = '\0';
+    static const char version[] = " HTTP/1.";
+    for (size_t k = 0; version[k] != '\0'; k++, i++) {
+        if (i >= size || data[i] != version[k]) {
+            return HTTP_HEAD_BAD;
+        }
+    }
+    return HTTP_HEAD_DONE;
+}
+
+static bool ends_with(const char *name, const char *suffix)
+{
+    size_t n = 0, s = 0;
+    while (name[n] != '\0') {
+        n++;
+    }
+    while (suffix[s] != '\0') {
+        s++;
+    }
+    if (s > n) {
+        return false;
+    }
+    for (size_t i = 0; i < s; i++) {
+        const char c = name[n - s + i];
+        if ((c >= 'A' && c <= 'Z' ? (char)(c | 0x20) : c) != suffix[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const char *http_content_type(const char *name)
+{
+    static const struct {
+        const char *suffix, *type;
+    } types[] = {
+        {".html", "text/html"}, {".htm", "text/html"},      {".txt", "text/plain"},
+        {".css", "text/css"},   {".js", "text/javascript"}, {".json", "application/json"},
+        {".png", "image/png"},  {".jpg", "image/jpeg"},     {".jpeg", "image/jpeg"},
+        {".gif", "image/gif"},  {".svg", "image/svg+xml"},  {".md", "text/plain"},
+        {".c", "text/plain"},   {".h", "text/plain"},
+    };
+    for (size_t i = 0; i < sizeof types / sizeof types[0]; i++) {
+        if (ends_with(name, types[i].suffix)) {
+            return types[i].type;
+        }
+    }
+    return "application/octet-stream";
+}
+
+const char *http_reason(unsigned int status)
+{
+    switch (status) {
+    case 200:
+        return "OK";
+    case 400:
+        return "Bad Request";
+    case 403:
+        return "Forbidden";
+    case 404:
+        return "Not Found";
+    case 405:
+        return "Method Not Allowed";
+    case 413:
+        return "Payload Too Large";
+    case 500:
+        return "Internal Server Error";
+    }
+    return "Unknown";
+}
