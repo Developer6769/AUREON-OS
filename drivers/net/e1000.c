@@ -202,8 +202,7 @@ bool e1000_init(void)
 {
     const struct pci_function *card = find_card();
     if (card == NULL) {
-        console_write("[net] no supported network card\n");
-        return false;
+        return false; /* nic_init() says so if no driver has a card */
     }
     const uint32_t bar = pci_read32(card, PCI_REG_BAR(0));
     if ((bar & 1) != 0 || (bar & ~0xfu) == 0) {

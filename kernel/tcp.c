@@ -6,7 +6,7 @@
  */
 #include "kernel/tcp.h"
 
-#include "drivers/net/e1000.h"
+#include "drivers/net/nic.h"
 #include "drivers/timer/pit.h"
 #include "kernel/net.h"
 #include "kernel/net_internal.h"
@@ -18,7 +18,7 @@
 #include <stdint.h>
 
 #define BUFFER_SIZE    65536u
-#define OUR_MSS        (E1000_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_TCP_HEADER)
+#define OUR_MSS        (NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_TCP_HEADER)
 #define RETRANSMIT_MS  500
 #define CONNECT_RESEND 1000
 #define FIRST_PORT     40000
@@ -82,7 +82,7 @@ static bool send_segment(uint8_t *frame, struct connection *c, uint8_t flags, ui
         .flags = flags,
         .window = window(c),
     };
-    const size_t n = net_tcp_build(tcp, E1000_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER,
+    const size_t n = net_tcp_build(tcp, NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER,
                                    net_address(), c->remote, &segment, OUR_MSS, payload_size);
     return n != 0 && net_send_ip_frame(frame, c->remote_mac, c->remote, NET_PROTO_TCP, n);
 }
@@ -296,6 +296,28 @@ static void release(struct connection *c)
         kfree(c->buffer);
     }
     *c = (struct connection){.state = FREE, .listener = -1};
+}
+
+size_t tcp_list(struct tcp_info *info, size_t max)
+{
+    static const char *const names[] = {"free",     "listen",      "syn-received",
+                                        "syn-sent", "established", "closed"};
+    size_t n = 0;
+    for (int i = 0; i < TCP_CONNECTIONS; i++) {
+        const struct connection *c = &connections[i];
+        if (c->state == FREE) {
+            continue;
+        }
+        if (n < max) {
+            info[n] = (struct tcp_info){.state = names[c->state],
+                                        .remote = c->remote,
+                                        .local_port = c->local_port,
+                                        .remote_port = c->remote_port,
+                                        .queued = c->count};
+        }
+        n++;
+    }
+    return n;
 }
 
 static struct connection *get(int connection)

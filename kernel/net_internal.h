@@ -29,7 +29,7 @@ net_ip net_address(void);
  * waits, so frames are handled meanwhile). */
 bool net_next_hop_locked(net_ip ip, uint8_t mac[6]);
 
-/* The two frame buffers (E1000_FRAME_MAX bytes): frame_out for what a
+/* The two frame buffers (NIC_FRAME_MAX bytes): frame_out for what a
  * caller sends, frame_reply for what is sent while handling a frame. The
  * IP payload starts at NET_ETH_HEADER + NET_IP_HEADER. */
 uint8_t *net_frame_out(void);

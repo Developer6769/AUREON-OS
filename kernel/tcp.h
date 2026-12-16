@@ -54,4 +54,15 @@ void tcp_close(int connection);
 
 const char *tcp_error_name(int error);
 
+/* A connection, for netstat. */
+struct tcp_info {
+    const char *state; /* "listen", "syn-received", "syn-sent", "established", "closed" */
+    net_ip remote;
+    uint16_t local_port, remote_port;
+    size_t queued; /* received bytes not yet read */
+};
+
+/* The connections in use, up to `max`. Returns how many there are. */
+size_t tcp_list(struct tcp_info *info, size_t max);
+
 #endif /* AUREON_KERNEL_TCP_H */

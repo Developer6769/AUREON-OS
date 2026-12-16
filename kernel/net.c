@@ -4,7 +4,7 @@
 #include "kernel/net.h"
 
 #include "arch/x86_64/cpu.h"
-#include "drivers/net/e1000.h"
+#include "drivers/net/nic.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
 #include "kernel/net_internal.h"
@@ -22,7 +22,7 @@
 #define ARP_ENTRIES     16
 #define ARP_TIMEOUT_MS  1000
 #define UDP_SLOTS       4
-#define UDP_PAYLOAD_MAX (E1000_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_UDP_HEADER)
+#define UDP_PAYLOAD_MAX (NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_UDP_HEADER)
 
 static const uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 
@@ -37,6 +37,7 @@ static struct {
     uint8_t mac[6];
 } arp_cache[ARP_ENTRIES];
 static unsigned int arp_next;
+static struct net_stats stats;
 
 /* The echo reply net_ping() waits for. */
 static struct {
@@ -55,11 +56,11 @@ static struct {
     uint8_t data[UDP_PAYLOAD_MAX];
 } udp_slots[UDP_SLOTS];
 
-static uint8_t frame_in[E1000_FRAME_MAX];
-static uint8_t frame_out[E1000_FRAME_MAX];
+static uint8_t frame_in[NIC_FRAME_MAX];
+static uint8_t frame_out[NIC_FRAME_MAX];
 /* For what is sent while frames are handled (replies, ACKs), so that a
  * frame being put together in frame_out is left alone. */
-static uint8_t frame_reply[E1000_FRAME_MAX];
+static uint8_t frame_reply[NIC_FRAME_MAX];
 
 /* ---- Taking turns -------------------------------------------------------- */
 
@@ -140,7 +141,8 @@ static void send_arp(uint16_t operation, const uint8_t eth_to[6], const uint8_t 
     uint8_t frame[NET_ETH_HEADER + NET_ARP_SIZE];
     size_t n = net_eth_build(frame, sizeof frame, eth_to, our_mac, NET_ETHERTYPE_ARP);
     n += net_arp_build(frame + n, sizeof frame - n, &arp);
-    e1000_send(frame, n);
+    stats.frames_out++;
+    nic_send(frame, n);
 }
 
 static void handle_frame(const uint8_t *frame, size_t size);
@@ -149,7 +151,7 @@ static void handle_frame(const uint8_t *frame, size_t size);
 static void poll_locked(void)
 {
     size_t size;
-    while ((size = e1000_receive(frame_in)) != 0) {
+    while ((size = nic_receive(frame_in)) != 0) {
         handle_frame(frame_in, size);
     }
 }
@@ -190,10 +192,11 @@ static bool next_hop_mac(net_ip ip, uint8_t mac[6])
 bool net_send_ip_frame(uint8_t *frame, const uint8_t mac[6], net_ip destination, uint8_t protocol,
                        size_t payload_size)
 {
-    net_eth_build(frame, E1000_FRAME_MAX, mac, our_mac, NET_ETHERTYPE_IP);
-    net_ip_build(frame + NET_ETH_HEADER, E1000_FRAME_MAX - NET_ETH_HEADER, protocol, config.address,
+    net_eth_build(frame, NIC_FRAME_MAX, mac, our_mac, NET_ETHERTYPE_IP);
+    net_ip_build(frame + NET_ETH_HEADER, NIC_FRAME_MAX - NET_ETH_HEADER, protocol, config.address,
                  destination, next_ip_id++, payload_size);
-    return e1000_send(frame, NET_ETH_HEADER + NET_IP_HEADER + payload_size);
+    stats.frames_out++;
+    return nic_send(frame, NET_ETH_HEADER + NET_IP_HEADER + payload_size);
 }
 
 /* Send the `payload_size` bytes at frame_out[NET_ETH_HEADER +
@@ -271,29 +274,59 @@ static void handle_udp(const struct net_ip_packet *ip)
 
 static void handle_frame(const uint8_t *frame, size_t size)
 {
+    stats.frames_in++;
     struct net_eth eth;
     if (!net_eth_parse(frame, size, &eth)) {
+        stats.ignored++;
         return;
     }
     if (eth.type == NET_ETHERTYPE_ARP) {
+        stats.arp_in++;
         handle_arp(&eth);
         return;
     }
     struct net_ip_packet ip;
     if (eth.type != NET_ETHERTYPE_IP || !net_ip_parse(eth.payload, eth.payload_size, &ip)) {
+        stats.ignored++;
         return;
     }
     /* Ours, broadcast, or (before an address) anything. */
     if (ip.destination != config.address && ip.destination != 0xffffffffu && config.address != 0) {
+        stats.ignored++;
         return;
     }
     if (ip.protocol == NET_PROTO_ICMP) {
+        stats.icmp_in++;
         handle_icmp(&eth, &ip);
     } else if (ip.protocol == NET_PROTO_UDP) {
+        stats.udp_in++;
         handle_udp(&ip);
     } else if (ip.protocol == NET_PROTO_TCP && config.address != 0) {
+        stats.tcp_in++;
         tcp_input(eth.source, &ip);
+    } else {
+        stats.ignored++;
     }
+}
+
+void net_get_stats(struct net_stats *out)
+{
+    *out = stats;
+}
+
+size_t net_arp_entries(net_ip *ips, uint8_t (*macs)[6], size_t max)
+{
+    size_t n = 0;
+    for (unsigned int i = 0; i < ARP_ENTRIES; i++) {
+        if (arp_cache[i].ip != 0) {
+            if (n < max) {
+                ips[n] = arp_cache[i].ip;
+                copy_mac(macs[n], arp_cache[i].mac);
+            }
+            n++;
+        }
+    }
+    return n;
 }
 
 /* ---- For kernel/tcp.c (net_internal.h) ------------------------------------------ */
@@ -349,7 +382,7 @@ uint8_t *net_frame_reply(void)
 
 void net_init(void)
 {
-    if (!e1000_present(our_mac)) {
+    if (!nic_present(our_mac)) {
         return;
     }
     /* QEMU's user network: us, its gateway and its DNS server. */
