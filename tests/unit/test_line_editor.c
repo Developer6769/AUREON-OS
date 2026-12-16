@@ -13,6 +13,7 @@
 #include "unit_test.h"
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -419,6 +420,58 @@ static void test_completion(void)
     CHECK_EQ(strcmp(f.terminal.finished, "version  verify  very"), 0);
 }
 
+/* A completer over a few paths, as the shell's lists a directory. */
+static const char *const paths[] = {"/tmp/fruit", "/tmp/fig.txt", "/tmp/sub/", "/home/"};
+static char last_word[LINE_EDITOR_MAX + 1];
+
+static size_t complete_paths(void *context, const char *word, const char **candidates, size_t max)
+{
+    (void)context;
+    snprintf(last_word, sizeof last_word, "%s", word);
+    size_t n = 0;
+    for (size_t i = 0; i < sizeof paths / sizeof paths[0] && n < max; i++) {
+        if (strncmp(paths[i], word, strlen(word)) == 0) {
+            candidates[n++] = paths[i];
+        }
+    }
+    return n;
+}
+
+static void test_path_completion(void)
+{
+    struct fixture f;
+    setup_with_prompt(&f, "> ");
+    line_editor_set_words(&f.editor, words, WORD_COUNT);
+
+    /* Without a completer, only the first word completes. */
+    type(&f, "cat /tm");
+    tab(&f);
+    check_line(&f, "cat /tm", 7);
+    line_editor_set_completer(&f.editor, complete_paths);
+    tab(&f);
+    check_line(&f, "cat /tmp/", 9); /* what all three share */
+    CHECK_EQ(strcmp(last_word, "/tm"), 0);
+    tab(&f);
+    CHECK_EQ(strcmp(f.terminal.finished, "fruit  fig.txt  sub/"), 0); /* last parts */
+    check_line(&f, "cat /tmp/", 9);
+    type(&f, "fr");
+    tab(&f);
+    check_line(&f, "cat /tmp/fruit ", 15);
+    enter(&f, "cat /tmp/fruit ");
+
+    /* A directory gets no space: its names may follow. */
+    type(&f, "ls /tmp/s");
+    tab(&f);
+    check_line(&f, "ls /tmp/sub/", 12);
+    enter(&f, "ls /tmp/sub/");
+
+    /* The first word still completes from the command names. */
+    type(&f, "upt");
+    tab(&f);
+    check_line(&f, "uptime ", 7);
+    enter(&f, "uptime ");
+}
+
 /* Where the terminal's cursor was at each prompt hook call. */
 static size_t hook_cursors[8];
 static bool hook_states[8];
@@ -558,6 +611,7 @@ int main(void)
     test_history_keeps_the_newest();
     test_completion();
     test_completion_at_the_length_limit();
+    test_path_completion();
     test_prompt_hook();
     test_history_access();
     test_random_keys();

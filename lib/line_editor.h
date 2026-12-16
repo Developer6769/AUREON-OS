@@ -18,8 +18,12 @@
  *   '\n'           finish the line; it joins the history unless it is empty
  *                  or the same as the newest entry
  *   Ctrl+C         abandon the line ("^C" is shown)
- *   Tab            complete the first word from the words given to
- *                  line_editor_set_words(), when the cursor is at its end:
+ *   Tab            complete the word at the cursor (which must be at its
+ *                  end): the first from the words given to
+ *                  line_editor_set_words(), the others from the
+ *                  completer's candidates (file names, say; one ending in
+ *                  '/' gets no space after it, and a list shows only the
+ *                  part after the last '/'):
  *                  one match is completed and followed by a space; several
  *                  are extended to their longest common start, and if that
  *                  adds nothing they are listed on a line of their own and
@@ -35,8 +39,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LINE_EDITOR_MAX     120 /* characters in a line */
-#define LINE_EDITOR_HISTORY 16  /* lines remembered */
+#define LINE_EDITOR_MAX        120 /* characters in a line */
+#define LINE_EDITOR_HISTORY    16  /* lines remembered */
+#define LINE_EDITOR_CANDIDATES 64  /* completions of a word other than the first */
+
+/*
+ * Candidates to complete `word` (not the first of the line) with: whole
+ * words that start with it, pointers into the completer's own storage,
+ * valid until it is called again. Returns how many (at most `max`).
+ */
+typedef size_t (*line_editor_completer)(void *context, const char *word, const char **candidates,
+                                        size_t max);
 
 enum line_editor_result {
     LINE_EDITOR_EDITING,   /* the line is not finished */
@@ -60,6 +73,8 @@ struct line_editor {
     const char *const *words;
     size_t word_count;
     const char *prompt;
+    line_editor_completer completer;
+    const char *candidates[LINE_EDITOR_CANDIDATES];
     /* Called with true before the prompt is drawn again, false after. */
     void (*prompt_hook)(void *context, bool prompt);
     void (*putc)(void *context, char c);
@@ -72,6 +87,9 @@ void line_editor_init(struct line_editor *editor, void (*putc)(void *context, ch
 
 /* The words Tab completes (none at first). They must stay valid. */
 void line_editor_set_words(struct line_editor *editor, const char *const *words, size_t count);
+
+/* Complete words after the first with `completer` (none at first). */
+void line_editor_set_completer(struct line_editor *editor, line_editor_completer completer);
 
 /* Have `hook` called around each redraw of the prompt, as (context, true)
  * before it and (context, false) after: the shell uses it to color the

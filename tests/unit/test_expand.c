@@ -19,6 +19,9 @@ static const char *lookup(void *context, const char *name, size_t length)
     if (length == 5 && memcmp(name, "EMPTY", 5) == 0) {
         return "";
     }
+    if (length == 1 && name[0] == '?') {
+        return "42";
+    }
     return NULL;
 }
 
@@ -64,5 +67,9 @@ int main(void)
     CHECK_EQ(expand_valid_name("1A", 2), 0);
     CHECK_EQ(expand_valid_name("A-B", 3), 0);
     CHECK_EQ(expand_valid_name("", 0), 0);
+    /* $? is the last exit status. */
+    CHECK_EQ(strcmp(expand("status $?."), "status 42."), 0);
+    CHECK_EQ(strcmp(expand("$?$?"), "4242"), 0);
+    CHECK_EQ(strcmp(expand("\\$?"), "$?"), 0);
     UNIT_TEST_MAIN_END("expand");
 }

@@ -50,6 +50,9 @@ enum expand_result expand_variables(const char *in, char *out, size_t size, expa
             }
             insert = lookup(context, in + i + 2, end - i - 2);
             i = end + 1;
+        } else if (in[i] == '$' && in[i + 1] == '?') { /* the last exit status */
+            insert = lookup(context, "?", 1);
+            i += 2;
         } else if (in[i] == '$' && name_start(in[i + 1])) {
             size_t end = i + 1;
             while (name_char(in[end])) {
