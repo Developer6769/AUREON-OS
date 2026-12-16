@@ -3,6 +3,7 @@
  */
 #include "mm/kheap.h"
 
+#include "arch/x86_64/cpu.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
@@ -40,7 +41,11 @@ void *kmalloc(size_t size)
     if (!initialized) {
         panic("kmalloc: the heap is not initialized");
     }
-    return heap_alloc(&kernel_heap, size);
+    /* Threads share the heap: one change at a time. */
+    const bool enabled = cpu_interrupts_save();
+    void *memory = heap_alloc(&kernel_heap, size);
+    cpu_interrupts_restore(enabled);
+    return memory;
 }
 
 void *kzalloc(size_t size)
@@ -56,7 +61,10 @@ void *kzalloc(size_t size)
 
 void kfree(void *pointer)
 {
-    switch (heap_free(&kernel_heap, pointer)) {
+    const bool enabled = cpu_interrupts_save();
+    const enum heap_result result = heap_free(&kernel_heap, pointer);
+    cpu_interrupts_restore(enabled);
+    switch (result) {
     case HEAP_OK:
         return;
     case HEAP_NOT_A_HEAP_POINTER:

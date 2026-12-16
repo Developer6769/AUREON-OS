@@ -8,6 +8,7 @@
  */
 #include "kernel/console.h"
 
+#include "arch/x86_64/cpu.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/video/fb_console.h"
 #include "lib/format.h"
@@ -20,7 +21,8 @@ static bool alert = false;
 static bool prompt = false;
 static struct line_styler styler = {.line_start = true, .in_tag = false};
 
-void console_putc(char c)
+/* One character; the callers keep other threads out. */
+static void put(char c)
 {
     const enum line_style style = line_styler_next(&styler, c);
     enum fb_console_color color = FB_CONSOLE_NORMAL;
@@ -36,14 +38,24 @@ void console_putc(char c)
     fb_console_putc(c);
 }
 
+/* Threads share the console: each call's text goes out whole. */
+void console_putc(char c)
+{
+    const bool enabled = cpu_interrupts_save();
+    put(c);
+    cpu_interrupts_restore(enabled);
+}
+
 void console_write(const char *str)
 {
     if (str == NULL) {
         return;
     }
+    const bool enabled = cpu_interrupts_save();
     for (const char *p = str; *p != '\0'; p++) {
-        console_putc(*p);
+        put(*p);
     }
+    cpu_interrupts_restore(enabled);
 }
 
 static void set_resting_color(void)
@@ -66,14 +78,17 @@ void console_set_prompt(bool on)
 
 void console_clear(void)
 {
+    const bool enabled = cpu_interrupts_save();
     uart16550_write("\x1b[2J\x1b[H");
     fb_console_clear();
     line_styler_init(&styler);
+    cpu_interrupts_restore(enabled);
 }
 
 void console_move_cursor(uint32_t x, uint32_t y)
 {
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    const bool enabled = cpu_interrupts_save();
     uart16550_write("\x1b[");
     format_dec_u64(number, sizeof number, (uint64_t)y + 1);
     uart16550_write(number);
@@ -82,6 +97,7 @@ void console_move_cursor(uint32_t x, uint32_t y)
     uart16550_write(number);
     uart16550_putc('H');
     fb_console_move_cursor(x, y);
+    cpu_interrupts_restore(enabled);
 }
 
 void console_scroll_view(int32_t delta)

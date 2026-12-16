@@ -7,6 +7,7 @@
 #include "arch/x86_64/pic.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
+#include "kernel/sched.h"
 #include "lib/format.h"
 
 #include <stddef.h>
@@ -66,4 +67,7 @@ void irq_dispatch(struct interrupt_frame *frame)
     }
     handlers[irq](frame);
     pic_end_of_interrupt(irq);
+    /* After the end of interrupt: another thread may run before this one
+     * returns from the interrupt. */
+    sched_irq_exit();
 }

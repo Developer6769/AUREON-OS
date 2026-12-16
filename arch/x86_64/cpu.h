@@ -4,6 +4,7 @@
 #ifndef AUREON_ARCH_X86_64_CPU_H
 #define AUREON_ARCH_X86_64_CPU_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /*
@@ -175,6 +176,23 @@ static inline uint64_t cpu_read_rflags(void)
                      "pop %0"
                      : "=r"(value));
     return value;
+}
+
+/* Disable interrupts, returning whether they were enabled, for
+ * cpu_interrupts_restore(): the two bracket a section that nothing may
+ * interrupt, such as one another thread could otherwise enter midway. */
+static inline bool cpu_interrupts_save(void)
+{
+    const bool enabled = (cpu_read_rflags() & CPU_RFLAGS_IF) != 0;
+    cpu_disable_interrupts();
+    return enabled;
+}
+
+static inline void cpu_interrupts_restore(bool enabled)
+{
+    if (enabled) {
+        cpu_enable_interrupts();
+    }
 }
 
 /* The time-stamp counter: counts at a constant rate since reset. */

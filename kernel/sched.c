@@ -1,0 +1,342 @@
+/*
+ * kernel/sched.c - Kernel threads and a round-robin scheduler. See sched.h.
+ */
+#include "kernel/sched.h"
+
+#include "arch/x86_64/cpu.h"
+#include "drivers/timer/pit.h"
+#include "kernel/console.h"
+#include "kernel/panic.h"
+#include "lib/format.h"
+#include "mm/vmm.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define STACK_PAGES 4 /* 16 KiB */
+
+struct thread {
+    enum sched_state state;
+    uint32_t id;
+    char name[SCHED_NAME_MAX + 1];
+    uint64_t rsp;       /* saved while not running */
+    uint64_t stack;     /* bottom, from vmm_alloc_pages(); 0 for thread 0 */
+    uint64_t wake_tick; /* while sleeping */
+    uint64_t ticks;
+};
+
+void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
+void context_switch_start(void);
+__attribute__((noreturn)) void sched_thread_start(void (*entry)(void *), void *argument);
+
+static struct thread threads[SCHED_MAX_THREADS];
+static struct thread *current;
+static uint32_t next_id;
+static unsigned int quantum_left;
+static volatile bool need_switch;
+static uint64_t switches;
+static bool initialized;
+static bool in_schedule; /* an interrupt while it waits must not re-enter it */
+
+void sched_init(const char *name)
+{
+    struct thread *t = &threads[0];
+    t->state = SCHED_READY;
+    t->id = next_id++;
+    size_t i = 0;
+    for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
+        t->name[i] = name[i];
+    }
+    t->name[i] = '\0';
+    current = t;
+    quantum_left = SCHED_QUANTUM_TICKS;
+    initialized = true;
+}
+
+/* Free the stacks of threads that exited (never the running one's). */
+static void reap(void)
+{
+    for (size_t i = 1; i < SCHED_MAX_THREADS; i++) {
+        struct thread *t = &threads[i];
+        if (t->state == SCHED_DEAD && t != current) {
+            vmm_free_pages(t->stack, STACK_PAGES);
+            t->stack = 0;
+            t->state = SCHED_UNUSED;
+        }
+    }
+}
+
+/* Wake sleepers whose time has come. */
+static void wake_sleepers(void)
+{
+    const uint64_t now = pit_ticks();
+    for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state == SCHED_SLEEPING && now >= threads[i].wake_tick) {
+            threads[i].state = SCHED_READY;
+        }
+    }
+}
+
+/* The next ready thread after the current one, or NULL. */
+static struct thread *pick_next(void)
+{
+    wake_sleepers();
+    const size_t at = (size_t)(current - threads);
+    for (size_t step = 1; step <= SCHED_MAX_THREADS; step++) {
+        struct thread *t = &threads[(at + step) % SCHED_MAX_THREADS];
+        if (t->state == SCHED_READY) {
+            return t;
+        }
+    }
+    return NULL;
+}
+
+/*
+ * Switch to the next ready thread; with interrupts disabled. If none is
+ * ready (the current one sleeps), wait for an interrupt and look again: a
+ * sleeper's tick, or a key that makes something runnable. Thread 0 never
+ * exits, so this is only reached while it lives.
+ */
+static void schedule(void)
+{
+    in_schedule = true;
+    struct thread *next = pick_next();
+    while (next == NULL) {
+        cpu_enable_interrupts_and_wait();
+        cpu_disable_interrupts();
+        next = pick_next();
+    }
+    in_schedule = false;
+    quantum_left = SCHED_QUANTUM_TICKS;
+    need_switch = false;
+    if (next == current) {
+        return;
+    }
+    struct thread *previous = current;
+    current = next;
+    switches++;
+    context_switch(&previous->rsp, next->rsp);
+    /* Back in `previous`, some time later. */
+}
+
+__attribute__((noreturn)) void sched_thread_start(void (*entry)(void *), void *argument)
+{
+    cpu_enable_interrupts();
+    entry(argument);
+    sched_exit();
+}
+
+uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argument)
+{
+    const bool enabled = cpu_interrupts_save();
+    reap();
+    struct thread *t = NULL;
+    for (size_t i = 1; i < SCHED_MAX_THREADS && t == NULL; i++) {
+        if (threads[i].state == SCHED_UNUSED) {
+            t = &threads[i];
+        }
+    }
+    const uint64_t stack = t == NULL ? 0 : vmm_alloc_pages(STACK_PAGES);
+    if (stack == 0) {
+        cpu_interrupts_restore(enabled);
+        return 0;
+    }
+    /* The first context_switch() into it pops six registers and returns to
+     * context_switch_start, leaving RSP 16-byte aligned. */
+    uint64_t *top = (uint64_t *)(stack + STACK_PAGES * 0x1000ull);
+    uint64_t *sp = top - 3;
+    *sp = (uint64_t)(uintptr_t)context_switch_start;
+    *--sp = 0;                             /* rbp */
+    *--sp = 0;                             /* rbx */
+    *--sp = (uint64_t)(uintptr_t)entry;    /* r12 */
+    *--sp = (uint64_t)(uintptr_t)argument; /* r13 */
+    *--sp = 0;                             /* r14 */
+    *--sp = 0;                             /* r15 */
+    t->rsp = (uint64_t)(uintptr_t)sp;
+    t->stack = stack;
+    t->id = next_id++;
+    t->ticks = 0;
+    size_t i = 0;
+    for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
+        t->name[i] = name[i];
+    }
+    t->name[i] = '\0';
+    t->state = SCHED_READY;
+    const uint32_t id = t->id;
+    cpu_interrupts_restore(enabled);
+    return id;
+}
+
+void sched_yield(void)
+{
+    const bool enabled = cpu_interrupts_save();
+    schedule();
+    cpu_interrupts_restore(enabled);
+}
+
+void sched_sleep(uint64_t ticks)
+{
+    const bool enabled = cpu_interrupts_save();
+    current->wake_tick = pit_ticks() + ticks;
+    current->state = SCHED_SLEEPING;
+    schedule();
+    cpu_interrupts_restore(enabled);
+}
+
+__attribute__((noreturn)) void sched_exit(void)
+{
+    cpu_disable_interrupts();
+    if (current == &threads[0]) {
+        panic("sched_exit: thread 0 cannot exit");
+    }
+    current->state = SCHED_DEAD;
+    schedule();
+    panic("sched_exit: a dead thread ran again");
+}
+
+static struct thread *find(uint32_t id)
+{
+    for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state != SCHED_UNUSED && threads[i].state != SCHED_DEAD &&
+            threads[i].id == id) {
+            return &threads[i];
+        }
+    }
+    return NULL;
+}
+
+bool sched_kill(uint32_t id)
+{
+    const bool enabled = cpu_interrupts_save();
+    struct thread *t = find(id);
+    const bool killed = t != NULL && t != &threads[0] && t != current;
+    if (killed) {
+        /* It is not running, and was interrupted with interrupts enabled,
+         * so it holds nothing the others need. */
+        t->state = SCHED_DEAD;
+        reap();
+    }
+    cpu_interrupts_restore(enabled);
+    return killed;
+}
+
+bool sched_alive(uint32_t id)
+{
+    const bool enabled = cpu_interrupts_save();
+    const bool alive = find(id) != NULL;
+    cpu_interrupts_restore(enabled);
+    return alive;
+}
+
+uint32_t sched_current_id(void)
+{
+    return current->id;
+}
+
+size_t sched_list(struct sched_info *out, size_t max)
+{
+    const bool enabled = cpu_interrupts_save();
+    size_t count = 0;
+    for (size_t i = 0; i < SCHED_MAX_THREADS && count < max; i++) {
+        const struct thread *t = &threads[i];
+        if (t->state == SCHED_UNUSED || t->state == SCHED_DEAD) {
+            continue;
+        }
+        struct sched_info *info = &out[count++];
+        info->id = t->id;
+        for (size_t j = 0; j <= SCHED_NAME_MAX; j++) {
+            info->name[j] = t->name[j];
+        }
+        info->state = t->state;
+        info->current = t == current;
+        info->ticks = t->ticks;
+    }
+    /* Slots are reused, so sort by id. */
+    for (size_t i = 1; i < count; i++) {
+        for (size_t j = i; j > 0 && out[j - 1].id > out[j].id; j--) {
+            const struct sched_info swap = out[j];
+            out[j] = out[j - 1];
+            out[j - 1] = swap;
+        }
+    }
+    cpu_interrupts_restore(enabled);
+    return count;
+}
+
+void sched_tick(void)
+{
+    if (!initialized) {
+        return;
+    }
+    current->ticks++;
+    if (quantum_left > 0) {
+        quantum_left--;
+    }
+    if (quantum_left == 0) {
+        need_switch = true;
+    }
+}
+
+void sched_irq_exit(void)
+{
+    if (initialized && need_switch && !in_schedule) {
+        schedule();
+    }
+}
+
+bool sched_others_ready(void)
+{
+    const bool enabled = cpu_interrupts_save();
+    const struct thread *next = pick_next();
+    cpu_interrupts_restore(enabled);
+    return next != NULL && next != current;
+}
+
+uint64_t sched_switch_count(void)
+{
+    return switches;
+}
+
+/* The self-test's threads: count up, sleeping now and then, and exit. */
+static volatile uint64_t test_counts[2];
+
+static void test_thread(void *argument)
+{
+    volatile uint64_t *count = argument;
+    for (int i = 0; i < 3; i++) {
+        (*count)++;
+        sched_sleep(1);
+    }
+    /* Busy, so only preemption lets the other threads run. */
+    const uint64_t until = pit_ticks() + 2 * SCHED_QUANTUM_TICKS;
+    while (pit_ticks() < until) {
+        cpu_pause();
+    }
+    (*count)++;
+}
+
+void sched_self_test(void)
+{
+    const uint64_t switches_before = switches;
+    const uint32_t a = sched_spawn("test-a", test_thread, (void *)&test_counts[0]);
+    const uint32_t b = sched_spawn("test-b", test_thread, (void *)&test_counts[1]);
+    if (a == 0 || b == 0) {
+        panic("sched self-test: cannot start threads");
+    }
+    const uint64_t deadline = pit_ticks() + 100;
+    while ((sched_alive(a) || sched_alive(b)) && pit_ticks() < deadline) {
+        sched_sleep(1);
+    }
+    if (sched_alive(a) || sched_alive(b) || test_counts[0] != 4 || test_counts[1] != 4) {
+        panic("sched self-test: threads did not run to the end");
+    }
+    const bool enabled = cpu_interrupts_save();
+    reap();
+    cpu_interrupts_restore(enabled);
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, switches - switches_before);
+    console_write("[sched] self-test: 2 threads ran, slept, were preempted and exited; ");
+    console_write(number);
+    console_write(" switches\n");
+}
