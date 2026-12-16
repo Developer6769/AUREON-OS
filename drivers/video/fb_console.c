@@ -35,12 +35,18 @@ static uint32_t palette[FB_CONSOLE_COLOR_COUNT];
 
 /* Where the cursor bar is drawn, so it can be erased when it moves. */
 static bool cursor_shown = false;
+/* While hidden (the desktop has the screen), text still goes into the grid
+ * but nothing is drawn. */
+static bool hidden = false;
 static uint32_t cursor_x, cursor_y;
 
 /* One character cell at pixel (left, top): the glyph in `foreground` on
  * `fill`. */
 static void draw_glyph(uint32_t left, uint32_t top, char c, uint32_t foreground, uint32_t fill)
 {
+    if (hidden) {
+        return;
+    }
     framebuffer_fill_rect(left, top, CELL_WIDTH, CELL_HEIGHT, fill);
     for (unsigned int row = 0; row < FONT_GLYPH_HEIGHT; row++) {
         const uint8_t bits = font_glyph_row(c, row);
@@ -70,6 +76,9 @@ static void draw_cell(void *context, uint32_t x, uint32_t y, char c, uint8_t att
  * grid's columns. */
 static void draw_title(void)
 {
+    if (hidden) {
+        return;
+    }
     framebuffer_fill_rect(0, 0, screen_width, FB_CONSOLE_TITLE_HEIGHT - ACCENT_HEIGHT,
                           title_background);
     framebuffer_fill_rect(0, FB_CONSOLE_TITLE_HEIGHT - ACCENT_HEIGHT, screen_width, ACCENT_HEIGHT,
@@ -108,6 +117,9 @@ static void redraw_all(void *context)
 
 static void draw_cursor_bar(uint32_t x, uint32_t y, uint32_t color)
 {
+    if (hidden) {
+        return;
+    }
     framebuffer_fill_rect(ORIGIN_X + x * CELL_WIDTH,
                           ORIGIN_Y + y * CELL_HEIGHT + CELL_HEIGHT - FB_CONSOLE_SCALE,
                           CELL_WIDTH - FB_CONSOLE_SCALE, FB_CONSOLE_SCALE, color);
@@ -329,6 +341,21 @@ void fb_console_set_title(const char *left, const char *right)
     set_title_text(title_right, right);
     draw_title();
     depth--;
+}
+
+void fb_console_set_hidden(bool hide)
+{
+    if (!ready || hide == hidden) {
+        return;
+    }
+    hidden = hide;
+    if (!hidden) { /* everything back as it was */
+        const struct framebuffer_info *fb = framebuffer_get();
+        framebuffer_fill_rect(0, 0, fb->width, fb->height, background);
+        draw_title();
+        redraw_all(NULL);
+        update_cursor();
+    }
 }
 
 uint32_t fb_console_origin_x(void)

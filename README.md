@@ -6,6 +6,14 @@ An experimental 64-bit operating system for x86_64, written from scratch in C17
 and assembly. It boots through UEFI using the Limine bootloader and is
 developed and tested in QEMU.
 
+![The AUREON OS desktop: an aurora wallpaper, icons, and the Files window](docs/desktop.png)
+
+Type `desktop` in the shell for the graphical desktop: icons for the
+terminal, files, editor, system and network information, the calendar and
+the games, chosen with the arrow keys and Enter or with the mouse (click to
+select, double-click to open). Esc goes back to the shell. In QEMU's
+window, click once to hand it the mouse; Ctrl+Alt+G takes it back.
+
 ## Try it without building
 
 Every commit to `main` that passes the tests is published as a ready-made
@@ -118,8 +126,11 @@ firmware and Limine into its own C kernel, which:
   address, look names up with `host`, download files over HTTP with
   `wget` (into memory or onto the disk), serve files with `httpd`, and
   send and receive raw UDP and TCP with `udp-send`, `udp-listen` and `nc`;
+- draws a graphical desktop (`desktop`) with pixel-art icons, a Files
+  window to browse and open files, System and Network windows, and a
+  mouse pointer (PS/2 mouse on IRQ 12);
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 79 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 80 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
   `touch`, `cat`, `write`, `append`, `cp`, `mv`, `rm` over one tree: a

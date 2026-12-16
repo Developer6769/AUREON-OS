@@ -237,6 +237,26 @@ class ScreenCheck:
     pending: str
     keys: tuple[str, ...] = ()
 
+@dataclasses.dataclass(frozen=True)
+class DesktopCheck:
+    """At the start of a session step, with the desktop showing: its bottom
+    bar must read `status` (kernel/desktop.c draws it in the console's font
+    and cell size, so it reads like console text)."""
+    status: str
+
+
+# The desktop's bars (kernel/desktop.c): 34 pixels high, text from x = 12,
+# 8 pixels below the top of the bar.
+DESKTOP_BAR_HEIGHT = 34
+DESKTOP_TEXT_LEFT = 12
+DESKTOP_TEXT_TOP = 8
+
+
+def mouse_double_click() -> tuple[str, ...]:
+    """Monitor commands, typed as keys (see type_keys): two clicks."""
+    return ("mouse_button 1", "mouse_button 0", "mouse_button 1", "mouse_button 0")
+
+
 # The UTC date yesterday, today and tomorrow: the clock's date must be one.
 HOST_DATES = [(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=d))
               .strftime("%Y-%m-%d") for d in (-1, 0, 1)]
@@ -439,6 +459,7 @@ COMMANDS = [
     ("time", "command ...", "how long a command takes"),
     ("which", "name ...", "what a name runs"),
     ("neofetch", "", "the system at a glance, with a logo"),
+    ("desktop", "", "the graphical desktop: icons, files, games"),
     ("alias", "[name command ...]", "a short name for a command"),
     ("unalias", "name ...", "forget aliases"),
     ("find", "[dir] [-name pattern]", "files under a directory"),
@@ -959,6 +980,20 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}neofetch"), r".* root@aureon", r".* OS       AUREON OS 0\.1\.0-dev x86_64",
         r".* Shell    aureon, [0-9]+ commands, [0-9]+ programs",
         r".* Memory   [0-9]+ MiB / [0-9]+ MiB"]),
+    # The desktop: icons, chosen with the keyboard and the mouse.
+    (keys_for("desktop") + ("ret",), [
+        lit(f"{PROMPT}desktop"),
+        lit("[desktop] 10 icons: arrows move, Enter opens, Esc goes back to the shell"),
+        lit("[desktop] mouse: click selects, double-click opens")]),
+    ((DesktopCheck("Terminal - back to the AUREON shell  -  Enter: open  Esc: terminal"),
+      "down", "ret"), [lit("[desktop] Files: /")]),
+    # The pointer starts at the middle of the screen, inside the window:
+    # up to its first row, "bin", and a double-click opens it.
+    ((DesktopCheck("bin/  -  Enter: open  Backspace: up  Esc: close"),
+      "mouse_move 0 -105", "mouse_move 0 -105") + mouse_double_click(),
+     [lit("[desktop] Files: /bin")]),
+    (("esc", "down", "down", "ret"), [lit("[desktop] System")]),
+    ((DesktopCheck("System  -  Esc: close"), "esc", "esc"), [lit("[desktop] back to the shell")]),
     (keys_for("time primes 1000") + ("ret",), [
         lit(f"{PROMPT}time primes 1000"), lit("168 primes below 1000"), r"time: [0-9]+\.[0-9]{3} s"]),
     # color: the text color from now on, until "color default".
@@ -1194,7 +1229,9 @@ def type_keys(monitor: Path, keys: tuple[str, ...]) -> None:
         connection.connect(str(monitor))
         read_until_prompt(connection)  # the greeting
         for key in keys:
-            connection.sendall(f"sendkey {key}\n".encode("ascii"))
+            # A monitor command of its own (the mouse), or a key.
+            command = key if key.startswith("mouse_") else f"sendkey {key}"
+            connection.sendall(f"{command}\n".encode("ascii"))
             read_until_prompt(connection)
             time.sleep(KEY_INTERVAL_SECONDS)
 
@@ -1209,6 +1246,22 @@ def monitor_command(monitor: Path, command: str) -> None:
         read_until_prompt(connection)
 
 
+def check_desktop(monitor: Path, captured: list[str], status: str) -> str | None:
+    """None if the desktop's bottom bar reads `status`, else what it reads."""
+    size = next((FB_SIZE.match(line) for line in captured if FB_SIZE.match(line)), None)
+    if size is None:
+        return "the boot log has no [fb] line"
+    height = int(size.group(2))
+    dump = monitor.parent / "desktop.ppm"
+    monitor_command(monitor, f"screendump {dump}")
+    image = screen_text.read_ppm(dump)
+    shown = screen_text.read_cells(image, DESKTOP_TEXT_LEFT,
+                                   height - DESKTOP_BAR_HEIGHT + DESKTOP_TEXT_TOP, len(status),
+                                   REPO_ROOT / "drivers" / "video" / "font.c")
+    return None if shown == status else f"the status bar reads {shown!r}, expected {status!r}"
+
+
+FB_SIZE = re.compile(r"\[fb\] ([0-9]+)x([0-9]+), ")
 FB_LINE = re.compile(r"\[fb\] ([0-9]+)x[0-9]+, 32 bpp: text console of ([0-9]+)x([0-9]+) cells, "
                      r"12x18 pixels each, at \(([0-9]+), ([0-9]+)\)")
 # The title bar (drivers/video/fb_console.c): its text cells start at the
@@ -1620,6 +1673,13 @@ def run(args: argparse.Namespace) -> int:
                                                     check.keys)
                 if failure is not None:
                     failure = f"mid-session screen check ({check}): {failure}"
+                    break
+                keys = keys[1:]
+            if keys is not None and isinstance(keys[0], DesktopCheck):
+                time.sleep(2)  # for the drawing to finish
+                failure = check_desktop(args.monitor, captured, keys[0].status)
+                if failure is not None:
+                    failure = f"desktop check: {failure}"
                     break
                 keys = keys[1:]
             if keys is not None:
