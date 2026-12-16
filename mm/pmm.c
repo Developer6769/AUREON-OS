@@ -181,6 +181,12 @@ uint64_t pmm_alloc_page(void)
     return page == PAGE_BITMAP_NONE ? PMM_NO_PAGE : page * PMM_PAGE_SIZE;
 }
 
+uint64_t pmm_alloc_pages(uint64_t count)
+{
+    const uint64_t page = page_bitmap_alloc_range(&bitmap, count);
+    return page == PAGE_BITMAP_NONE ? PMM_NO_PAGE : page * PMM_PAGE_SIZE;
+}
+
 void pmm_free_page(uint64_t physical_address)
 {
     if (physical_address % PMM_PAGE_SIZE != 0) {

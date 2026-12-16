@@ -147,6 +147,43 @@ static void test_zero_pages(void)
     CHECK_EQ(page_bitmap_free(&bitmap, 0), false);
 }
 
+static void test_alloc_range(void)
+{
+    struct page_bitmap bitmap;
+    uint64_t *words = make_storage(200);
+    page_bitmap_init(&bitmap, words, 200);
+    page_bitmap_free_range(&bitmap, 0, 200);
+    /* Used: 3, and 64-130 (a whole word, and more). */
+    page_bitmap_reserve_range(&bitmap, 3, 1);
+    page_bitmap_reserve_range(&bitmap, 64, 67);
+    const uint64_t free_before = bitmap.free_count;
+
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 3), 0u);    /* 0-2 */
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 5), 4u);    /* 4-8 */
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 60), 131u); /* 9-63 is only 55 */
+    CHECK_EQ(bitmap.free_count, free_before - 68);
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 55), 9u);
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 10), PAGE_BITMAP_NONE); /* 191-199 is only 9 */
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 9), 191u);
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 0), PAGE_BITMAP_NONE);
+    free(words);
+}
+
+static void test_alloc_range_none(void)
+{
+    struct page_bitmap bitmap;
+    uint64_t *words = make_storage(100);
+    page_bitmap_init(&bitmap, words, 100);
+    page_bitmap_free_range(&bitmap, 0, 100);
+    for (uint64_t page = 0; page < 100; page += 2) {
+        page_bitmap_reserve_range(&bitmap, page, 1); /* every other page */
+    }
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 2), PAGE_BITMAP_NONE);
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 1), 1u);
+    CHECK_EQ(page_bitmap_alloc_range(&bitmap, 51), PAGE_BITMAP_NONE); /* more than are free */
+    free(words);
+}
+
 int main(void)
 {
     test_starts_all_used();
@@ -157,5 +194,7 @@ int main(void)
     test_ranges_are_clipped_and_counted_exactly();
     test_reserve_below_hint_is_skipped();
     test_zero_pages();
+    test_alloc_range();
+    test_alloc_range_none();
     UNIT_TEST_MAIN_END("page_bitmap");
 }

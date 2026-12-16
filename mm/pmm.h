@@ -39,6 +39,10 @@ uint64_t pmm_alloc_page(void);
  */
 void pmm_free_page(uint64_t physical_address);
 
+/* `count` physically contiguous pages: the first one's address, or
+ * PMM_NO_PAGE. For devices that need contiguous memory. */
+uint64_t pmm_alloc_pages(uint64_t count);
+
 /*
  * Free the whole pages of every bootloader-reclaimable region. Call only
  * once nothing uses that memory any more: the kernel runs on its own page
