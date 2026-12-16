@@ -18,6 +18,8 @@ PROGRAM hello
 PROGRAM tree
 PROGRAM worm
 PROGRAM note
+PROGRAM life
+PROGRAM starfall
 PROGRAM fault
 PROGRAM spin
 
