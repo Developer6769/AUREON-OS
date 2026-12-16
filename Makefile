@@ -99,6 +99,7 @@ KERNEL_SRCS := \
 	lib/line_style.c \
 	lib/format.c \
 	lib/elf.c \
+	lib/fat.c \
 	lib/ramfs.c \
 	lib/text_editor.c \
 	lib/string.c
@@ -141,6 +142,7 @@ UNIT_TEST_LINK_test_cpuid := arch/x86_64/cpuid_decode.c
 UNIT_TEST_LINK_test_ramfs := lib/ramfs.c
 UNIT_TEST_LINK_test_text_editor := lib/text_editor.c
 UNIT_TEST_LINK_test_elf := lib/elf.c
+UNIT_TEST_LINK_test_fat := lib/fat.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
@@ -235,7 +237,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug test test-power test-faults unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug test test-power test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -380,6 +382,10 @@ $(BUILD_DIR)/unit/%: $(HOST_OBJ_DIR)/tests/unit/%.o $$(call host_objs,$$(UNIT_TE
 
 unit-test: $(UNIT_TEST_BINS)
 	@set -e; for test in $(UNIT_TEST_BINS); do ./$$test; done
+
+# lib/fat.c against mtools, both ways (needs mtools).
+test-fat: $(BUILD_DIR)/unit/test_fat
+	./tools/fat-interop.sh
 
 check-format:
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMAT_FILES)
