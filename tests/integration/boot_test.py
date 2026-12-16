@@ -243,6 +243,7 @@ COMMANDS = [
     ("cat", "file ...", "print files"),
     ("write", "file text", "replace a file's text"),
     ("append", "file text", "add a line to a file"),
+    ("edit", "file", "edit a file on the full screen"),
     ("rm", "path ...", "remove files and empty directories"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
@@ -262,7 +263,7 @@ HELP_LINES = [help_line(*command) for command in COMMANDS]
 # The file /readme.txt the shell starts with, and a file listing's line.
 README = ["Welcome to AUREON OS.",
           "This filesystem lives in memory: what you write is gone after a reboot.",
-          "Try: ls, cd, mkdir, write, cat, rm. Type 'help' for every command."]
+          "Try: ls, cd, mkdir, edit, cat, rm. Type 'help' for every command."]
 
 
 def file_entry(name: str, size: int) -> str:
@@ -436,6 +437,16 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("rm docs/notes docs") + ("ret",), [lit(f"{PROMPT}rm docs/notes docs")]),
     (keys_for("cat docs") + ("ret",), [
         lit(f"{PROMPT}cat docs"), lit("cat: docs: no such file or directory")]),
+    # The editor: type two lines, go back up to add to the first, save with
+    # Ctrl+S and quit with Ctrl+Q. Its drawing ends in a newline and a clear.
+    (keys_for("edit poem") + ("ret",) + keys_for("roses") + ("ret",) + keys_for("are red")
+     + ("up", "end") + keys_for("!") + ("ctrl-s", "ctrl-q"), [lit(f"{PROMPT}edit poem")]),
+    (keys_for("cat poem") + ("ret",), [
+        lit(f"{PROMPT}cat poem"), lit("roses!"), lit("are red")]),
+    # Unsaved changes: the first Ctrl+Q only warns, the second quits.
+    (keys_for("edit poem") + ("ret", "delete") + ("ctrl-q", "ctrl-q"), [lit(f"{PROMPT}edit poem")]),
+    (keys_for("cat poem") + ("ret",), [
+        lit(f"{PROMPT}cat poem"), lit("roses!"), lit("are red")]),
 ]
 
 

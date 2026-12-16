@@ -39,6 +39,12 @@ void console_set_prompt(bool prompt);
  */
 void console_clear(void);
 
+/*
+ * Put the cursor at column x, row y, from 0 (clamped to the screen). The
+ * serial port gets the ANSI sequence ESC [ y+1 ; x+1 H.
+ */
+void console_move_cursor(uint32_t x, uint32_t y);
+
 /* Move the screen's view `delta` rows back into what scrolled off the top
  * (positive) or forward (negative). Writing returns it to the bottom. */
 void console_scroll_view(int32_t delta);

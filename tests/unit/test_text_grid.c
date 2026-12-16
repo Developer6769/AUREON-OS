@@ -224,6 +224,27 @@ static void test_clear_and_cell(void)
     CHECK_EQ(memcmp(f.recorder.screen, f.cells, sizeof f.cells), 0);
 }
 
+static void test_move_cursor(void)
+{
+    struct fixture f;
+    setup(&f);
+    write_text(&f, "abc\ndef");
+    text_grid_move_cursor(&f.grid, 1, 0);
+    check_cursor(&f, 1, 0);
+    write_text(&f, "X");
+    check_row(&f, 0, "aXc");
+    text_grid_move_cursor(&f.grid, COLS + 5, ROWS + 5);
+    check_cursor(&f, COLS - 1, ROWS - 1);
+    /* The last cell of the last row: a pending wrap, no scroll yet. */
+    write_text(&f, "Z");
+    check_row(&f, 0, "aXc");
+    CHECK_EQ(text_grid_cell(&f.grid, COLS - 1, ROWS - 1), 'Z');
+    text_grid_move_cursor(&f.grid, 0, 1);
+    write_text(&f, "D");
+    check_row(&f, 1, "Def");
+    CHECK_EQ(memcmp(f.recorder.screen, f.cells, sizeof f.cells), 0);
+}
+
 static void test_attributes(void)
 {
     struct fixture f;
@@ -389,6 +410,7 @@ int main(void)
     test_backspace();
     test_tabs();
     test_clear_and_cell();
+    test_move_cursor();
     test_attributes();
     test_random_text();
     test_scrollback();

@@ -76,6 +76,9 @@ void fb_console_set_color(enum fb_console_color color);
  * characters. Does nothing before fb_console_init() succeeds. */
 void fb_console_putc(char c);
 
+/* Put the cursor at column x, row y (from 0), clamped to the grid. */
+void fb_console_move_cursor(uint32_t x, uint32_t y);
+
 /* Grid and cell size, for the boot log. 0 before initialization. */
 uint32_t fb_console_columns(void);
 uint32_t fb_console_rows(void);

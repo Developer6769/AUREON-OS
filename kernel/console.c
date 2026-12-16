@@ -10,6 +10,7 @@
 
 #include "drivers/serial/uart16550.h"
 #include "drivers/video/fb_console.h"
+#include "lib/format.h"
 #include "lib/line_style.h"
 
 #include <stdbool.h>
@@ -68,6 +69,19 @@ void console_clear(void)
     uart16550_write("\x1b[2J\x1b[H");
     fb_console_clear();
     line_styler_init(&styler);
+}
+
+void console_move_cursor(uint32_t x, uint32_t y)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    uart16550_write("\x1b[");
+    format_dec_u64(number, sizeof number, (uint64_t)y + 1);
+    uart16550_write(number);
+    uart16550_putc(';');
+    format_dec_u64(number, sizeof number, (uint64_t)x + 1);
+    uart16550_write(number);
+    uart16550_putc('H');
+    fb_console_move_cursor(x, y);
 }
 
 void console_scroll_view(int32_t delta)

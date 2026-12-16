@@ -32,6 +32,16 @@ void text_grid_clear(struct text_grid *grid)
     grid->redraw_all(grid->context);
 }
 
+void text_grid_move_cursor(struct text_grid *grid, uint32_t x, uint32_t y)
+{
+    grid->cursor_x = x < grid->columns ? x : grid->columns - 1;
+    grid->cursor_y = y < grid->rows ? y : grid->rows - 1;
+    if (grid->view_offset != 0) {
+        grid->view_offset = 0;
+        grid->redraw_all(grid->context);
+    }
+}
+
 void text_grid_set_scrollback(struct text_grid *grid, char *cells, uint8_t *attributes,
                               uint32_t capacity)
 {

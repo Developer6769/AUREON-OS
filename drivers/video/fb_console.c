@@ -261,6 +261,21 @@ void fb_console_clear(void)
     depth--;
 }
 
+void fb_console_move_cursor(uint32_t x, uint32_t y)
+{
+    if (!ready) {
+        return;
+    }
+    if (depth >= 2) {
+        ready = false;
+        return;
+    }
+    depth++;
+    text_grid_move_cursor(&grid, x, y);
+    update_cursor();
+    depth--;
+}
+
 void fb_console_scroll_view(int32_t delta)
 {
     if (!ready) {
