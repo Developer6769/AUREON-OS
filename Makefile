@@ -92,6 +92,7 @@ KERNEL_SRCS := \
 	lib/line_editor.c \
 	lib/line_style.c \
 	lib/format.c \
+	lib/ramfs.c \
 	lib/string.c
 
 # Assembly sources (NASM syntax). Objects are named <file>.asm.o so that an

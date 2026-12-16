@@ -45,9 +45,11 @@ firmware and Limine into its own C kernel, which:
   APIC in virtual wire mode, starts a 100 Hz timer and checks, with
   interrupts enabled, that it ticks;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 14 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 23 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
-  `reboot`, `shutdown`) with line editing, history, Tab completion and
+  `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
+  `touch`, `cat`, `write`, `append`, `rm` over a filesystem in memory)
+  with line editing, history, Tab completion and
   PageUp/PageDown scrollback, sleeping between keys. From the
   framebuffer's setup on, all output appears on screen as well as on the
   serial port: under a title bar with a live clock, message tags in blue,
