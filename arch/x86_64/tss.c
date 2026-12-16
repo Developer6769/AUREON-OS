@@ -69,6 +69,11 @@ void tss_set_ist_stack(unsigned int slot, uint64_t stack_top)
     tss.ist[slot - 1] = stack_top;
 }
 
+void tss_set_kernel_stack(uint64_t stack_top)
+{
+    tss.rsp[0] = stack_top;
+}
+
 uint64_t tss_ist_stack(unsigned int slot)
 {
     if (slot < 1 || slot > TSS_IST_STACK_COUNT) {

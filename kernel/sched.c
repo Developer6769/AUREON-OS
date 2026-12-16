@@ -4,6 +4,7 @@
 #include "kernel/sched.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/tss.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
@@ -23,6 +24,7 @@ struct thread {
     uint64_t rsp;       /* saved while not running */
     uint64_t stack;     /* bottom, from vmm_alloc_pages(); 0 for thread 0 */
     uint64_t wake_tick; /* while sleeping */
+    uint64_t space;     /* user address space (PML4), or 0: the kernel's */
     uint64_t ticks;
 };
 
@@ -60,6 +62,8 @@ static void reap(void)
     for (size_t i = 1; i < SCHED_MAX_THREADS; i++) {
         struct thread *t = &threads[i];
         if (t->state == SCHED_DEAD && t != current) {
+            vmm_space_destroy(t->space);
+            t->space = 0;
             vmm_free_pages(t->stack, STACK_PAGES);
             t->stack = 0;
             t->state = SCHED_UNUSED;
@@ -116,6 +120,12 @@ static void schedule(void)
     struct thread *previous = current;
     current = next;
     switches++;
+    /* A user thread enters the kernel on its own kernel stack, and runs
+     * in its own address space. */
+    if (next->stack != 0) {
+        tss_set_kernel_stack(next->stack + STACK_PAGES * 0x1000ull);
+    }
+    vmm_space_switch(next->space);
     context_switch(&previous->rsp, next->rsp);
     /* Back in `previous`, some time later. */
 }
@@ -128,6 +138,12 @@ __attribute__((noreturn)) void sched_thread_start(void (*entry)(void *), void *a
 }
 
 uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argument)
+{
+    return sched_spawn_in(0, name, entry, argument);
+}
+
+uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *argument),
+                        void *argument)
 {
     const bool enabled = cpu_interrupts_save();
     reap();
@@ -155,6 +171,7 @@ uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argu
     *--sp = 0;                             /* r15 */
     t->rsp = (uint64_t)(uintptr_t)sp;
     t->stack = stack;
+    t->space = space;
     t->id = next_id++;
     t->ticks = 0;
     size_t i = 0;
@@ -232,6 +249,23 @@ bool sched_alive(uint32_t id)
 uint32_t sched_current_id(void)
 {
     return current->id;
+}
+
+uint64_t sched_current_space(void)
+{
+    return current->space;
+}
+
+const char *sched_current_name(void)
+{
+    return current->name;
+}
+
+void sched_wait(uint32_t id)
+{
+    while (sched_alive(id)) {
+        sched_sleep(1);
+    }
 }
 
 size_t sched_list(struct sched_info *out, size_t max)

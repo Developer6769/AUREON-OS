@@ -59,6 +59,9 @@ KERNEL_SRCS := \
 	kernel/shell.c \
 	kernel/edit.c \
 	kernel/sched.c \
+	kernel/process.c \
+	kernel/syscall.c \
+	kernel/programs.c \
 	kernel/power.c \
 	kernel/console.c \
 	arch/x86_64/gdt.c \
@@ -104,7 +107,8 @@ KERNEL_SRCS := \
 KERNEL_ASM_SRCS := \
 	arch/x86_64/gdt_load.asm \
 	arch/x86_64/isr_stubs.asm \
-	arch/x86_64/context_switch.asm
+	arch/x86_64/context_switch.asm \
+	kernel/programs.asm
 
 KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o) $(KERNEL_ASM_SRCS:%.asm=$(OBJ_DIR)/%.asm.o)
 KERNEL_DEPS := $(KERNEL_OBJS:.o=.d)
@@ -242,6 +246,26 @@ $(OBJ_DIR)/%.o: %.c | $(DEPS_STAMP)
 $(OBJ_DIR)/%.asm.o: %.asm
 	@mkdir -p $(dir $@)
 	$(NASM) $(KERNEL_NASMFLAGS) -MD $(@:.o=.d) -MP $< -o $@
+
+# User programs (user/*.c): static ELF executables for ring 3, built into
+# the kernel image by kernel/programs.asm. No SSE: the kernel does not save
+# FPU state when it switches threads.
+USER_PROGRAMS := hello fault spin
+USER_DIR      := $(BUILD_DIR)/user
+USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
+USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
+	-nostdlib -fno-pic -fno-pie -fno-stack-protector -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+	-Wall -Wextra -Werror -Iuser
+
+$(USER_DIR)/%.o: user/%.c user/aureon.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld
+	$(LD) -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack \
+		--strip-all -T user/user.ld $(USER_DIR)/crt0.o $< -o $@
+
+$(OBJ_DIR)/kernel/programs.asm.o: $(USER_ELFS)
 
 $(KERNEL_ELF): $(KERNEL_OBJS) $(LINKER_SCRIPT)
 	@mkdir -p $(dir $@)

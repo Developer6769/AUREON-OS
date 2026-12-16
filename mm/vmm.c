@@ -211,6 +211,23 @@ void vmm_init(const struct limine_memmap_response *map, uint64_t kernel_physical
         check_same_translation(&current, va, "the kernel image");
     }
 
+    /* Give every kernel-half slot of the PML4 its table now, so the user
+     * address spaces, which copy these slots, see all later kernel
+     * mappings too. */
+    for (unsigned int i = PAGING_ENTRIES_PER_TABLE / 2; i < PAGING_ENTRIES_PER_TABLE; i++) {
+        if (!paging_entry_present(root_table[i])) {
+            const uint64_t table = alloc_table(NULL);
+            if (table == PMM_NO_PAGE) {
+                panic("vmm: no memory for the kernel half's page tables");
+            }
+            uint64_t *entries = pmm_physical_to_virtual(table);
+            for (unsigned int j = 0; j < PAGING_ENTRIES_PER_TABLE; j++) {
+                entries[j] = 0;
+            }
+            root_table[i] = paging_make_entry(table, PTE_PRESENT | PTE_WRITABLE);
+        }
+    }
+
     cpu_write_cr3(root);
 
     write_hex("[vmm] switched to kernel page tables, cr3=", cpu_read_cr3());
@@ -251,6 +268,109 @@ enum page_table_result vmm_unmap_page(uint64_t virtual_address, uint64_t *physic
 bool vmm_translate(uint64_t virtual_address, uint64_t *physical_address, uint64_t *flags)
 {
     return page_table_translate(&kernel_space, virtual_address, physical_address, flags);
+}
+
+uint64_t vmm_space_create(void)
+{
+    const bool enabled = cpu_interrupts_save();
+    const uint64_t root = alloc_table(NULL);
+    if (root != PMM_NO_PAGE) {
+        uint64_t *entries = pmm_physical_to_virtual(root);
+        const uint64_t *kernel = pmm_physical_to_virtual(kernel_space.root);
+        for (unsigned int i = 0; i < PAGING_ENTRIES_PER_TABLE; i++) {
+            entries[i] = i < PAGING_ENTRIES_PER_TABLE / 2 ? 0 : kernel[i];
+        }
+    }
+    cpu_interrupts_restore(enabled);
+    return root;
+}
+
+static struct page_table_context space_context(uint64_t root)
+{
+    return (struct page_table_context){
+        .root = root,
+        .alloc_table = alloc_table,
+        .physical_to_virtual = physical_to_virtual,
+        .opaque = NULL,
+    };
+}
+
+uint64_t vmm_space_map_new(uint64_t root, uint64_t virtual_address, uint64_t flags)
+{
+    if (virtual_address >= VMM_USER_END) {
+        return 0;
+    }
+    if (!no_execute) {
+        flags &= ~PTE_NO_EXECUTE;
+    }
+    const bool enabled = cpu_interrupts_save();
+    const struct page_table_context context = space_context(root);
+    const uint64_t page = pmm_alloc_page();
+    uint64_t *contents = NULL;
+    if (page != PMM_NO_PAGE) {
+        contents = pmm_physical_to_virtual(page);
+        for (size_t w = 0; w < PAGING_PAGE_SIZE / sizeof(uint64_t); w++) {
+            contents[w] = 0;
+        }
+        if (page_table_map(&context, virtual_address, page, flags | PTE_USER) != PAGE_TABLE_OK) {
+            pmm_free_page(page);
+            contents = NULL;
+        }
+    }
+    cpu_interrupts_restore(enabled);
+    return (uint64_t)(uintptr_t)contents;
+}
+
+bool vmm_space_translate(uint64_t root, uint64_t virtual_address, uint64_t *physical_address,
+                         uint64_t *flags)
+{
+    if (virtual_address >= VMM_USER_END) {
+        return false;
+    }
+    const struct page_table_context context = space_context(root);
+    return page_table_translate(&context, virtual_address, physical_address, flags);
+}
+
+/* Free the tables (and, at level 1, the pages) below `table`. */
+static void free_level(uint64_t table, unsigned int level, unsigned int entries)
+{
+    uint64_t *e = pmm_physical_to_virtual(table);
+    for (unsigned int i = 0; i < entries; i++) {
+        if (!paging_entry_present(e[i])) {
+            continue;
+        }
+        if (level > 1) {
+            free_level(paging_entry_address(e[i]), level - 1, PAGING_ENTRIES_PER_TABLE);
+        } else {
+            pmm_free_page(paging_entry_address(e[i]));
+        }
+    }
+    pmm_free_page(table);
+    tables_used--;
+}
+
+void vmm_space_destroy(uint64_t root)
+{
+    if (root == 0 || root == kernel_space.root) {
+        return;
+    }
+    const bool enabled = cpu_interrupts_save();
+    if ((cpu_read_cr3() & PTE_ADDRESS_MASK) == root) {
+        cpu_write_cr3(kernel_space.root);
+    }
+    /* Only the user half: the kernel half's tables are shared. */
+    free_level(root, 4, PAGING_ENTRIES_PER_TABLE / 2);
+    cpu_interrupts_restore(enabled);
+}
+
+void vmm_space_switch(uint64_t root)
+{
+    if (root == 0) {
+        root = kernel_space.root;
+    }
+    if ((cpu_read_cr3() & PTE_ADDRESS_MASK) != root) {
+        cpu_write_cr3(root);
+    }
 }
 
 uint64_t vmm_kernel_root(void)

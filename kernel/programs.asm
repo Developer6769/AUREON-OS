@@ -1,0 +1,21 @@
+; kernel/programs.asm - The user programs (user/*.c), built as ELF files and
+; carried inside the kernel image, read-only. kernel/programs.c lists them;
+; the shell installs them in /bin.
+
+bits 64
+
+section .rodata
+
+%macro PROGRAM 1
+global program_%1, program_%1_end
+align 16
+program_%1:
+    incbin %strcat("build/user/", %str(%1), ".elf")
+program_%1_end:
+%endmacro
+
+PROGRAM hello
+PROGRAM fault
+PROGRAM spin
+
+section .note.GNU-stack noalloc noexec nowrite progbits

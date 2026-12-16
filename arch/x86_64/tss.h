@@ -58,4 +58,8 @@ void tss_set_ist_stack(unsigned int slot, uint64_t stack_top);
 /* The current top of IST slot `slot`, or 0 for a slot out of range. */
 uint64_t tss_ist_stack(unsigned int slot);
 
+/* The stack (RSP0) the CPU switches to when an interrupt or system call
+ * arrives in ring 3: the running thread's kernel stack. */
+void tss_set_kernel_stack(uint64_t stack_top);
+
 #endif /* AUREON_ARCH_X86_64_TSS_H */

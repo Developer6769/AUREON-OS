@@ -419,6 +419,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # removing.
     (keys_for("ls") + ("ret",), [
         lit(f"{PROMPT}ls"),
+        lit("bin/"),
         lit("home/"),
         file_entry("readme.txt", sum(len(line) + 1 for line in README)),
         lit("tmp/"),
@@ -473,6 +474,52 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("  ID  STATE       TICKS  NAME"),
         r"   0  running  +[0-9]+  shell",
     ]),
+    # User programs, built into the kernel and installed in /bin, run in
+    # ring 3 in their own address spaces. A fault ends only the program.
+    (keys_for("ls /bin") + ("ret",), [
+        lit(f"{PROMPT}ls /bin"),
+        r"fault +[1-9][0-9]* bytes",
+        r"hello +[1-9][0-9]* bytes",
+        r"spin +[1-9][0-9]* bytes",
+    ]),
+    (keys_for("hello a b") + ("ret",), [
+        lit(f"{PROMPT}hello a b"),
+        r"Hello from user mode! I am process [1-9][0-9]*\.",
+        lit("  argument 1: a"),
+        lit("  argument 2: b"),
+    ]),
+    (keys_for("/bin/hello") + ("ret",), [
+        lit(f"{PROMPT}/bin/hello"),
+        r"Hello from user mode! I am process [1-9][0-9]*\.",
+    ]),
+    (keys_for("fault") + ("ret",), [
+        lit(f"{PROMPT}fault"),
+        lit("fault: about to break the rules (null)"),
+        rf"\[process\] fault: page fault at rip={HEX64}, address 0x0000000000000000; "
+        r"process ended",
+    ]),
+    (keys_for("fault kernel") + ("ret",), [
+        lit(f"{PROMPT}fault kernel"),
+        lit("fault: about to break the rules (kernel)"),
+        rf"\[process\] fault: page fault at rip={HEX64}, address 0xffffffff80000000; "
+        r"process ended",
+    ]),
+    (keys_for("fault code") + ("ret",), [
+        lit(f"{PROMPT}fault code"),
+        lit("fault: about to break the rules (code)"),
+        rf"\[process\] fault: page fault at rip={HEX64}, address 0x00000000004[0-9a-f]{{5}}; "
+        r"process ended",
+    ]),
+    (keys_for("spin") + ("ret",), [lit(f"{PROMPT}spin"), lit("***** spin done")]),
+    (keys_for("cat /bin/nothing") + ("ret",), [
+        lit(f"{PROMPT}cat /bin/nothing"),
+        lit("cat: /bin/nothing: no such file or directory")]),
+    (keys_for("readme.txt") + ("ret",), [
+        lit(f"{PROMPT}readme.txt"),
+        lit("unknown command: readme.txt (type 'help' for a list)")]),
+    (keys_for("./readme.txt") + ("ret",), [
+        lit(f"{PROMPT}./readme.txt"),
+        lit("./readme.txt: cannot run: not an ELF file")]),
 ]
 
 

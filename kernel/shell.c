@@ -16,6 +16,8 @@
 #include "kernel/console.h"
 #include "kernel/edit.h"
 #include "kernel/power.h"
+#include "kernel/process.h"
+#include "kernel/programs.h"
 #include "kernel/sched.h"
 #include "kernel/version.h"
 #include "lib/args.h"
@@ -646,6 +648,15 @@ static void fs_setup(void)
     if (ramfs_create(&fs, fs.root, "readme.txt", &file) == RAMFS_OK) {
         ramfs_write(&fs, file, readme, sizeof readme - 1, false);
     }
+    /* The user programs built into the kernel. */
+    ramfs_mkdir(&fs, fs.root, "bin");
+    struct ramfs_node *bin = ramfs_lookup(&fs, fs.root, "bin", NULL);
+    for (size_t i = 0; bin != NULL && i < program_count; i++) {
+        if (ramfs_create(&fs, bin, programs[i].name, &file) == RAMFS_OK) {
+            ramfs_write(&fs, file, programs[i].start, (size_t)(programs[i].end - programs[i].start),
+                        false);
+        }
+    }
     current_directory = fs.root;
     fs_ready = true;
 }
@@ -769,6 +780,58 @@ static void start_job(const struct command *command, size_t argc, char **argv)
     console_write(" started in the background\n");
 }
 
+/*
+ * Run the program file named by argv[0]: a path if it has a '/', otherwise
+ * a name in /bin. False if there is no such file.
+ */
+static bool run_program(size_t argc, char **argv, bool background)
+{
+    if (!fs_ready) {
+        return false;
+    }
+    bool has_slash = false;
+    for (const char *c = argv[0]; *c != '\0'; c++) {
+        has_slash |= *c == '/';
+    }
+    const struct ramfs_node *dir = has_slash ? current_directory : fs.root;
+    const struct ramfs_node *file = has_slash ? ramfs_lookup(&fs, dir, argv[0], NULL) : NULL;
+    if (!has_slash) {
+        const struct ramfs_node *bin = ramfs_lookup(&fs, fs.root, "bin", NULL);
+        file = bin != NULL ? ramfs_lookup(&fs, bin, argv[0], NULL) : NULL;
+    }
+    if (file == NULL || file->type != RAMFS_FILE) {
+        return false;
+    }
+    /* The thread is named after the file. */
+    const char *name = argv[0];
+    for (const char *c = argv[0]; *c != '\0'; c++) {
+        if (*c == '/' && c[1] != '\0') {
+            name = c + 1;
+        }
+    }
+    const char *error;
+    const uint32_t id = process_spawn(name, file->data, file->size, argc, argv, &error);
+    if (id == 0) {
+        console_write(argv[0]);
+        console_write(": cannot run: ");
+        console_write(error);
+        console_putc('\n');
+        return true;
+    }
+    if (background) {
+        char number[FORMAT_DEC_U64_BUFFER_SIZE];
+        format_dec_u64(number, sizeof number, id);
+        console_write("[");
+        console_write(number);
+        console_write("] ");
+        console_write(name);
+        console_write(" started in the background\n");
+        return true;
+    }
+    sched_wait(id);
+    return true;
+}
+
 void shell_execute(char *line)
 {
     char *argv[SHELL_ARGS_MAX + 1];
@@ -790,6 +853,9 @@ void shell_execute(char *line)
         return;
     }
     const struct command *command = find_command(argv[0]);
+    if (command == NULL && run_program(argc, argv, background)) {
+        return;
+    }
     if (command == NULL) {
         console_write("unknown command: ");
         console_write(argv[0]);

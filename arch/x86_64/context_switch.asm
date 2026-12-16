@@ -44,3 +44,39 @@ context_switch_start:
     mov rsi, r13
     call sched_thread_start
     ud2                     ; sched_thread_start() never returns
+
+; void enter_user_mode(uint64_t rip, uint64_t rsp, uint64_t rdi, uint64_t rsi)
+;
+; Leave the kernel for ring 3 for good: an IRETQ to `rip` on user stack
+; `rsp`, with interrupts enabled and the two arguments in RDI and RSI. The
+; other registers are cleared, so no kernel values reach user code. The
+; address space must already be loaded, and TSS.RSP0 set.
+USER_DATA_SELECTOR equ 0x18 | 3
+USER_CODE_SELECTOR equ 0x20 | 3
+RFLAGS_IF          equ 0x202
+
+global enter_user_mode
+enter_user_mode:
+    push qword USER_DATA_SELECTOR   ; SS
+    push rsi                        ; RSP
+    push qword RFLAGS_IF            ; RFLAGS
+    push qword USER_CODE_SELECTOR   ; CS
+    push rdi                        ; RIP
+    mov rdi, rdx
+    mov rsi, rcx
+    xor eax, eax
+    xor ebx, ebx
+    xor ecx, ecx
+    xor edx, edx
+    xor ebp, ebp
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+    xor r11d, r11d
+    xor r12d, r12d
+    xor r13d, r13d
+    xor r14d, r14d
+    xor r15d, r15d
+    iretq
+
+section .note.GNU-stack noalloc noexec nowrite progbits
