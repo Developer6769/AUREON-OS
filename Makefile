@@ -60,6 +60,9 @@ KERNEL_SRCS := \
 	kernel/edit.c \
 	kernel/sched.c \
 	kernel/vfs.c \
+	kernel/procfs.c \
+	kernel/devfs.c \
+	kernel/boot_files.c \
 	kernel/net.c \
 	kernel/tcp.c \
 	kernel/process.c \
@@ -84,6 +87,8 @@ KERNEL_SRCS := \
 	arch/x86_64/cpuid_decode.c \
 	drivers/serial/uart16550.c \
 	drivers/net/e1000.c \
+	drivers/net/virtio_net.c \
+	drivers/net/nic.c \
 	drivers/storage/ahci.c \
 	drivers/timer/pit.c \
 	drivers/video/fb_console.c \
@@ -117,6 +122,7 @@ KERNEL_SRCS := \
 	lib/glob.c \
 	lib/diff.c \
 	lib/calendar.c \
+	lib/timezone.c \
 	lib/term_input.c \
 	lib/text_tools.c \
 	lib/ramfs.c \
@@ -175,6 +181,7 @@ UNIT_TEST_LINK_test_expand := lib/expand.c
 UNIT_TEST_LINK_test_glob := lib/glob.c
 UNIT_TEST_LINK_test_diff := lib/diff.c lib/text_tools.c
 UNIT_TEST_LINK_test_calendar := lib/calendar.c
+UNIT_TEST_LINK_test_timezone := lib/timezone.c lib/calendar.c
 UNIT_TEST_LINK_test_term_input := lib/term_input.c
 UNIT_TEST_LINK_test_text_tools := lib/text_tools.c
 
@@ -182,8 +189,8 @@ UNIT_TEST_LINK_test_text_tools := lib/text_tools.c
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
 
 FORMAT_FILES := $(KERNEL_SRCS) \
-	$(shell find kernel arch drivers lib mm tests/unit -name '*.h' 2>/dev/null) \
-	$(UNIT_TEST_SRCS)
+	$(shell find kernel arch drivers lib mm tests/unit tools -name '*.h' 2>/dev/null) \
+	$(UNIT_TEST_SRCS) $(wildcard tools/*.c)
 
 # ---------------------------------------------------------------------------
 # Flags
@@ -271,7 +278,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug test test-power test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -297,7 +304,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # User programs (user/*.c): static ELF executables for ring 3, built into
 # the kernel image by kernel/programs.asm. No SSE: the kernel does not save
 # FPU state when it switches threads.
-USER_PROGRAMS := hello fault spin tree worm note
+USER_PROGRAMS := hello fault spin tree worm note life starfall
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -387,9 +394,23 @@ test: $(ISO_IMAGE)
 	truncate -s 64M $(TEST_DISK)
 	$(BOOT_TEST) --case normal --iso $(ISO_IMAGE) --disk $(TEST_DISK)
 
+# The network on a virtio-net card in place of the e1000e.
+test-virtio: $(ISO_IMAGE)
+	rm -f $(TEST_DISK)
+	truncate -s 64M $(TEST_DISK)
+	$(BOOT_TEST) --case virtio --iso $(ISO_IMAGE) --disk $(TEST_DISK)
+
+# Install on a blank disk from the ISO, then boot that disk alone.
+test-install: $(ISO_IMAGE)
+	rm -f $(TEST_DISK)
+	truncate -s 64M $(TEST_DISK)
+	$(BOOT_TEST) --case install --iso $(ISO_IMAGE) --disk $(TEST_DISK)
+	$(BOOT_TEST) --case installed --iso $(ISO_IMAGE) --disk $(TEST_DISK)
+
 # Boot every fault-injection image. All cases run even if one fails; the
 # target fails if any did.
 # Boot normally, type shutdown or reboot, and expect QEMU to exit.
+
 test-power: $(ISO_IMAGE)
 	$(BOOT_TEST) --case shutdown --iso $(ISO_IMAGE)
 	$(BOOT_TEST) --case reboot --iso $(ISO_IMAGE)
@@ -420,8 +441,16 @@ $(BUILD_DIR)/unit/%: $(HOST_OBJ_DIR)/tests/unit/%.o $$(call host_objs,$$(UNIT_TE
 unit-test: $(UNIT_TEST_BINS)
 	@set -e; for test in $(UNIT_TEST_BINS); do ./$$test; done
 
+# Host tools: mkfs-aureon and fsck-aureon, on disk image files.
+HOST_TOOLS := $(BUILD_DIR)/tools/mkfs-aureon $(BUILD_DIR)/tools/fsck-aureon
+tools: $(HOST_TOOLS)
+
+$(BUILD_DIR)/tools/%: $(HOST_OBJ_DIR)/tools/%.o $(HOST_OBJ_DIR)/lib/fat.o
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_TEST_CFLAGS) $^ -o $@
+
 # lib/fat.c against mtools, both ways (needs mtools).
-test-fat: $(BUILD_DIR)/unit/test_fat
+test-fat: $(BUILD_DIR)/unit/test_fat $(HOST_TOOLS)
 	./tools/fat-interop.sh
 
 check-format:

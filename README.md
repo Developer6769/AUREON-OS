@@ -45,7 +45,7 @@ qemu-system-x86_64 -machine q35 -m 256M \
 ```
 
 A window opens with the shell: type `help` for the commands, or `worm` for
-a game. The network works out of the box (try `host example.com`). To keep
+a game, or `starfall` for another. The network works out of the box (try `host example.com`). To keep
 files across reboots, make a disk image (`qemu-img create -f raw disk.img
 64M`), add it with `-drive if=none,format=raw,id=disk0,file=disk.img
 -device ide-hd,drive=disk0,bus=ide.0`, and type `format disk` once in
@@ -108,30 +108,45 @@ firmware and Limine into its own C kernel, which:
   `write_file`, `append_file`, `list`, `clear`, `move_cursor`,
   `screen_size`) whose pointers are checked; a fault in a program ends only
   that program, and Ctrl+C stops one. Type a program's name or path to run
-  it, with `&` to run it in the background: `worm` (a game: steer a
-  growing worm to the food), `tree` (a directory and everything under it),
+  it, with `&` to run it in the background: the games `starfall` (steer
+  your ship, catch the stars, dodge the rocks; the best score is kept) and
+  `worm` (steer a growing worm to the food), `life` (Conway's Game of Life,
+  animated), `tree` (a directory and everything under it),
   `note` (keeps notes in `/home/notes.txt`), `hello`, `spin`, `fault`;
-- finds the Intel e1000/e1000e network card, gets an address by DHCP, and
+- finds the network card (Intel e1000/e1000e or virtio-net), gets an address by DHCP, and
   speaks ARP, IPv4, ICMP, UDP, DNS and TCP: `ping` a host by name or
   address, look names up with `host`, download files over HTTP with
-  `wget` (into memory or onto the disk), and serve files with `httpd`;
+  `wget` (into memory or onto the disk), serve files with `httpd`, and
+  send and receive raw UDP and TCP with `udp-send`, `udp-listen` and `nc`;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 54 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 79 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
   `touch`, `cat`, `write`, `append`, `cp`, `mv`, `rm` over one tree: a
-  filesystem in memory with the SATA disk's FAT32 volume (long file names,
-  readable by mtools and other systems) mounted at `/disk`; `disk`,
-  `mount`, `format disk` and `df` for the disk; the text tools `head`,
-  `tail`, `wc`, `grep`, `sort`, `uniq`, `find`, `hexdump`, `crc32`,
-  `sha256` and `base64`; `calc`, an integer calculator with C's operators;
+  filesystem in memory with the SATA disk's FAT12, FAT16 or FAT32 volume
+  (long file names, readable by mtools and other systems) mounted at
+  `/disk`; `disk`, `mount`, `umount`, `mounts`, `format disk`, `df` and
+  `checkfs` (finds lost clusters, broken and cross-linked chains; `-f`
+  frees lost clusters) for the disk; `install`, which copies the running
+  system onto the disk so it boots by itself, without the ISO; the text tools `head`,
+  `tail`, `wc`, `grep`, `sort`, `uniq`, `nl`, `rev`, `tee`, `seq`, `find`,
+  `hexdump`, `crc32`, `sha256` and `base64`; `/proc`, live read-only files
+  about the system (`version`, `uptime`, `meminfo`, `cpuinfo`, `threads`,
+  `net`, `arp`, `tcp`) and `/dev` (`null`, `zero`, `random`, `console`);
+  `top`, a live view of the threads' CPU use; `netstat`; `neofetch`;
+  `time` to time a command; `which`; `waitpid` and `$?` for programs'
+  exit statuses; `alias`/`unalias` for short names; `rmdir` and `rename`;
+  the clock in local time (`timezone`: Europe/Sofia by default, with
+  summer time; `london`, `utc`, `+5:30` and so on, kept on the disk); `calc`, an integer calculator with C's operators;
   `run` for shell scripts (with `$1`...`$9`) and `set`/`unset` for
   variables (`$NAME`, `${NAME}`); the network commands `ifconfig`,
   `ping`, `host`, `wget` and `httpd`, a web server for files and
   directory listings;
   `edit`, a full-screen text editor, and the thread commands `ps`, `kill`,
   `sleep`, `primes`; a trailing `&` runs a command in a background thread)
-  with line editing, history, Tab completion and
+  with line editing, history, Tab completion of commands and file names,
+  colors (ANSI escape codes, which programs can use too; `color` picks
+  the text color) and
   PageUp/PageDown scrollback, sleeping between keys. Wildcards (`*`, `?`,
   `[a-z]`) in arguments become the matching names; pipes join commands
   (`sort fruit | uniq -c | head -n 3`: each command's output becomes the
@@ -239,7 +254,14 @@ make run-gui  # the same, with a window: type there to use the shell
 make test     # boot in QEMU and verify the expected serial output
 make test-power   # boot, type shutdown or reboot, verify QEMU exits
 make test-faults  # boot with each deliberate CPU fault, verify the reports
+make test-virtio  # the network on a virtio-net card
+make test-install # install on a blank disk, then boot that disk alone
+make tools    # build/tools/mkfs-aureon and fsck-aureon, for disk images on the PC
 ```
+
+`mkfs-aureon disk.img [label]` formats an image file as FAT32 the way
+`format disk` does, and `fsck-aureon [-f] disk.img` checks a FAT12/16/32
+image the way `checkfs` does, both with the OS's own FAT code.
 
 ## Source layout
 
@@ -288,9 +310,9 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 | 0.6 | Timer, framebuffer, keyboard, PCI | Done (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard, framebuffer text console, PCI bus scan, kernel shell with line editing and completion) |
 | 0.7 | Threads, scheduler, synchronization | **Done** (preemptive round robin, sleep, kill, background jobs) |
 | 0.8 | User mode, system calls | **Done** (ELF64 programs in ring 3 with their own address spaces, `int 0x80`) |
-| 0.9 | VFS, filesystems, disk | **Done** (RAM filesystem, AHCI SATA driver, FAT32 with long names at `/disk`) |
+| 0.9 | VFS, filesystems, disk | **Done** (RAM filesystem, AHCI SATA driver, FAT12/16/32 with long names at `/disk`, checkfs, install) |
 | 0.10 | Init, shell, utilities | Planned (a kernel shell exists; this is the user-mode one) |
-| 0.11 | Networking, hardening | Networking **done** (e1000, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening planned |
+| 0.11 | Networking, hardening | Networking **done** (e1000, virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening planned |
 | 1.0 | Experimental release | Planned |
 
 ## License

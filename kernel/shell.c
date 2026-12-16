@@ -8,7 +8,7 @@
 #include "arch/x86_64/cpuid_decode.h"
 #include "arch/x86_64/irq.h"
 #include "drivers/input/keyboard.h"
-#include "drivers/net/e1000.h"
+#include "drivers/net/nic.h"
 #include "drivers/pci/pci.h"
 #include "drivers/rtc/rtc.h"
 #include "drivers/serial/uart16550.h"
@@ -16,11 +16,13 @@
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
+#include "kernel/boot_files.h"
 #include "kernel/console.h"
 #include "kernel/edit.h"
 #include "kernel/net.h"
 #include "kernel/power.h"
 #include "kernel/process.h"
+#include "kernel/procfs.h"
 #include "kernel/programs.h"
 #include "kernel/sched.h"
 #include "kernel/tcp.h"
@@ -45,6 +47,7 @@
 #include "lib/string.h"
 #include "lib/term_input.h"
 #include "lib/text_tools.h"
+#include "lib/timezone.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
 
@@ -169,19 +172,125 @@ static void command_pci(size_t argc, char **argv)
     }
 }
 
+/* The time zone for the clock, which keeps UTC; kept on the disk. */
+#define TIMEZONE_PATH "/disk/timezone"
+static struct time_zone zone;
+
+/* The local time; false if the clock holds no valid date. */
+static bool read_local_time(struct rtc_date *date, const char **abbreviation)
+{
+    struct rtc_date utc;
+    if (rtc_read(&utc) != 0) {
+        return false;
+    }
+    timezone_local(&zone, &utc, date, abbreviation);
+    return true;
+}
+
+/* "UTC+2", "UTC-5:30", "UTC". */
+static void write_offset(int minutes)
+{
+    console_write("UTC");
+    if (minutes == 0) {
+        return;
+    }
+    console_putc(minutes < 0 ? '-' : '+');
+    const unsigned int m = (unsigned int)(minutes < 0 ? -minutes : minutes);
+    write_dec(m / 60);
+    if (m % 60 != 0) {
+        console_putc(':');
+        write_dec_padded(m % 60, 2);
+    }
+}
+
 static void command_date(size_t argc, char **argv)
 {
     (void)argc;
     (void)argv;
     struct rtc_date date;
-    if (rtc_read(&date) != 0) {
+    const char *abbreviation;
+    if (!read_local_time(&date, &abbreviation)) {
         console_write("the clock holds no valid date\n");
         return;
     }
     char text[RTC_DATE_TEXT_SIZE];
     rtc_format(&date, text);
     console_write(text);
-    console_write(" (CMOS clock)\n");
+    console_putc(' ');
+    console_write(abbreviation);
+    console_putc('\n');
+}
+
+/* The zone saved on the disk, if there is one. */
+static void load_timezone(void)
+{
+    zone = timezone_default();
+    void *data;
+    size_t size;
+    if (vfs_read_all(TIMEZONE_PATH, &data, &size) != VFS_OK) {
+        return;
+    }
+    char text[24];
+    size_t n = 0;
+    for (const char *c = data; n < size && n + 1 < sizeof text && c[n] > ' '; n++) {
+        text[n] = c[n];
+    }
+    text[n] = '\0';
+    kfree(data);
+    struct time_zone saved;
+    if (timezone_parse(text, &saved)) {
+        zone = saved;
+    }
+}
+
+/* timezone [zone]: show the time zone, or change it. */
+static void command_timezone(size_t argc, char **argv)
+{
+    if (argc > 1) {
+        struct time_zone chosen;
+        if (!timezone_parse(argv[1], &chosen)) {
+            console_write("timezone: unknown zone ");
+            console_write(argv[1]);
+            console_write(" (try sofia, london, berlin, utc, or an offset like +2 or -5:30)\n");
+            return;
+        }
+        zone = chosen;
+        char line[sizeof zone.name + 1];
+        const size_t length = strlen(zone.name);
+        memcpy(line, zone.name, length);
+        line[length] = '\n';
+        const bool saved = vfs_write(TIMEZONE_PATH, line, length + 1, false) == VFS_OK;
+        console_write(saved ? "timezone: saved on the disk\n"
+                            : "timezone: set (no disk to keep it on)\n");
+    }
+    struct rtc_date date, utc;
+    const char *abbreviation;
+    console_write("time zone: ");
+    console_write(zone.name);
+    console_write(" (");
+    console_write(zone.standard);
+    console_write(", ");
+    write_offset(zone.offset_minutes);
+    if (zone.eu_summer_time) {
+        console_write("; ");
+        console_write(zone.summer);
+        console_write(", ");
+        write_offset(zone.offset_minutes + 60);
+        console_write(" in summer");
+    }
+    console_write(")\n");
+    if (rtc_read(&utc) == 0 && read_local_time(&date, &abbreviation)) {
+        char text[RTC_DATE_TEXT_SIZE];
+        rtc_format(&date, text);
+        console_write("local time: ");
+        console_write(text);
+        console_putc(' ');
+        console_write(abbreviation);
+        rtc_format(&utc, text);
+        console_write("\nUTC:        ");
+        console_write(text);
+        console_putc('\n');
+    }
 }
 
 /* The CPU's brand string, if it has one. */
@@ -391,14 +500,27 @@ static void command_cd(size_t argc, char **argv)
 }
 
 /* One entry: directories end in '/', files show their size. */
+/* ANSI colors for the shell's output (kernel/console.c draws them). */
+#define COLOR_RESET   "\x1b[0m"
+#define COLOR_DIR     "\x1b[94m" /* bright blue */
+#define COLOR_PROGRAM "\x1b[92m" /* bright green */
+#define COLOR_LIVE    "\x1b[96m" /* bright cyan: /proc */
+#define COLOR_NAME    "\x1b[93m" /* bright yellow: help's command names */
+#define COLOR_DIM     "\x1b[90m" /* gray */
+
+/* A listing's line; `context` is the color for files (a COLOR_), or NULL. */
 static void list_entry(void *context, const char *name, bool directory, uint64_t size)
 {
-    (void)context;
+    const char *file_color = context;
+    console_write(directory ? COLOR_DIR : file_color != NULL ? file_color : "");
     console_write(name);
     size_t width = strlen(name);
     if (directory) {
-        console_write("/\n");
+        console_write("/" COLOR_RESET "\n");
         return;
+    }
+    if (file_color != NULL) {
+        console_write(COLOR_RESET);
     }
     do {
         console_putc(' ');
@@ -429,7 +551,10 @@ static void command_ls(size_t argc, char **argv)
         return;
     }
     if (error == VFS_OK) {
-        error = vfs_list(path, list_entry, NULL);
+        const char *color = strcmp(path, "/bin") == 0        ? COLOR_PROGRAM
+                            : strcmp(path, PROCFS_PATH) == 0 ? COLOR_LIVE
+                                                             : NULL;
+        error = vfs_list(path, list_entry, (void *)color);
     }
     if (error != VFS_OK) {
         fs_error(argv[0], typed, error);
@@ -479,6 +604,24 @@ static void command_rm(size_t argc, char **argv)
 {
     if (need_args(argc, 1, argv[0], "path ...")) {
         for_each_path(argc, argv, remove_path);
+    }
+}
+
+/* rmdir: like rm, but only for (empty) directories. */
+static enum vfs_error remove_directory(const char *path)
+{
+    struct vfs_stat st;
+    const enum vfs_error error = vfs_stat(path, &st);
+    if (error != VFS_OK) {
+        return error;
+    }
+    return st.directory ? vfs_remove(path, cwd) : VFS_NOT_DIRECTORY;
+}
+
+static void command_rmdir(size_t argc, char **argv)
+{
+    if (need_args(argc, 1, argv[0], "directory ...")) {
+        for_each_path(argc, argv, remove_directory);
     }
 }
 
@@ -916,12 +1059,99 @@ static void command_diff(size_t argc, char **argv)
 
 static bool number_argument(const char *name, const char *text, uint64_t *value);
 
+/* seq [first] last: the numbers from first (1) to last, one a line. */
+static void command_seq(size_t argc, char **argv)
+{
+    uint64_t first = 1, last;
+    if (!need_args(argc, 1, argv[0], "[first] last") ||
+        (argc == 3 && !number_argument(argv[0], argv[1], &first)) ||
+        !number_argument(argv[0], argv[argc - 1], &last)) {
+        return;
+    }
+    if (last >= first && last - first >= 100000) {
+        console_write("seq: at most 100000 numbers\n");
+        return;
+    }
+    for (uint64_t n = first; n <= last; n++) {
+        write_dec(n);
+        console_putc('\n');
+    }
+}
+
+/* nl file: the lines, numbered. rev file: each line backwards. */
+static void number_or_reverse(size_t argc, char **argv, bool reverse)
+{
+    if (argc != 2) {
+        console_write(reverse ? "usage: rev file\n" : "usage: nl file\n");
+        return;
+    }
+    void *data;
+    size_t count;
+    struct text_line *lines = read_lines(argv, 1, 0, &data, &count);
+    if (lines == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (!reverse) {
+            write_dec_width(i + 1, 6);
+            console_write("  ");
+            write_line(lines[i]);
+            continue;
+        }
+        char chunk[2] = {0, 0};
+        for (size_t k = lines[i].length; k > 0; k--) {
+            chunk[0] = lines[i].start[k - 1] == '\0' ? ' ' : lines[i].start[k - 1];
+            console_write(chunk);
+        }
+        console_putc('\n');
+    }
+    kfree(lines);
+    kfree(data);
+}
+
+static void command_nl(size_t argc, char **argv)
+{
+    number_or_reverse(argc, argv, false);
+}
+
+static void command_rev(size_t argc, char **argv)
+{
+    number_or_reverse(argc, argv, true);
+}
+
+/* "... | tee file": the text into the file, and on. */
+static void command_tee(size_t argc, char **argv)
+{
+    if (argc != 3) {
+        console_write("usage: command | tee file (or: tee file input)\n");
+        return;
+    }
+    char out[PATH_MAX_LENGTH + 1], in[PATH_MAX_LENGTH + 1];
+    if (!resolve(argv[0], argv[1], out) || !resolve(argv[0], argv[2], in)) {
+        return;
+    }
+    void *data;
+    size_t size;
+    enum vfs_error error = vfs_read_all(in, &data, &size);
+    if (error != VFS_OK) {
+        fs_error(argv[0], argv[2], error);
+        return;
+    }
+    error = vfs_write(out, data, size, false);
+    if (error != VFS_OK) {
+        fs_error(argv[0], argv[1], error);
+    }
+    write_text(data, size);
+    kfree(data);
+}
+
 /* cal [month [year]]: a month's calendar, this month by default, with
  * today marked. */
 static void command_cal(size_t argc, char **argv)
 {
     struct rtc_date today = {0};
-    const bool have_today = rtc_read(&today) == 0;
+    const char *abbreviation;
+    const bool have_today = read_local_time(&today, &abbreviation);
     uint64_t month = have_today ? today.month : 1, year = have_today ? today.year : 2026;
     if ((argc > 1 && !number_argument(argv[0], argv[1], &month)) ||
         (argc > 2 && !number_argument(argv[0], argv[2], &year))) {
@@ -1041,6 +1271,198 @@ static void command_mount(size_t argc, char **argv)
     }
 }
 
+/* umount: take the disk away from /disk. */
+static void command_umount(size_t argc, char **argv)
+{
+    (void)argc;
+    if (path_within(cwd, VFS_DISK_PATH)) {
+        console_write(argv[0]);
+        console_write(": leave " VFS_DISK_PATH " first (cd /)\n");
+        return;
+    }
+    if (vfs_unmount_disk() != VFS_OK) {
+        console_write(argv[0]);
+        console_write(": nothing is mounted at " VFS_DISK_PATH "\n");
+        return;
+    }
+    console_write(VFS_DISK_PATH " unmounted\n");
+}
+
+static void report_problem(void *context, const char *problem, const char *name)
+{
+    (void)context;
+    console_write("  ");
+    if (name[0] != '\0') {
+        console_write(name);
+        console_write(": ");
+    }
+    console_write(problem);
+    console_putc('\n');
+}
+
+/* checkfs [-f]: check the disk's filesystem; -f frees lost clusters. */
+static void command_checkfs(size_t argc, char **argv)
+{
+    const bool fix = argc > 1 && strcmp(argv[1], "-f") == 0;
+    if (argc > 2 || (argc == 2 && !fix)) {
+        console_write("usage: checkfs [-f]\n");
+        return;
+    }
+    console_write("checking " VFS_DISK_PATH "...\n");
+    struct fat_check r;
+    const enum vfs_error error = vfs_check_disk(fix, &r, report_problem, NULL);
+    if (error != VFS_OK) {
+        fs_error(argv[0], VFS_DISK_PATH, error);
+        return;
+    }
+    write_dec(r.files);
+    console_write(" files, ");
+    write_dec(r.directories);
+    console_write(" directories, ");
+    write_dec(r.used_clusters);
+    console_write(" clusters in use\n");
+    const uint32_t problems = r.lost_clusters + r.cross_links + r.bad_chains + r.size_mismatches;
+    if (problems == 0 && !r.incomplete) {
+        console_write("no problems found\n");
+        return;
+    }
+    const struct {
+        const char *name;
+        uint32_t count;
+    } counts[] = {{" lost clusters", r.lost_clusters},
+                  {" cross-linked chains", r.cross_links},
+                  {" broken chains", r.bad_chains},
+                  {" files of the wrong size", r.size_mismatches}};
+    for (size_t i = 0; i < sizeof counts / sizeof counts[0]; i++) {
+        if (counts[i].count != 0) {
+            write_dec(counts[i].count);
+            console_write(counts[i].name);
+            console_putc('\n');
+        }
+    }
+    if (r.incomplete) {
+        console_write("(too many directories: not all were checked)\n");
+    }
+    if (r.lost_clusters != 0 && !fix) {
+        console_write("checkfs -f frees the lost clusters\n");
+    }
+}
+
+/* color [name]: the color of text from now on ("default" for the
+ * console's own); without a name, the current one and the choices. */
+static void command_color(size_t argc, char **argv)
+{
+    static const struct {
+        const char *name;
+        int index; /* ANSI 0-15, -1 for none */
+    } colors[] = {{"default", -1}, {"gray", 8},     {"red", 9},   {"green", 10}, {"yellow", 11},
+                  {"blue", 12},    {"magenta", 13}, {"cyan", 14}, {"white", 15}};
+    enum { COUNT = sizeof colors / sizeof colors[0] };
+    if (argc == 1) {
+        const int now = console_base_color();
+        console_write("color: ");
+        for (size_t i = 0; i < COUNT; i++) {
+            if (colors[i].index == now) {
+                console_write(colors[i].name);
+            }
+        }
+        console_write(" (choices:");
+        for (size_t i = 0; i < COUNT; i++) {
+            console_putc(' ');
+            console_write(colors[i].name);
+        }
+        console_write(")\n");
+        return;
+    }
+    for (size_t i = 0; i < COUNT; i++) {
+        if (strcmp(argv[1], colors[i].name) == 0) {
+            char sequence[8] = "\x1b[=16m";
+            if (colors[i].index >= 0) {
+                sequence[3] = (char)('0' + colors[i].index / 10);
+                sequence[4] = (char)('0' + colors[i].index % 10);
+            }
+            console_write(sequence);
+            return;
+        }
+    }
+    console_write("color: no color named ");
+    console_write(argv[1]);
+    console_write(" (type 'color' for the choices)\n");
+}
+
+/* install: copy what AUREON OS booted from (the kernel, Limine's UEFI
+ * loader and its configuration) onto the FAT disk, so that the disk boots
+ * by itself, without the ISO. */
+static void command_install(size_t argc, char **argv)
+{
+    (void)argc;
+    if (vfs_disk_type()[0] == '\0') {
+        console_write(argv[0]);
+        console_write(": no FAT disk at " VFS_DISK_PATH " (type 'format disk' to make one)\n");
+        return;
+    }
+    if (boot_files_count() < 2) {
+        console_write(argv[0]);
+        console_write(": the bootloader did not hand over the boot files\n");
+        return;
+    }
+    console_write("installing AUREON OS on the disk...\n");
+    for (size_t i = 0; i < boot_files_count(); i++) {
+        const struct boot_file *f = boot_file_at(i);
+        char path[PATH_MAX_LENGTH + 1] = VFS_DISK_PATH "/";
+        const size_t base = strlen(path);
+        size_t n = 0;
+        for (; f->path[n] != '\0' && base + n < PATH_MAX_LENGTH; n++) {
+            path[base + n] = f->path[n];
+        }
+        path[base + n] = '\0';
+        /* Each directory on the way, then the file. */
+        for (size_t k = base; path[k] != '\0'; k++) {
+            if (path[k] == '/') {
+                path[k] = '\0';
+                const enum vfs_error e = vfs_mkdir(path);
+                path[k] = '/';
+                if (e != VFS_OK && e != VFS_EXISTS) {
+                    fs_error(argv[0], path, e);
+                    return;
+                }
+            }
+        }
+        const enum vfs_error error = vfs_write(path, f->data, f->size, false);
+        if (error != VFS_OK) {
+            fs_error(argv[0], path, error);
+            return;
+        }
+        console_write("  ");
+        console_write(path);
+        console_write(" (");
+        write_dec(f->size);
+        console_write(" bytes)\n");
+    }
+    console_write("installed: the disk now starts AUREON OS by itself (UEFI)\n");
+}
+
+/* mounts: what each part of the tree is. */
+static void command_mounts(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    console_write("/       memory   files kept in RAM\n");
+    console_write("/proc   procfs   the system, live (read-only)\n");
+    console_write("/dev    devfs    devices\n");
+    char label[12];
+    uint64_t total, free;
+    if (vfs_disk_usage(label, &total, &free)) {
+        console_write(VFS_DISK_PATH "   ");
+        console_write(vfs_disk_type());
+        console_write("    the disk, \"");
+        console_write(label);
+        console_write("\"\n");
+    } else {
+        console_write(VFS_DISK_PATH "   -        nothing mounted\n");
+    }
+}
+
 static void command_format(size_t argc, char **argv)
 {
     if (argc < 2 || strcmp(argv[1], "disk") != 0) {
@@ -1070,7 +1492,9 @@ static void command_df(size_t argc, char **argv)
     char label[12];
     uint64_t total, free;
     if (vfs_disk_usage(label, &total, &free)) {
-        console_write(VFS_DISK_PATH "  FAT32 \"");
+        console_write(VFS_DISK_PATH "  ");
+        console_write(vfs_disk_type());
+        console_write(" \"");
         console_write(label);
         console_write("\": ");
         write_dec(free / 1024);
@@ -1214,9 +1638,25 @@ static int find_variable(const char *name, size_t length)
     return -1;
 }
 
+/* The last program's exit status, for $?. */
+static char last_status[FORMAT_DEC_U64_BUFFER_SIZE + 1] = "0";
+
+static void set_last_status(int status)
+{
+    if (status < 0) {
+        last_status[0] = '-';
+        format_dec_u64(last_status + 1, sizeof last_status - 1, (uint64_t)(-(int64_t)status));
+    } else {
+        format_dec_u64(last_status, sizeof last_status, (uint64_t)status);
+    }
+}
+
 static const char *lookup_variable(void *context, const char *name, size_t length)
 {
     (void)context;
+    if (length == 1 && name[0] == '?') {
+        return last_status;
+    }
     if (length == 3 && memcmp(name, "PWD", 3) == 0) {
         return cwd;
     }
@@ -1276,6 +1716,277 @@ static void command_set(size_t argc, char **argv)
     }
     memcpy(variables[slot].name, argv[1], length + 1);
     memcpy(variables[slot].value, value, n + 1);
+}
+
+static void run_line(size_t argc, char **argv, bool background);
+
+/* time command ...: run it, then say how long it took. */
+static void command_time(size_t argc, char **argv)
+{
+    if (!need_args(argc, 1, argv[0], "command ...")) {
+        return;
+    }
+    const uint64_t tick_ns = pit_tick_length_ns();
+    const uint64_t start = pit_ticks();
+    run_line(argc - 1, argv + 1, false);
+    const uint64_t ms = (pit_ticks() - start) * tick_ns / 1000000u;
+    console_write("time: ");
+    write_dec(ms / 1000);
+    console_putc('.');
+    const uint64_t thousandths = ms % 1000;
+    console_putc((char)('0' + thousandths / 100));
+    console_putc((char)('0' + thousandths / 10 % 10));
+    console_putc((char)('0' + thousandths % 10));
+    console_write(" s\n");
+}
+
+/* alias: list them. alias name command ...: the name, typed first on a
+ * line, stands for the words. unalias name: forget it. */
+#define ALIASES    16
+#define ALIAS_NAME 15
+#define ALIAS_TEXT 119
+
+static struct {
+    char name[ALIAS_NAME + 1];
+    char text[ALIAS_TEXT + 1];
+} aliases[ALIASES];
+
+static const struct command *find_command(const char *name);
+
+/* Whether a word has a space in it (it was quoted). */
+static bool strchr_space(const char *word)
+{
+    for (; *word != '\0'; word++) {
+        if (*word == ' ') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int find_alias(const char *name, size_t length)
+{
+    for (int i = 0; i < ALIASES; i++) {
+        if (aliases[i].name[0] != '\0' && strlen(aliases[i].name) == length &&
+            memcmp(aliases[i].name, name, length) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static size_t command_total(void);
+static void command_waitpid(size_t argc, char **argv);
+
+/* which name ...: what each name runs: an alias, a shell command, or a
+ * program in /bin. */
+static void command_which(size_t argc, char **argv)
+{
+    if (!need_args(argc, 1, argv[0], "name ...")) {
+        return;
+    }
+    for (size_t i = 1; i < argc; i++) {
+        console_write(argv[i]);
+        const size_t length = strlen(argv[i]);
+        const int alias = find_alias(argv[i], length);
+        char path[PATH_MAX_LENGTH + 1] = "/bin/";
+        const bool fits = length + 5 < sizeof path;
+        if (fits) {
+            memcpy(path + 5, argv[i], length + 1);
+        }
+        struct vfs_stat st;
+        if (alias >= 0) {
+            console_write(": an alias for ");
+            console_write(aliases[alias].text);
+        } else if (find_command(argv[i]) != NULL) {
+            console_write(": a shell command");
+        } else if (fits && vfs_stat(path, &st) == VFS_OK && !st.directory) {
+            console_write(": ");
+            console_write(path);
+        } else {
+            console_write(": not found");
+        }
+        console_putc('\n');
+    }
+}
+
+/* neofetch: the system at a glance, beside a logo. */
+static void command_neofetch(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    static const char *const logo[] = {
+        "\x1b[96m        /\\        ",  "\x1b[96m       /  \\       ",
+        "\x1b[94m      / /\\ \\      ", "\x1b[94m     / /  \\ \\     ",
+        "\x1b[95m    / /____\\ \\    ", "\x1b[95m   / ________ \\   ",
+        "\x1b[35m  /_/        \\_\\  ", "                    ",
+    };
+    enum { LOGO_ROWS = sizeof logo / sizeof logo[0] };
+    char brand[CPUID_BRAND_SIZE];
+    const bool have_brand = read_brand(brand);
+    const struct framebuffer_info *fb = framebuffer_get();
+    const uint64_t seconds = pit_ticks() * pit_tick_length_ns() / 1000000000u;
+    for (size_t row = 0; row < LOGO_ROWS + 2; row++) {
+        console_write(row < LOGO_ROWS ? logo[row] : "                    ");
+        console_write(COLOR_RESET " ");
+        switch (row) {
+        case 0:
+            console_write("\x1b[96mroot\x1b[0m@\x1b[96maureon" COLOR_RESET);
+            break;
+        case 1:
+            console_write(COLOR_DIM "-----------" COLOR_RESET);
+            break;
+        case 2:
+            console_write(COLOR_NAME "OS" COLOR_RESET "       " AUREON_NAME
+                                     " " AUREON_VERSION_STRING " x86_64");
+            break;
+        case 3:
+            console_write(COLOR_NAME "Uptime" COLOR_RESET "   ");
+            if (seconds >= 3600) {
+                write_dec(seconds / 3600);
+                console_write(" h ");
+            }
+            write_dec(seconds / 60 % 60);
+            console_write(" min ");
+            write_dec(seconds % 60);
+            console_write(" s");
+            break;
+        case 4:
+            console_write(COLOR_NAME "Shell" COLOR_RESET "    aureon, ");
+            write_dec(command_total());
+            console_write(" commands, ");
+            write_dec(program_count);
+            console_write(" programs");
+            break;
+        case 5:
+            console_write(COLOR_NAME "CPU" COLOR_RESET "      ");
+            console_write(have_brand ? brand : "unknown");
+            break;
+        case 6:
+            console_write(COLOR_NAME "Memory" COLOR_RESET "   ");
+            write_dec((pmm_tracked_page_count() - pmm_free_page_count()) * 4 / 1024);
+            console_write(" MiB / ");
+            write_dec(pmm_tracked_page_count() * 4 / 1024);
+            console_write(" MiB");
+            break;
+        case 7:
+            console_write(COLOR_NAME "Display" COLOR_RESET "  ");
+            if (fb != NULL) {
+                write_dec(fb->width);
+                console_putc('x');
+                write_dec(fb->height);
+            } else {
+                console_write("serial only");
+            }
+            break;
+        case 9:
+            for (int color = 0; color < 8; color++) {
+                console_write("\x1b[");
+                write_dec((uint64_t)(90 + color));
+                console_write("m###");
+            }
+            console_write(COLOR_RESET);
+            break;
+        default:
+            break;
+        }
+        console_putc('\n');
+    }
+}
+
+static void command_alias(size_t argc, char **argv)
+{
+    if (argc == 1) {
+        for (int i = 0; i < ALIASES; i++) {
+            if (aliases[i].name[0] != '\0') {
+                console_write(aliases[i].name);
+                console_write(" = ");
+                console_write(aliases[i].text);
+                console_putc('\n');
+            }
+        }
+        return;
+    }
+    const size_t length = strlen(argv[1]);
+    if (argc == 2 || length > ALIAS_NAME || find_command(argv[1]) != NULL) {
+        console_write(argc == 2 ? "usage: alias [name command ...]\n"
+                                : "alias: not a name you can use: ");
+        if (argc > 2) {
+            console_write(argv[1]);
+            console_putc('\n');
+        }
+        return;
+    }
+    char text[ALIAS_TEXT + 1];
+    size_t n = 0;
+    for (size_t i = 2; i < argc; i++) {
+        const size_t word = strlen(argv[i]);
+        const bool spaced = strchr_space(argv[i]);
+        if (n + word + (spaced ? 2 : 0) + 1 > ALIAS_TEXT) {
+            console_write("alias: the command is too long\n");
+            return;
+        }
+        if (spaced) {
+            text[n++] = '"';
+        }
+        memcpy(text + n, argv[i], word);
+        n += word;
+        if (spaced) {
+            text[n++] = '"';
+        }
+        text[n++] = ' ';
+    }
+    text[n - 1] = '\0';
+    int slot = find_alias(argv[1], length);
+    for (int i = 0; i < ALIASES && slot < 0; i++) {
+        if (aliases[i].name[0] == '\0') {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        console_write("alias: too many aliases\n");
+        return;
+    }
+    memcpy(aliases[slot].name, argv[1], length + 1);
+    memcpy(aliases[slot].text, text, n);
+}
+
+static void command_unalias(size_t argc, char **argv)
+{
+    if (!need_args(argc, 1, argv[0], "name ...")) {
+        return;
+    }
+    for (size_t i = 1; i < argc; i++) {
+        const int slot = find_alias(argv[i], strlen(argv[i]));
+        if (slot >= 0) {
+            aliases[slot].name[0] = '\0';
+        }
+    }
+}
+
+/* `typed` with an alias in its first word replaced (once: not again in
+ * the replacement), into out[0 .. size). False if it does not fit. */
+static bool apply_alias(const char *typed, char *out, size_t size)
+{
+    size_t start = 0;
+    while (typed[start] == ' ') {
+        start++;
+    }
+    size_t end = start;
+    while (typed[end] != '\0' && typed[end] != ' ') {
+        end++;
+    }
+    const int slot = find_alias(typed + start, end - start);
+    const char *head = slot >= 0 ? aliases[slot].text : "";
+    const size_t head_length = strlen(head);
+    const char *rest = slot >= 0 ? typed + end : typed;
+    const size_t rest_length = strlen(rest);
+    if (head_length + rest_length + 1 > size) {
+        return false;
+    }
+    memcpy(out, head, head_length);
+    memcpy(out + head_length, rest, rest_length + 1);
+    return true;
 }
 
 static void command_unset(size_t argc, char **argv)
@@ -1428,6 +2139,81 @@ static void command_ps(size_t argc, char **argv)
     }
 }
 
+/* top: the threads, with the share of the CPU each used in the last
+ * second, and memory; drawn again every second until q (or Ctrl+C). */
+static void command_top(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    uint32_t last_id[SCHED_MAX_THREADS] = {0};
+    uint64_t last_ticks[SCHED_MAX_THREADS] = {0};
+    size_t last_count = 0;
+    uint64_t last_time = pit_ticks();
+    for (bool quit = false; !quit;) {
+        struct sched_info threads[SCHED_MAX_THREADS];
+        const size_t count = sched_list(threads, SCHED_MAX_THREADS);
+        const uint64_t now = pit_ticks();
+        const uint64_t elapsed = now - last_time > 0 ? now - last_time : 1;
+        const struct kheap_stats heap = kheap_stats();
+        console_clear();
+        console_write("top - " AUREON_NAME ", up ");
+        write_dec(now * pit_tick_length_ns() / 1000000000u);
+        console_write(" s, ");
+        write_dec(count);
+        console_write(" threads; q quits\nmemory: ");
+        write_dec(pmm_free_page_count() * 4 / 1024);
+        console_write(" MiB free of ");
+        write_dec(pmm_tracked_page_count() * 4 / 1024);
+        console_write(" MiB, heap ");
+        write_dec(heap.used_bytes / 1024);
+        console_write(" KiB used\n\n  ID  STATE      CPU%       TICKS  NAME\n");
+        for (size_t i = 0; i < count; i++) {
+            uint64_t before = threads[i].ticks; /* new: counted from now */
+            for (size_t k = 0; k < last_count; k++) {
+                if (last_id[k] == threads[i].id) {
+                    before = last_ticks[k];
+                }
+            }
+            const uint64_t used = threads[i].ticks - before;
+            const uint64_t percent = used * 100 / elapsed > 100 ? 100 : used * 100 / elapsed;
+            char number[FORMAT_DEC_U64_BUFFER_SIZE];
+            format_dec_u64(number, sizeof number, threads[i].id);
+            write_right(number, 4);
+            console_write("  ");
+            const char *state = state_name(&threads[i]);
+            console_write(state);
+            format_dec_u64(number, sizeof number, percent);
+            write_right(number, 12 - strlen(state));
+            format_dec_u64(number, sizeof number, threads[i].ticks);
+            write_right(number, 12);
+            console_write("  ");
+            console_write(threads[i].name);
+            console_putc('\n');
+            last_id[i] = threads[i].id;
+            last_ticks[i] = threads[i].ticks;
+        }
+        last_count = count;
+        last_time = now;
+        /* A second, watching for q on the keyboard or the serial port. */
+        const uint64_t until = now + 1000000000u / pit_tick_length_ns();
+        while (!quit && pit_ticks() < until) {
+            char c;
+            cpu_disable_interrupts();
+            const bool typed = keyboard_read_char(&c);
+            cpu_enable_interrupts();
+            quit = (typed && (c == 'q' || c == 0x1b)) || keyboard_take_interrupt();
+            while (!quit && uart16550_read(&c)) {
+                quit = c == 'q' || c == KEYBOARD_CTRL_C;
+            }
+            if (!quit) {
+                sched_sleep(1);
+            }
+        }
+    }
+    console_clear();
+    console_write("top: quit\n");
+}
+
 static void command_kill(size_t argc, char **argv)
 {
     uint64_t id;
@@ -1448,6 +2234,56 @@ static void write_ip(net_ip ip)
     console_write(text);
 }
 
+static void write_cat(const char *path);
+
+/* netstat: what the network stack has counted, its TCP connections and
+ * its ARP cache. */
+static void command_netstat(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    uint8_t mac[6];
+    struct net_config config;
+    if (!net_info(mac, &config)) {
+        console_write("netstat: no network card\n");
+        return;
+    }
+    console_write("card             ");
+    console_write(nic_driver());
+    console_putc('\n');
+    struct net_stats stats;
+    net_get_stats(&stats);
+    const struct {
+        const char *name;
+        uint64_t value;
+    } counters[] = {
+        {"frames received  ", stats.frames_in}, {"frames sent      ", stats.frames_out},
+        {"  ARP            ", stats.arp_in},    {"  ICMP           ", stats.icmp_in},
+        {"  UDP            ", stats.udp_in},    {"  TCP            ", stats.tcp_in},
+        {"  ignored        ", stats.ignored},
+    };
+    for (size_t i = 0; i < sizeof counters / sizeof counters[0]; i++) {
+        console_write(counters[i].name);
+        write_dec(counters[i].value);
+        console_putc('\n');
+    }
+    console_write("\nTCP connections:\n");
+    write_cat("/proc/tcp");
+    console_write("\nARP cache:\n");
+    write_cat("/proc/arp");
+}
+
+/* A file's text on the console, as cat shows it. */
+static void write_cat(const char *path)
+{
+    void *data;
+    size_t size;
+    if (vfs_read_all(path, &data, &size) == VFS_OK) {
+        write_text(data, size);
+        kfree(data);
+    }
+}
+
 static void command_ifconfig(size_t argc, char **argv)
 {
     (void)argc;
@@ -1462,7 +2298,7 @@ static void command_ifconfig(size_t argc, char **argv)
     net_format_mac(mac, mac_text);
     console_write("eth0  MAC ");
     console_write(mac_text);
-    console_write(e1000_link_up() ? ", link up\n" : ", link down\n");
+    console_write(nic_link_up() ? ", link up\n" : ", link down\n");
     unsigned int prefix = 0;
     for (net_ip m = config.netmask; (m & 0x80000000u) != 0; m <<= 1) {
         prefix++;
@@ -1476,7 +2312,7 @@ static void command_ifconfig(size_t argc, char **argv)
     console_write(", DNS ");
     write_ip(config.dns);
     uint64_t sent, received, errors;
-    e1000_counters(&sent, &received, &errors);
+    nic_counters(&sent, &received, &errors);
     console_write("\n      frames: ");
     write_dec(sent);
     console_write(" sent, ");
@@ -1500,6 +2336,167 @@ static bool lookup(const char *command, const char *name, net_ip server, uint16_
     console_write(net_lookup_error(result));
     console_putc('\n');
     return false;
+}
+
+/* A port number argument: 1-65535. */
+static bool port_argument(const char *command, const char *text, uint16_t *port)
+{
+    uint64_t value;
+    if (!number_argument(command, text, &value)) {
+        return false;
+    }
+    if (value == 0 || value > 65535) {
+        console_write(command);
+        console_write(": not a port number: ");
+        console_write(text);
+        console_putc('\n');
+        return false;
+    }
+    *port = (uint16_t)value;
+    return true;
+}
+
+/* Received bytes, as text: carriage returns left out, other unprintable
+ * bytes as '.'. */
+static void write_received(const uint8_t *data, size_t size)
+{
+    for (size_t i = 0; i < size; i++) {
+        const char c = (char)data[i];
+        if (c != '\r') {
+            console_putc(c == '\n' || c == '\t' || (c >= ' ' && c <= '~') ? c : '.');
+        }
+    }
+}
+
+/* udp-send host port text ...: send the words as one datagram, and show
+ * a reply if one comes within two seconds. */
+static void command_udp_send(size_t argc, char **argv)
+{
+    net_ip ip;
+    uint16_t port;
+    if (!need_args(argc, 3, argv[0], "host port text ...") ||
+        !port_argument(argv[0], argv[2], &port) || !lookup(argv[0], argv[1], 0, DNS_PORT, &ip)) {
+        return;
+    }
+    char text[512];
+    size_t n = 0;
+    for (size_t i = 3; i < argc; i++) {
+        for (const char *c = argv[i]; *c != '\0' && n + 1 < sizeof text; c++) {
+            text[n++] = *c;
+        }
+        if (i + 1 < argc && n + 1 < sizeof text) {
+            text[n++] = ' ';
+        }
+    }
+    const uint16_t local = (uint16_t)(49152 + pit_ticks() % 10000);
+    if (!net_udp_send(ip, local, port, text, n)) {
+        console_write("udp-send: no answer to ARP from the host or the gateway\n");
+        return;
+    }
+    console_write("sent ");
+    write_dec(n);
+    console_write(n == 1 ? " byte\n" : " bytes\n");
+    uint8_t reply[512];
+    net_ip from;
+    uint16_t from_port;
+    const long got = net_udp_receive(local, reply, sizeof reply, 2000, &from, &from_port);
+    if (got >= 0) {
+        console_write("reply from ");
+        write_ip(from);
+        console_putc(':');
+        write_dec(from_port);
+        console_write(": ");
+        write_received(reply, (size_t)got);
+        console_putc('\n');
+    }
+}
+
+/* udp-listen port [seconds]: show the datagrams that come to the port,
+ * for 10 seconds or as many as given (or until Ctrl+C). */
+static void command_udp_listen(size_t argc, char **argv)
+{
+    uint16_t port;
+    uint64_t seconds = 10;
+    if (!need_args(argc, 1, argv[0], "port [seconds]") || !port_argument(argv[0], argv[1], &port) ||
+        (argc > 2 && !number_argument(argv[0], argv[2], &seconds))) {
+        return;
+    }
+    console_write("listening on UDP port ");
+    write_dec(port);
+    console_write("...\n");
+    const uint64_t until = pit_ticks() + seconds * 1000000000u / pit_tick_length_ns();
+    size_t count = 0;
+    while (pit_ticks() < until && !interrupted()) {
+        uint8_t data[512];
+        net_ip from;
+        uint16_t from_port;
+        const long got = net_udp_receive(port, data, sizeof data, 200, &from, &from_port);
+        if (got < 0) {
+            continue;
+        }
+        count++;
+        write_ip(from);
+        console_putc(':');
+        write_dec(from_port);
+        console_write(": ");
+        write_received(data, (size_t)got);
+        console_putc('\n');
+    }
+    write_dec(count);
+    console_write(count == 1 ? " datagram\n" : " datagrams\n");
+}
+
+/* nc host port [line ...]: connect over TCP, send each line (ending it
+ * with CR LF), and show what comes back until the other side closes, it
+ * goes quiet for 3 seconds, or Ctrl+C. */
+static void command_nc(size_t argc, char **argv)
+{
+    net_ip ip;
+    uint16_t port;
+    if (!need_args(argc, 2, argv[0], "host port [line ...]") ||
+        !port_argument(argv[0], argv[2], &port) || !lookup(argv[0], argv[1], 0, DNS_PORT, &ip)) {
+        return;
+    }
+    const int connection = tcp_connect(ip, port, 5000);
+    if (connection < 0) {
+        console_write("nc: ");
+        console_write(tcp_error_name(connection));
+        console_putc('\n');
+        return;
+    }
+    for (size_t i = 3; i < argc; i++) {
+        int r = tcp_send(connection, argv[i], strlen(argv[i]), 5000);
+        if (r == TCP_OK) {
+            r = tcp_send(connection, "\r\n", 2, 5000);
+        }
+        if (r != TCP_OK) {
+            console_write("nc: ");
+            console_write(tcp_error_name(r));
+            console_putc('\n');
+            tcp_close(connection);
+            return;
+        }
+    }
+    size_t total = 0;
+    uint64_t quiet = 0;
+    while (quiet < 3000 && !interrupted()) {
+        uint8_t data[512];
+        const long got = tcp_receive(connection, data, sizeof data, 100);
+        if (got == TCP_TIMEOUT) {
+            quiet += 100;
+            continue;
+        }
+        if (got <= 0) {
+            break; /* closed, or reset */
+        }
+        quiet = 0;
+        total += (size_t)got;
+        write_received(data, (size_t)got);
+    }
+    tcp_close(connection);
+    console_write("\nnc: ");
+    write_dec(total);
+    console_write(" bytes received\n");
 }
 
 /* The file name a download is saved under by default: the URL path's last
@@ -2163,7 +3160,9 @@ static const struct command commands[] = {
     {"stats", "", "interrupt and keyboard counters", 0, command_stats, false},
     {"pci", "", "list the PCI devices found at boot", 0, command_pci, false},
     {"cpu", "", "the processor: vendor, model, features", 0, command_cpu, false},
-    {"date", "", "the date and time from the CMOS clock", 0, command_date, false},
+    {"timezone", "[zone]", "show or set the time zone (sofia, utc, +2...)", 1, command_timezone,
+     false},
+    {"date", "", "the local date and time", 0, command_date, false},
     {"cal", "[month [year]]", "a month's calendar", 2, command_cal, false},
     {"history", "", "the lines typed so far", 0, command_history, false},
     {"ls", "[path]", "list a directory", 1, command_ls, false},
@@ -2183,26 +3182,50 @@ static const struct command commands[] = {
      false},
     {"sort", "[-rnf] file", "lines in order", SHELL_ARGS_MAX, command_sort, false},
     {"uniq", "[-ci] file", "drop repeated lines", SHELL_ARGS_MAX, command_uniq, false},
+    {"nl", "file", "lines with numbers", 1, command_nl, false},
+    {"rev", "file", "each line backwards", 1, command_rev, false},
+    {"tee", "file", "save a pipe's text, and pass it on", 2, command_tee, false},
+    {"seq", "[first] last", "count from first to last", 2, command_seq, false},
     {"diff", "file1 file2", "lines that differ between files", 2, command_diff, false},
     {"hexdump", "file ...", "bytes in hex and ASCII", SHELL_ARGS_MAX, command_hexdump, false},
     {"edit", "file", "edit a file on the full screen", 1, command_edit, false},
+    {"rmdir", "directory ...", "remove empty directories", SHELL_ARGS_MAX, command_rmdir, false},
+    {"rename", "from to", "rename a file or directory (as mv)", 2, command_mv, false},
     {"rm", "path ...", "remove files and empty directories", SHELL_ARGS_MAX, command_rm, false},
     {"ps", "", "list the threads", 0, command_ps, false},
+    {"top", "", "threads and their CPU use, live", 0, command_top, false},
+    {"waitpid", "id", "wait for a program and show its exit status", 1, command_waitpid, false},
     {"kill", "id", "end a thread", 1, command_kill, false},
     {"sleep", "seconds", "wait (with & : in the background)", 1, command_sleep, true},
     {"primes", "limit", "count primes, to keep the CPU busy", 1, command_primes, true},
     {"set", "[name value ...]", "set a variable, used as $name", SHELL_ARGS_MAX, command_set,
      false},
     {"unset", "name ...", "forget variables", SHELL_ARGS_MAX, command_unset, false},
+    {"time", "command ...", "how long a command takes", SHELL_ARGS_MAX, command_time, false},
+    {"which", "name ...", "what a name runs", SHELL_ARGS_MAX, command_which, false},
+    {"neofetch", "", "the system at a glance, with a logo", 0, command_neofetch, false},
+    {"alias", "[name command ...]", "a short name for a command", SHELL_ARGS_MAX, command_alias,
+     false},
+    {"unalias", "name ...", "forget aliases", SHELL_ARGS_MAX, command_unalias, false},
     {"find", "[dir] [-name pattern]", "files under a directory", 5, command_find, false},
     {"run", "file [args ...]", "run a file's lines as commands", SHELL_ARGS_MAX, command_run,
      false},
     {"calc", "expression", "integer arithmetic, as in C", SHELL_ARGS_MAX, command_calc, false},
     {"disk", "", "the SATA disk, if there is one", 0, command_disk, false},
-    {"mount", "", "mount the disk's FAT32 at /disk", 0, command_mount, false},
+    {"mount", "", "mount the disk's FAT volume at /disk", 0, command_mount, false},
+    {"checkfs", "[-f]", "check the disk's filesystem (-f: fix)", 1, command_checkfs, false},
+    {"umount", "", "unmount the disk from /disk", 0, command_umount, false},
+    {"mounts", "", "what is mounted where", 0, command_mounts, false},
+    {"install", "", "make the disk boot AUREON OS by itself", 0, command_install, false},
     {"format", "disk [label]", "erase the disk: new FAT32", 2, command_format, false},
     {"df", "", "space used and free", 0, command_df, false},
     {"ifconfig", "", "the network card and addresses", 0, command_ifconfig, false},
+    {"udp-send", "host port text ...", "send a UDP datagram, show a reply", SHELL_ARGS_MAX,
+     command_udp_send, false},
+    {"udp-listen", "port [seconds]", "show the UDP datagrams to a port", 2, command_udp_listen,
+     false},
+    {"nc", "host port [line ...]", "talk to a TCP server", SHELL_ARGS_MAX, command_nc, false},
+    {"netstat", "", "network counters, connections and the ARP cache", 0, command_netstat, false},
     {"ping", "host [count]", "send ICMP echo requests", 2, command_ping, false},
     {"host", "name [server]", "look a name up in DNS", 2, command_host, false},
     {"wget", "url [file]", "download a file over HTTP", 2, command_wget, false},
@@ -2210,6 +3233,7 @@ static const struct command commands[] = {
     {"base64", "[-d] file [out]", "encode a file as text, or decode it", 3, command_base64, false},
     {"httpd", "[dir] [port]", "serve files over HTTP", 2, command_httpd, false},
     {"crc32", "file ...", "CRC-32 and size of files", SHELL_ARGS_MAX, command_crc32, false},
+    {"color", "[name]", "the text color (default, red, green, ...)", 1, command_color, false},
     {"clear", "", "clear the screen", 0, command_clear, false},
     {"about", "", "about this system", 0, command_about, false},
     {"reboot", "", "restart the computer", 0, command_reboot, false},
@@ -2217,6 +3241,11 @@ static const struct command commands[] = {
 };
 
 #define COMMAND_COUNT (sizeof commands / sizeof commands[0])
+
+static size_t command_total(void)
+{
+    return COMMAND_COUNT;
+}
 
 /* Width of the "name usage" column in help. */
 #define HELP_COLUMN 18
@@ -2227,12 +3256,14 @@ static void command_help(size_t argc, char **argv)
     (void)argv;
     for (size_t i = 0; i < COMMAND_COUNT; i++) {
         size_t width = 2;
-        console_write("  ");
+        console_write("  " COLOR_NAME);
         console_write(commands[i].name);
+        console_write(COLOR_RESET);
         width += strlen(commands[i].name);
         if (commands[i].usage[0] != '\0') {
-            console_putc(' ');
+            console_write(" " COLOR_DIM);
             console_write(commands[i].usage);
+            console_write(COLOR_RESET);
             width += 1 + strlen(commands[i].usage);
         }
         do {
@@ -2318,6 +3349,42 @@ static void wait_foreground(uint32_t id)
         }
         sched_sleep(1);
     }
+    int status;
+    set_last_status(process_exit_status(id, &status) ? status : PROCESS_STATUS_INTERRUPT);
+}
+
+/* waitpid id: wait for a program (one started with &) to end, and say how
+ * it did. Ctrl+C stops the waiting, not the program. */
+static void command_waitpid(size_t argc, char **argv)
+{
+    uint64_t id;
+    if (!need_args(argc, 1, argv[0], "id") || !number_argument(argv[0], argv[1], &id)) {
+        return;
+    }
+    if (id == 0 || id > UINT32_MAX || id == sched_current_id()) {
+        console_write("waitpid: not a program's id\n");
+        return;
+    }
+    while (sched_alive((uint32_t)id)) {
+        if (interrupted()) {
+            console_write("^C\n");
+            return;
+        }
+        sched_sleep(1);
+    }
+    int status;
+    console_write("process ");
+    write_dec(id);
+    if (!process_exit_status((uint32_t)id, &status)) {
+        console_write(" is not running, and has no exit status (not a program, or killed)\n");
+        return;
+    }
+    set_last_status(status);
+    console_write(" exited with status ");
+    console_write(last_status);
+    console_write(status == PROCESS_STATUS_FAULT       ? " (a fault)\n"
+                  : status == PROCESS_STATUS_INTERRUPT ? " (Ctrl+C)\n"
+                                                       : "\n");
 }
 
 /*
@@ -2412,6 +3479,7 @@ static void run_line(size_t argc, char **argv, bool background)
         return;
     }
     if (command == NULL) {
+        set_last_status(127);
         console_write("unknown command: ");
         console_write(argv[0]);
         console_write(" (type 'help' for a list)\n");
@@ -2752,9 +3820,14 @@ static void execute(char *typed)
     char *argv[SHELL_ARGS_MAX + 2];
     size_t argc;
 
+    char aliased[EXPANDED_LINE_MAX + 1];
     char line[EXPANDED_LINE_MAX + 1];
+    if (!apply_alias(typed, aliased, sizeof aliased)) {
+        console_write("error: the line is too long with its alias\n");
+        return;
+    }
     const enum expand_result expanded =
-        expand_variables(typed, line, sizeof line, lookup_variable, NULL);
+        expand_variables(aliased, line, sizeof line, lookup_variable, NULL);
     if (expanded != EXPAND_OK) {
         console_write(expanded == EXPAND_TOO_LONG
                           ? "error: the line is too long with its variables\n"
@@ -2826,7 +3899,8 @@ static void update_clock(void)
     }
     shown_second = second;
     struct rtc_date date;
-    if (rtc_read(&date) == 0) {
+    const char *abbreviation;
+    if (read_local_time(&date, &abbreviation)) {
         char text[RTC_DATE_TEXT_SIZE];
         rtc_format(&date, text);
         fb_console_set_title(NULL, text);
@@ -2885,6 +3959,79 @@ static void editor_putc(void *context, char c)
     console_putc(c);
 }
 
+/* Tab on a word after the first: the names in the directory it names so
+ * far, as it would be typed ("/tmp/fr" lists /tmp: "/tmp/fruit", ...). */
+#define COMPLETION_POOL 4096
+
+struct completion {
+    char *pool;
+    size_t used;
+    const char **candidates;
+    size_t count, max;
+    const char *typed_dir; /* the word up to its last '/', with it */
+    size_t typed_length;
+    const char *part; /* after it */
+};
+
+static void add_completion(void *context, const char *name, bool directory, uint64_t size)
+{
+    (void)size;
+    struct completion *c = context;
+    const size_t part_length = strlen(c->part);
+    const size_t name_length = strlen(name);
+    if (c->count == c->max || name_length < part_length ||
+        memcmp(name, c->part, part_length) != 0 || (name[0] == '.' && c->part[0] != '.')) {
+        return;
+    }
+    const size_t need = c->typed_length + name_length + (directory ? 2 : 1);
+    if (c->used + need > COMPLETION_POOL) {
+        return;
+    }
+    char *at = c->pool + c->used;
+    memcpy(at, c->typed_dir, c->typed_length);
+    memcpy(at + c->typed_length, name, name_length);
+    size_t n = c->typed_length + name_length;
+    if (directory) {
+        at[n++] = '/';
+    }
+    at[n] = '\0';
+    c->used += n + 1;
+    c->candidates[c->count++] = at;
+}
+
+static size_t complete_path(void *context, const char *word, const char **candidates, size_t max)
+{
+    (void)context;
+    static char pool[COMPLETION_POOL];
+    size_t slash = 0;
+    bool has_slash = false;
+    for (size_t i = 0; word[i] != '\0'; i++) {
+        if (word[i] == '/') {
+            slash = i;
+            has_slash = true;
+        }
+    }
+    const size_t typed_length = has_slash ? slash + 1 : 0;
+    char dir_typed[PATH_MAX_LENGTH + 1];
+    char dir[PATH_MAX_LENGTH + 1];
+    if (typed_length > PATH_MAX_LENGTH) {
+        return 0;
+    }
+    memcpy(dir_typed, word, typed_length);
+    dir_typed[typed_length] = '\0';
+    if (!path_resolve(cwd, typed_length == 0 ? "." : dir_typed, dir, sizeof dir)) {
+        return 0;
+    }
+    struct completion c = {.pool = pool,
+                           .candidates = candidates,
+                           .max = max,
+                           .typed_dir = word,
+                           .typed_length = typed_length,
+                           .part = word + typed_length};
+    (void)vfs_list(dir, add_completion, &c);
+    return c.count;
+}
+
 /* The command names, for Tab completion. */
 static const char *command_names[COMMAND_COUNT];
 
@@ -2899,14 +4046,22 @@ void shell_run(void)
 {
     char line[LINE_EDITOR_MAX + 1];
 
+    load_timezone();
     line_editor_init(&editor, editor_putc, NULL);
     for (size_t i = 0; i < COMMAND_COUNT; i++) {
         command_names[i] = commands[i].name;
     }
     line_editor_set_words(&editor, command_names, COMMAND_COUNT);
+    line_editor_set_completer(&editor, complete_path);
     line_editor_set_prompt_hook(&editor, color_prompt);
     console_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
+    console_write("\n  \x1b[96m*\x1b[94m*\x1b[95m*" COLOR_RESET "  Welcome to \x1b[97m" AUREON_NAME
+                  " " AUREON_VERSION_STRING COLOR_RESET "  \x1b[95m*\x1b[94m*\x1b[96m*" COLOR_RESET
+                  "\n  " COLOR_NAME "help" COLOR_RESET " lists the commands, " COLOR_NAME
+                  "ls /bin" COLOR_RESET " the programs; games: " COLOR_PROGRAM
+                  "starfall worm life" COLOR_RESET "\n\n");
     for (;;) {
+        console_reset_color();
         console_set_prompt(true);
         console_write(PROMPT);
         console_set_prompt(false);

@@ -184,19 +184,30 @@ POWER_CASES: dict[str, str] = {
 # How long QEMU may take to exit after the message.
 POWER_EXIT_SECONDS = 10
 
-CASES = ("normal", *POWER_CASES, *SELFTEST_CASES)
+# A boot with a virtio-net card in place of the e1000e: a short session on
+# the network (VIRTIO_SESSION, below).
+# Install: boot the ISO, format the disk and install on it, power off
+# ("install"); then boot the disk alone, without the ISO ("installed").
+# Both end turning the machine off.
+SESSION_CASES = ("install", "installed")
+CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
-def keys_for(text: str) -> tuple[str, ...]:
-    """QEMU `sendkey` names that type `text` (lowercase letters, digits and
-    the few symbols the session uses) on a US keyboard."""
-    names = {" ": "spc", ",": "comma", ".": "dot", "-": "minus",
+# QEMU `sendkey` names for the symbols the session types.
+KEY_NAMES = {" ": "spc", ",": "comma", ".": "dot", "-": "minus",
              '"': "shift-apostrophe", "!": "shift-1", ":": "shift-semicolon",
              "/": "slash", "&": "shift-7", "*": "shift-8", "(": "shift-9",
              ")": "shift-0", "+": "shift-equal", "<": "shift-comma", ">": "shift-dot",
              "=": "equal", "%": "shift-5", "|": "shift-backslash",
              "$": "shift-4", "#": "shift-3", "{": "shift-bracket_left",
-             "}": "shift-bracket_right", "[": "bracket_left", "]": "bracket_right"}
+             "}": "shift-bracket_right", "[": "bracket_left", "]": "bracket_right",
+             "?": "shift-slash"}
+
+
+def keys_for(text: str) -> tuple[str, ...]:
+    """QEMU `sendkey` names that type `text` (lowercase letters, digits and
+    the few symbols the session uses) on a US keyboard."""
+    names = KEY_NAMES
     keys = []
     for c in text:
         if c in names:
@@ -341,6 +352,37 @@ def fetch_from_httpd() -> None:
 
 threading.Thread(target=fetch_from_httpd, daemon=True).start()
 
+# UDP: an echo server on the host that answers in capitals (for udp-send),
+# and datagrams to the guest's port 7777 through a forwarded host port once
+# udp-listen says it is listening.
+UDP_ECHO = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+UDP_ECHO.bind(("127.0.0.1", 0))
+UDP_ECHO_PORT = UDP_ECHO.getsockname()[1]
+
+
+def serve_udp_echo() -> None:
+    while True:
+        data, peer = UDP_ECHO.recvfrom(2048)
+        UDP_ECHO.sendto(data.upper(), peer)
+
+
+threading.Thread(target=serve_udp_echo, daemon=True).start()
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as _probe:
+    _probe.bind(("127.0.0.1", 0))
+    UDP_LISTEN_HOST_PORT = _probe.getsockname()[1]
+UDP_LISTENING = threading.Event()
+
+
+def send_to_udp_listen() -> None:
+    UDP_LISTENING.wait()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        for _ in range(4):  # the first may come before the port is bound
+            time.sleep(0.3)
+            sender.sendto(b"ping from the host", ("127.0.0.1", UDP_LISTEN_HOST_PORT))
+
+
+threading.Thread(target=send_to_udp_listen, daemon=True).start()
+
 # What the session writes to /tmp/fruit, and diff's lines from it to the
 # same lines sorted ("Fig", "apple", "pear", "pear"): a shortest script.
 FRUIT = b"pear\napple\npear\nFig\n"
@@ -356,7 +398,8 @@ COMMANDS = [
     ("stats", "", "interrupt and keyboard counters"),
     ("pci", "", "list the PCI devices found at boot"),
     ("cpu", "", "the processor: vendor, model, features"),
-    ("date", "", "the date and time from the CMOS clock"),
+    ("timezone", "[zone]", "show or set the time zone (sofia, utc, +2...)"),
+    ("date", "", "the local date and time"),
     ("cal", "[month [year]]", "a month's calendar"),
     ("history", "", "the lines typed so far"),
     ("ls", "[path]", "list a directory"),
@@ -375,24 +418,45 @@ COMMANDS = [
     ("grep", "[-i] text file ...", "lines that contain the text"),
     ("sort", "[-rnf] file", "lines in order"),
     ("uniq", "[-ci] file", "drop repeated lines"),
+    ("nl", "file", "lines with numbers"),
+    ("rev", "file", "each line backwards"),
+    ("tee", "file", "save a pipe's text, and pass it on"),
+    ("seq", "[first] last", "count from first to last"),
     ("diff", "file1 file2", "lines that differ between files"),
     ("hexdump", "file ...", "bytes in hex and ASCII"),
     ("edit", "file", "edit a file on the full screen"),
+    ("rmdir", "directory ...", "remove empty directories"),
+    ("rename", "from to", "rename a file or directory (as mv)"),
     ("rm", "path ...", "remove files and empty directories"),
     ("ps", "", "list the threads"),
+    ("top", "", "threads and their CPU use, live"),
+    ("waitpid", "id", "wait for a program and show its exit status"),
     ("kill", "id", "end a thread"),
     ("sleep", "seconds", "wait (with & : in the background)"),
     ("primes", "limit", "count primes, to keep the CPU busy"),
     ("set", "[name value ...]", "set a variable, used as $name"),
     ("unset", "name ...", "forget variables"),
+    ("time", "command ...", "how long a command takes"),
+    ("which", "name ...", "what a name runs"),
+    ("neofetch", "", "the system at a glance, with a logo"),
+    ("alias", "[name command ...]", "a short name for a command"),
+    ("unalias", "name ...", "forget aliases"),
     ("find", "[dir] [-name pattern]", "files under a directory"),
     ("run", "file [args ...]", "run a file's lines as commands"),
     ("calc", "expression", "integer arithmetic, as in C"),
     ("disk", "", "the SATA disk, if there is one"),
-    ("mount", "", "mount the disk's FAT32 at /disk"),
+    ("mount", "", "mount the disk's FAT volume at /disk"),
+    ("checkfs", "[-f]", "check the disk's filesystem (-f: fix)"),
+    ("umount", "", "unmount the disk from /disk"),
+    ("mounts", "", "what is mounted where"),
+    ("install", "", "make the disk boot AUREON OS by itself"),
     ("format", "disk [label]", "erase the disk: new FAT32"),
     ("df", "", "space used and free"),
     ("ifconfig", "", "the network card and addresses"),
+    ("udp-send", "host port text ...", "send a UDP datagram, show a reply"),
+    ("udp-listen", "port [seconds]", "show the UDP datagrams to a port"),
+    ("nc", "host port [line ...]", "talk to a TCP server"),
+    ("netstat", "", "network counters, connections and the ARP cache"),
     ("ping", "host [count]", "send ICMP echo requests"),
     ("host", "name [server]", "look a name up in DNS"),
     ("wget", "url [file]", "download a file over HTTP"),
@@ -400,6 +464,7 @@ COMMANDS = [
     ("base64", "[-d] file [out]", "encode a file as text, or decode it"),
     ("httpd", "[dir] [port]", "serve files over HTTP"),
     ("crc32", "file ...", "CRC-32 and size of files"),
+    ("color", "[name]", "the text color (default, red, green, ...)"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
     ("reboot", "", "restart the computer"),
@@ -526,9 +591,29 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     ]),
     (keys_for("date") + ("ret",), [
         lit(f"{PROMPT}date"),
-        # QEMU starts the clock at the host's time in UTC.
-        rf"({'|'.join(HOST_DATES)}) [0-2][0-9]:[0-5][0-9]:[0-5][0-9] \(CMOS clock\)",
+        # QEMU starts the clock at the host's time in UTC; shown in
+        # Sofia's time, EET or in summer EEST.
+        rf"({'|'.join(HOST_DATES)}) [0-2][0-9]:[0-5][0-9]:[0-5][0-9] EE?S?T",
     ]),
+    (keys_for("timezone") + ("ret",), [
+        lit(f"{PROMPT}timezone"),
+        lit("time zone: sofia (EET, UTC+2; EEST, UTC+3 in summer)"),
+        rf"local time: ({'|'.join(HOST_DATES)}) [0-9:]+ EE?S?T",
+        rf"UTC:        ({'|'.join(HOST_DATES)}) [0-9:]+",
+    ]),
+    (keys_for("timezone +5:30") + ("ret",), [
+        lit(f"{PROMPT}timezone +5:30"),
+        r"timezone: (saved on the disk|set \(no disk to keep it on\))",
+        lit("time zone: +5:30 (UTC+5:30, UTC+5:30)"),
+    ]),
+    (keys_for("date") + ("ret",), [
+        lit(f"{PROMPT}date"), rf"({'|'.join(HOST_DATES)}) [0-9:]+ UTC\+5:30"]),
+    (keys_for("timezone mars") + ("ret",), [
+        lit(f"{PROMPT}timezone mars"),
+        lit("timezone: unknown zone mars (try sofia, london, berlin, utc, or an offset like +2 or -5:30)"),
+    ]),
+    (keys_for("timezone sofia") + ("ret",), [
+        lit(f"{PROMPT}timezone sofia"), lit("time zone: sofia (EET, UTC+2; EEST, UTC+3 in summer)")]),
     (keys_for("cpu") + ("ret",), [
         lit(f"{PROMPT}cpu"),
         r"vendor    [A-Za-z ]{12}",
@@ -573,6 +658,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("bin/"),
         lit("disk/"),
         lit("home/"),
+        lit("proc/"),
         file_entry("readme.txt", sum(len(line) + 1 for line in README)),
         lit("tmp/"),
     ]),
@@ -650,6 +736,16 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         rf"\[process\] fault: page fault at rip={HEX64}, address 0x0000000000000000; "
         r"process ended",
     ]),
+    # $?: the last program's exit status (139 for a fault, 127 for an
+    # unknown command); waitpid for one that has ended unseen.
+    (keys_for("echo status $?") + ("ret",), [lit(f"{PROMPT}echo status $?"), lit("status 139")]),
+    (keys_for("hello") + ("ret",), [lit(f"{PROMPT}hello")]),
+    (keys_for("echo status $?") + ("ret",), [lit(f"{PROMPT}echo status $?"), lit("status 0")]),
+    (keys_for("nosuchthing") + ("ret",), [lit(f"{PROMPT}nosuchthing")]),
+    (keys_for("echo status $?") + ("ret",), [lit(f"{PROMPT}echo status $?"), lit("status 127")]),
+    (keys_for("waitpid 999") + ("ret",), [
+        lit(f"{PROMPT}waitpid 999"),
+        lit("process 999 is not running, and has no exit status (not a program, or killed)")]),
     (keys_for("fault kernel") + ("ret",), [
         lit(f"{PROMPT}fault kernel"),
         lit("fault: about to break the rules (kernel)"),
@@ -708,6 +804,23 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}df"),
         r"/      in memory: [1-9][0-9]* bytes in files",
         r'/disk  FAT32 "AUREON": [1-9][0-9]* KiB free of 6[0-9]{4} KiB']),
+    # The mount table; the disk taken away and back, with its files.
+    (keys_for("mounts") + ("ret",), [
+        lit(f"{PROMPT}mounts"), lit("/       memory   files kept in RAM"),
+        lit("/proc   procfs   the system, live (read-only)"), lit("/dev    devfs    devices"),
+        lit('/disk   FAT32    the disk, "AUREON"')]),
+    (keys_for("checkfs") + ("ret",), [
+        lit(f"{PROMPT}checkfs"), lit("checking /disk..."),
+        r"[1-9][0-9]* files, [0-9]+ directories, [1-9][0-9]* clusters in use",
+        lit("no problems found")]),
+    (keys_for("umount") + ("ret",), [lit(f"{PROMPT}umount"), lit("/disk unmounted")]),
+    (keys_for("umount") + ("ret",), [
+        lit(f"{PROMPT}umount"), lit("umount: nothing is mounted at /disk")]),
+    (keys_for("mount") + ("ret",), [
+        lit(f"{PROMPT}mount"), r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free']),
+    # Mounted again, the disk's files are still there.
+    (keys_for("ls /disk") + ("ret",), [
+        lit(f"{PROMPT}ls /disk"), r"readme\.txt +160 bytes"]),
     # The network: QEMU's user network answers pings to its gateway.
     (keys_for("ping 10.0.2.2 2") + ("ret",), [
         lit(f"{PROMPT}ping 10.0.2.2 2"),
@@ -718,6 +831,17 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}ping 10.0.2.99 1"), lit("no reply: seq=1"), lit("1 sent, 0 received")]),
     (keys_for(f"host aureon.test {DNS_SERVER}") + ("ret",), [
         lit(f"{PROMPT}host aureon.test {DNS_SERVER}"), lit("aureon.test has address 192.0.2.10")]),
+    # UDP both ways, and TCP by hand with nc (an HTTP request).
+    (keys_for(f"udp-send 10.0.2.2 {UDP_ECHO_PORT} hello there") + ("ret",), [
+        lit(f"{PROMPT}udp-send 10.0.2.2 {UDP_ECHO_PORT} hello there"), lit("sent 11 bytes"),
+        lit(f"reply from 10.0.2.2:{UDP_ECHO_PORT}: HELLO THERE")]),
+    (keys_for("udp-listen 7777 3") + ("ret",), [
+        lit(f"{PROMPT}udp-listen 7777 3"), lit("listening on UDP port 7777..."),
+        r"10\.0\.2\.2:[0-9]+: ping from the host", r"[1-4] datagrams?"]),
+    (keys_for(f'nc 10.0.2.2 {HTTP_URL.rsplit(":", 1)[1]} "GET /hello.txt HTTP/1.0" ""')
+     + ("ret",), [
+        lit(f'{PROMPT}nc 10.0.2.2 {HTTP_URL.rsplit(":", 1)[1]} "GET /hello.txt HTTP/1.0" ""'),
+        r"HTTP/1\.[01] 200 OK", lit("Hello over TCP!"), r"nc: [1-9][0-9]* bytes received"]),
     (keys_for(f"host WWW.aureon.test {DNS_SERVER}") + ("ret",), [
         lit(f"{PROMPT}host WWW.aureon.test {DNS_SERVER}"),
         lit("WWW.aureon.test has address 192.0.2.10")]),
@@ -784,6 +908,80 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
                                   lit("N=21")]),
     (keys_for("unset GREETING") + ("ret",), [lit(f"{PROMPT}unset GREETING")]),
     (keys_for("echo [$GREETING]") + ("ret",), [lit(f"{PROMPT}echo [$GREETING]"), lit("[]")]),
+    # /proc: the system as it is, written when read; read-only.
+    (keys_for("ls /proc") + ("ret",), [
+        lit(f"{PROMPT}ls /proc"),
+        *[file_entry(name, 0) for name in ("version", "uptime", "meminfo", "cpuinfo", "threads",
+                                           "net")]]),
+    (keys_for("cat /proc/version") + ("ret",), [
+        lit(f"{PROMPT}cat /proc/version"), r"AUREON OS [0-9.]+-dev \(x86_64, built .+\)"]),
+    (keys_for("grep Mem /proc/meminfo") + ("ret",), [
+        lit(f"{PROMPT}grep Mem /proc/meminfo"), r"MemTotal: +[1-9][0-9]* kB", r"MemFree: +[1-9][0-9]* kB"]),
+    (keys_for("cat /proc/net") + ("ret",), [
+        lit(f"{PROMPT}cat /proc/net"), lit("mac      52:54:00:12:34:56"), lit("address  10.0.2.15"),
+        lit("netmask  255.255.255.0"), lit("gateway  10.0.2.2"), lit("dns      10.0.2.3")]),
+    (keys_for("grep shell /proc/threads") + ("ret",), [
+        lit(f"{PROMPT}grep shell /proc/threads"), r"0 running [0-9]+ shell"]),
+    # /dev: devices as files.
+    (keys_for("ls /dev") + ("ret",), [
+        lit(f"{PROMPT}ls /dev"),
+        *[file_entry(name, 0) for name in ("null", "zero", "random", "console")]]),
+    (keys_for("echo to the screen > /dev/console") + ("ret",), [
+        lit(f"{PROMPT}echo to the screen > /dev/console"), lit("to the screen")]),
+    (keys_for("wc /dev/zero") + ("ret",), [
+        lit(f"{PROMPT}wc /dev/zero"), lit("      0       1     512 /dev/zero")]),
+    (keys_for("echo gone > /dev/null") + ("ret",), [lit(f"{PROMPT}echo gone > /dev/null")]),
+    (keys_for("cat /dev/null") + ("ret",), [lit(f"{PROMPT}cat /dev/null")]),
+    (keys_for("rm /dev/zero") + ("ret",), [
+        lit(f"{PROMPT}rm /dev/zero"), lit("rm: /dev/zero: read-only")]),
+    (keys_for("write /proc/version hi") + ("ret",), [
+        lit(f"{PROMPT}write /proc/version hi"), lit("write: /proc/version: read-only")]),
+    # time: the command's output, then how long it took.
+    # netstat, after the network has been used: counters, and the gateway
+    # (QEMU's user network) in the ARP cache.
+    (keys_for("netstat") + ("ret",), [
+        lit(f"{PROMPT}netstat"), r"frames received  [1-9][0-9]*", r"frames sent      [1-9][0-9]*",
+        lit("TCP connections:"), lit("ARP cache:"), r"10\.0\.2\.2 +52:55:0a:00:02:02"]),
+    # rmdir, rename, which and neofetch.
+    (keys_for("mkdir /tmp/empty") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/empty")]),
+    (keys_for("rmdir /tmp/empty /readme.txt") + ("ret",), [
+        lit(f"{PROMPT}rmdir /tmp/empty /readme.txt"), lit("rmdir: /readme.txt: not a directory")]),
+    (keys_for("ls /tmp/empty") + ("ret",), [
+        lit(f"{PROMPT}ls /tmp/empty"), lit("ls: /tmp/empty: no such file or directory")]),
+    (keys_for("echo moved > /tmp/old") + ("ret",), [lit(f"{PROMPT}echo moved > /tmp/old")]),
+    (keys_for("rename /tmp/old /tmp/new") + ("ret",), [
+        lit(f"{PROMPT}rename /tmp/old /tmp/new")]),
+    (keys_for("cat /tmp/new") + ("ret",), [lit(f"{PROMPT}cat /tmp/new"), lit("moved")]),
+    (keys_for("which ls worm nothing") + ("ret",), [
+        lit(f"{PROMPT}which ls worm nothing"), lit("ls: a shell command"), lit("worm: /bin/worm"),
+        lit("nothing: not found")]),
+    (keys_for("neofetch") + ("ret",), [
+        lit(f"{PROMPT}neofetch"), r".* root@aureon", r".* OS       AUREON OS 0\.1\.0-dev x86_64",
+        r".* Shell    aureon, [0-9]+ commands, [0-9]+ programs",
+        r".* Memory   [0-9]+ MiB / [0-9]+ MiB"]),
+    (keys_for("time primes 1000") + ("ret",), [
+        lit(f"{PROMPT}time primes 1000"), lit("168 primes below 1000"), r"time: [0-9]+\.[0-9]{3} s"]),
+    # color: the text color from now on, until "color default".
+    (keys_for("color") + ("ret",), [
+        lit(f"{PROMPT}color"),
+        lit("color: default (choices: default gray red green yellow blue magenta cyan white)")]),
+    (keys_for("color yellow") + ("ret",), [lit(f"{PROMPT}color yellow")]),
+    (keys_for("echo now in yellow") + ("ret",), [
+        lit(f"{PROMPT}echo now in yellow"), lit("now in yellow")]),
+    (keys_for("color pink") + ("ret",), [
+        lit(f"{PROMPT}color pink"),
+        lit("color: no color named pink (type 'color' for the choices)")]),
+    (keys_for("color") + ("ret",), [
+        lit(f"{PROMPT}color"),
+        lit("color: yellow (choices: default gray red green yellow blue magenta cyan white)")]),
+    (keys_for("color default") + ("ret",), [lit(f"{PROMPT}color default")]),
+    # Aliases: a name for a command and its first words.
+    (keys_for("alias greet echo hi there") + ("ret",), [lit(f"{PROMPT}alias greet echo hi there")]),
+    (keys_for("greet world") + ("ret",), [lit(f"{PROMPT}greet world"), lit("hi there world")]),
+    (keys_for("alias") + ("ret",), [lit(f"{PROMPT}alias"), lit("greet = echo hi there")]),
+    (keys_for("unalias greet") + ("ret",), [lit(f"{PROMPT}unalias greet")]),
+    (keys_for("greet") + ("ret",), [
+        lit(f"{PROMPT}greet"), lit("unknown command: greet (type 'help' for a list)")]),
     # A script: comments skipped, $1 is the first argument.
     (keys_for('write /tmp/s "# a script"') + ("ret",), [lit(f'{PROMPT}write /tmp/s "# a script"')]),
     (keys_for("append /tmp/s echo hello $1") + ("ret",), [lit(f"{PROMPT}append /tmp/s echo hello $1")]),
@@ -827,6 +1025,16 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("diff /tmp/fruit /tmp/sorted") + ("ret",), [
         lit(f"{PROMPT}diff /tmp/fruit /tmp/sorted"),
         *[lit(line) for line in DIFF_FRUIT_SORTED]]),
+    # Tab completes file names after the command, too.
+    (keys_for("cat /tmp/fr") + ("tab", "ret"), [
+        lit(f"{PROMPT}cat /tmp/fruit"), lit("pear"), lit("apple"), lit("pear"), lit("Fig")]),
+    # seq, nl, rev and tee in pipes.
+    (keys_for("seq 3 5 | tee /tmp/nums | rev") + ("ret",), [
+        lit(f"{PROMPT}seq 3 5 | tee /tmp/nums | rev"), lit("3"), lit("4"), lit("5")]),
+    (keys_for("nl /tmp/nums") + ("ret",), [
+        lit(f"{PROMPT}nl /tmp/nums"), lit("     1  3"), lit("     2  4"), lit("     3  5")]),
+    (keys_for("seq 12 | rev | sort -n | head -n 3") + ("ret",), [
+        lit(f"{PROMPT}seq 12 | rev | sort -n | head -n 3"), lit("01"), lit("1"), lit("2")]),
     # Wildcards: matching names, sorted; quoted or matching nothing, as typed.
     (keys_for("wc /tmp/b*") + ("ret",), [
         lit(f"{PROMPT}wc /tmp/b*"), lit("      1       1      29 /tmp/b64"),
@@ -857,6 +1065,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}note fix the bike"), lit("buy milk"), lit("fix the bike")]),
     # The game: q quits at once. It clears the screen when it ends.
     (keys_for("worm") + ("ret", "q"), [lit(f"{PROMPT}worm"), lit("worm: quit, score 0")]),
+    (keys_for("top") + ("ret", "q"), [lit(f"{PROMPT}top"), lit("top: quit")]),
+    (keys_for("starfall") + ("ret", "q"), [lit(f"{PROMPT}starfall"), lit("starfall: quit, score 0")]),
+    (keys_for("life gun") + ("ret", "q"), [lit(f"{PROMPT}life gun"), r"life: [0-9]+ generations?"]),
     (keys_for(f"wget {HTTP_URL}/missing") + ("ret",), [
         lit(f"{PROMPT}wget {HTTP_URL}/missing"),
         lit(f"connecting to {HTTP_URL[7:]}"),
@@ -882,25 +1093,83 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 ]
 
 
-def as_shown(line: str) -> str:
+# An ANSI escape sequence (colors, cursor moves): CSI, parameters, a letter.
+# "ESC [ = n m" is AUREON's own: the base color (the color command).
+ESCAPE = re.compile(r"\x1b\[[0-9;?=]*[@-~]")
+
+
+class ColorState:
+    """The console's color state as it carries from line to line (mirrors
+    kernel/console.c): the current ANSI color, brightness, and the base
+    color a reset returns to."""
+
+    def __init__(self) -> None:
+        self.color: int | None = None
+        self.bright = False
+        self.base: int | None = None
+
+
+def shown_with_colors(line: str, state: ColorState | None = None
+                      ) -> tuple[str, list[int | None]]:
     """The line as a terminal shows it, as the console draws it: a backspace
     moves the cursor one place left without erasing, and each character is
     written at the cursor, over what is there. The line editor erases with
     backspace, space, backspace, and redraws the rest of the line after an
-    insertion or deletion in the middle. The clear command's ANSI sequence
-    is left out."""
+    insertion or deletion in the middle. Escape sequences are left out; with
+    each character comes the ANSI color (0-15) it was drawn in, or None."""
+    state = state if state is not None else ColorState()
     shown: list[str] = []
+    colors: list[int | None] = []
     cursor = 0
-    for c in line.replace(CLEAR, ""):
+    position = 0
+    if CLEAR in line:  # a cleared screen: what was drawn before is gone
+        line = line[line.rindex(CLEAR) + len(CLEAR):]
+        state.color, state.bright = state.base, False
+    color, bright = state.color, state.bright
+    while position < len(line):
+        escape = ESCAPE.match(line, position)
+        if escape:
+            sequence = escape.group()
+            position = escape.end()
+            if sequence.startswith("\x1b[=") and sequence.endswith("m"):
+                number = int(sequence[3:-1] or "16")
+                state.base = number if number < 16 else None
+                color, bright = state.base, False
+            elif sequence.endswith("m"):  # mirrors select_rendition() in kernel/console.c
+                for parameter in (sequence[2:-1] or "0").split(";"):
+                    value = int(parameter) if parameter else 0
+                    if value == 0:
+                        color, bright = state.base, False
+                    elif value == 1:
+                        bright = True
+                    elif value == 22:
+                        bright = False
+                    elif 30 <= value <= 37:
+                        color = value - 30 + (8 if bright else 0)
+                    elif 90 <= value <= 97:
+                        color = value - 90 + 8
+                    elif value == 39:
+                        color = state.base
+            continue
+        c = line[position]
+        position += 1
         if c == "\b":
             cursor = max(cursor - 1, 0)
         elif cursor < len(shown):
             shown[cursor] = c
+            colors[cursor] = color
             cursor += 1
         else:
             shown.append(c)
+            colors.append(color)
             cursor += 1
-    return "".join(shown)
+    state.color, state.bright = color, bright
+    return "".join(shown), colors
+
+
+def as_shown(line: str) -> str:
+    """The text of shown_with_colors()."""
+    return shown_with_colors(line)[0]
 
 # Seconds between keys. `sendkey` holds each key for 100 ms; waiting longer
 # than that keeps every press and release in order.
@@ -957,22 +1226,34 @@ ALERT_COLOR = (0xff, 0x50, 0x50)
 TAG_COLOR = (0x60, 0xb0, 0xff)
 PROMPT_COLOR = (0x60, 0xe0, 0x80)
 TAG = re.compile(r"\[[^\]]*\]?")
+# The 16 ANSI colors as the console draws them (drivers/video/fb_console.c).
+ANSI_COLORS = [
+    (0x50, 0x58, 0x68), (0xff, 0x6b, 0x6b), (0x7c, 0xe3, 0x8b), (0xf5, 0xd5, 0x6e),
+    (0x6c, 0xa8, 0xff), (0xd0, 0x8c, 0xff), (0x5e, 0xd6, 0xe0), (0xd0, 0xd0, 0xd0),
+    (0x80, 0x88, 0x98), (0xff, 0x8f, 0x8f), (0xa6, 0xf5, 0xb0), (0xff, 0xe8, 0x9a),
+    (0x9c, 0xc6, 0xff), (0xe6, 0xb3, 0xff), (0x9a, 0xf0, 0xf5), (0xff, 0xff, 0xff),
+]
 
 
-def line_colors(text: str) -> list[tuple[int, int, int]]:
+def line_colors(text: str, ansi: list[int | None] | None = None) -> list[tuple[int, int, int]]:
     """The color the console draws each character of a line in: all red for
-    an exception report or panic; the prompt green; a leading tag such as
-    "[pci]" (through its "]", or the whole line if unclosed) blue; the rest
-    light gray. Mirrors kernel/console.c and lib/line_style.c."""
+    an exception report or panic; the prompt green; then a character's ANSI
+    color if it has one; a leading tag such as "[pci]" (through its "]", or
+    the whole line if unclosed) blue; the rest light gray. Mirrors
+    kernel/console.c and lib/line_style.c."""
     if text.startswith(("[exception]", "[panic]")):
         return [ALERT_COLOR] * len(text)
     colors = [NORMAL_COLOR] * len(text)
     special, color = 0, NORMAL_COLOR
-    if text.startswith(PROMPT.rstrip()):  # the line is right-stripped
+    prompt = text.startswith(PROMPT.rstrip())  # the line is right-stripped
+    if prompt:
         special, color = min(len(PROMPT), len(text)), PROMPT_COLOR
     elif text.startswith("["):
         special, color = TAG.match(text).end(), TAG_COLOR
     colors[:special] = [color] * special
+    for i, index in enumerate((ansi or [])[:len(text)]):
+        if index is not None and not (prompt and i < special):
+            colors[i] = ANSI_COLORS[index]
     return colors
 
 
@@ -1022,15 +1303,24 @@ def check_screen(monitor: Path, captured: list[str], pending: str,
     # (text, colors) for each screen row the serial output takes up.
     expected: list[tuple[str, list[tuple[int, int, int]]]] = []
     lines = captured[start:] + [pending]
+    # Colors carry from line to line: each line's state at its start.
+    state = ColorState()
+    states = []
+    for line in lines:
+        states.append((state.color, state.bright, state.base))
+        shown_with_colors(line, state)
     # After a clear, the screen holds only what was written after it.
     for index in range(len(lines) - 1, -1, -1):
         if CLEAR in lines[index]:
-            after = lines[index][lines[index].rindex(CLEAR) + len(CLEAR):]
-            lines = [after] + lines[index + 1:]
+            lines = lines[index:]
+            states = states[index:]
             break
-    for line in lines:
-        text = as_shown(line).rstrip()
-        colors = line_colors(text)
+    for line, (color, bright, base) in zip(lines, states):
+        state = ColorState()
+        state.color, state.bright, state.base = color, bright, base
+        text, ansi = shown_with_colors(line, state)
+        text = text.rstrip()
+        colors = line_colors(text, ansi)
         rows_text = screen_text.wrap_lines([text], columns)
         expected.extend((row, colors[i * columns:(i + 1) * columns])
                         for i, row in enumerate(rows_text))
@@ -1062,6 +1352,62 @@ def check_screen(monitor: Path, captured: list[str], pending: str,
                 return (f"screen row {index} ({text!r}) column {column} is drawn in "
                         f"{got}, expected {want}"), shown
     return None, shown
+
+
+def typed_text(keys: tuple[str, ...]) -> str:
+    """What a step's keys type (enough to pick steps by)."""
+    names = {v: k for k, v in KEY_NAMES.items()}
+    return "".join(names.get(key, key if len(key) == 1 else "") for key in keys
+                   if isinstance(key, str) and key != "ret")
+
+
+# The virtio case: the network steps of the normal session.
+VIRTIO_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    step for step in SHELL_SESSION
+    if typed_text(step[0]) in ("ping 10.0.2.2 2", f"host aureon.test {DNS_SERVER}",
+                               f"wget {HTTP_URL}/hello.txt /tmp/hello.txt", "cat /tmp/hello.txt",
+                               "ifconfig")
+] + [
+    # 200000 bytes: the receive ring goes round many times.
+    (keys_for(f"wget {HTTP_URL}/big.bin /tmp") + ("ret",), [
+        lit(f"{PROMPT}wget {HTTP_URL}/big.bin /tmp"),
+        lit(f"connecting to {HTTP_URL[7:]}"),
+        lit("HTTP 200, 200000 bytes saved to /tmp/big.bin")]),
+    (keys_for("crc32 /tmp/big.bin") + ("ret",), [
+        lit(f"{PROMPT}crc32 /tmp/big.bin"),
+        lit(f"{zlib.crc32(HTTP_FILES['/big.bin']):08x}  200000  /tmp/big.bin")]),
+    (keys_for("netstat") + ("ret",), [
+        lit(f"{PROMPT}netstat"), lit("card             virtio-net"),
+        r"frames received  [1-9][0-9]*"]),
+]
+
+
+SHUTDOWN_STEP = (keys_for("shutdown") + ("ret",), [
+    lit(f"{PROMPT}shutdown"), lit("[power] powering off")])
+INSTALL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("format disk") + ("ret",), [
+        lit(f"{PROMPT}format disk"), lit("formatting the disk as FAT32..."),
+        r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free']),
+    (keys_for("install") + ("ret",), [
+        lit(f"{PROMPT}install"), lit("installing AUREON OS on the disk..."),
+        r"  /disk/boot/aureon-kernel\.elf \([1-9][0-9]* bytes\)",
+        r"  /disk/EFI/BOOT/BOOTX64\.EFI \([1-9][0-9]* bytes\)",
+        r"  /disk/boot/limine/limine\.conf \([1-9][0-9]* bytes\)",
+        lit("installed: the disk now starts AUREON OS by itself (UEFI)")]),
+    SHUTDOWN_STEP,
+]
+INSTALLED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("ls /disk/boot") + ("ret",), [
+        lit(f"{PROMPT}ls /disk/boot"), r"aureon-kernel\.elf +[1-9][0-9]* bytes", lit("limine/")]),
+    (keys_for("checkfs") + ("ret",), [
+        lit(f"{PROMPT}checkfs"), lit("checking /disk..."), lit("no problems found")]),
+    SHUTDOWN_STEP,
+]
+
+
+def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
+    return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
+            "installed": INSTALLED_SESSION}.get(case, SHELL_SESSION)
 
 
 def expected_lines(case: str) -> list[str]:
@@ -1124,26 +1470,40 @@ def expected_lines(case: str) -> list[str]:
         lit("[pci] 6 functions found"),
         lit("[pci]   00:00.0 8086:29c0 host bridge"),
         lit("[pci]   00:01.0 1234:1111 VGA controller"),
-        lit("[pci]   00:02.0 8086:10d3 Ethernet controller"),
+        lit("[pci]   00:02.0 1af4:1000 Ethernet controller" if case == "virtio"
+            else "[pci]   00:02.0 8086:10d3 Ethernet controller"),
         lit("[pci]   00:1f.0 8086:2918 ISA bridge"),
         lit("[pci]   00:1f.2 8086:2922 SATA controller"),
         lit("[pci]   00:1f.3 8086:2930 SMBus controller"),
     ]
-    if case == "normal":
+    if case in ("normal", "virtio"):
         lines = [
             *common,
             # The empty disk the test attaches, on the AHCI controller.
             lit('[ahci] port 0: "QEMU HARDDISK", 64 MiB'),
-            # QEMU's q35 network card, on its user-mode network.
-            lit("[net] 00:02.0 8086:10d3 Ethernet controller, MAC 52:54:00:12:34:56, link up"),
+            # QEMU's q35 network card (or a virtio one), on its user-mode
+            # network.
+            lit("[net] 00:02.0 1af4:1000 Ethernet controller (virtio-net), "
+                "MAC 52:54:00:12:34:56, link up" if case == "virtio" else
+                "[net] 00:02.0 8086:10d3 Ethernet controller, MAC 52:54:00:12:34:56, link up"),
             r"\[net\] DHCP: address 10\.0\.2\.15/24, gateway 10\.0\.2\.2, "
             r"DNS 10\.0\.2\.3, lease [1-9][0-9]* s",
-            lit("[fs] /disk: no FAT32 filesystem on the disk "
+            lit("[fs] /disk: no FAT filesystem on the disk "
                 "(type 'format disk' to make one)"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
         ]
-        for _keys, step_lines in SHELL_SESSION:
+        for _keys, step_lines in session_for(case):
+            lines.extend(step_lines)
+        return lines
+    if case in SESSION_CASES:
+        lines = [*common]
+        if case == "installed":
+            # Booted from the disk: its filesystem is there from the start.
+            lines.append(r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free')
+        lines += [lit("[boot] early initialization complete"),
+                  lit("[shell] AUREON OS shell; type 'help' for commands")]
+        for _keys, step_lines in session_for(case):
             lines.extend(step_lines)
         return lines
     if case in POWER_CASES:
@@ -1167,11 +1527,12 @@ def typing_points(case: str) -> dict[int, tuple[str, ...]]:
     the start of every shell session step, in a normal boot."""
     if case in POWER_CASES:
         return {len(expected_lines(case)) - 2: keys_for(case) + ("ret",)}
-    if case != "normal":
+    if case not in ("normal", "virtio", *SESSION_CASES):
         return {}
     points = {}
-    index = len(expected_lines(case)) - sum(len(lines) for _keys, lines in SHELL_SESSION)
-    for keys, step_lines in SHELL_SESSION:
+    session = session_for(case)
+    index = len(expected_lines(case)) - sum(len(lines) for _keys, lines in session)
+    for keys, step_lines in session:
         points[index] = keys
         index += len(step_lines)
     return points
@@ -1190,13 +1551,16 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "-serial", "stdio",
         "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code}",
         "-drive", f"if=pflash,format=raw,file={args.ovmf_vars}",
-        "-cdrom", str(args.iso),
+        # The installed system boots from its disk alone.
+        *(["-cdrom", str(args.iso)] if args.case != "installed" else []),
         # A SATA disk on the AHCI controller's first port, if given.
         *(["-drive", f"if=none,format=raw,id=disk0,file={args.disk}",
             "-device", "ide-hd,drive=disk0,bus=ide.0"] if args.disk else []),
         # The network card q35 has by default, with a port forwarded in.
-        "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{HTTPD_HOST_PORT}-:8080",
-        "-device", "e1000e,netdev=net0,addr=02.0,mac=52:54:00:12:34:56",
+        "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{HTTPD_HOST_PORT}-:8080,"
+                   f"hostfwd=udp:127.0.0.1:{UDP_LISTEN_HOST_PORT}-:7777",
+        "-device", ("virtio-net-pci" if args.case == "virtio" else "e1000e")
+        + ",netdev=net0,addr=02.0,mac=52:54:00:12:34:56",
     ]
 
 
@@ -1276,6 +1640,8 @@ def run(args: argparse.Namespace) -> int:
             captured.append(line)
             if line.startswith("httpd: serving"):
                 HTTPD_SERVING.set()
+            if line.startswith("listening on UDP port 7777"):
+                UDP_LISTENING.set()
             if wanted[next_index].fullmatch(as_shown(line).rstrip()):
                 next_index += 1
             elif any(marker in line for marker in FATAL_MARKERS):
@@ -1283,7 +1649,7 @@ def run(args: argparse.Namespace) -> int:
                 failure = f"kernel reported an unexpected fatal error: {line!r}"
                 break
 
-        if failure is None and args.case in POWER_CASES:
+        if failure is None and (args.case in POWER_CASES or args.case in SESSION_CASES):
             try:
                 status = process.wait(timeout=POWER_EXIT_SECONDS)
                 if status != 0:
@@ -1302,7 +1668,7 @@ def run(args: argparse.Namespace) -> int:
                     line = lines.get_nowait()
                     if line is not None:
                         captured.append(line)
-                pending = PROMPT if args.case == "normal" else ""
+                pending = PROMPT if args.case in ("normal", "virtio") else ""
                 on_screen = captured
                 if args.case == "fb-fault":
                     # Drawing stopped working after this line: the screen
