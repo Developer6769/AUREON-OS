@@ -30,6 +30,7 @@
 #include "drivers/video/framebuffer.h"
 #include "kernel/cmdline.h"
 #include "kernel/console.h"
+#include "kernel/net.h"
 #include "kernel/panic.h"
 #include "kernel/sched.h"
 #include "kernel/selftest.h"
@@ -611,6 +612,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     init_pci();
     ahci_init();
     e1000_init();
+    net_init();
     vfs_init();
     vfs_mount_disk();
 

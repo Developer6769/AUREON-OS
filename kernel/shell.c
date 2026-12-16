@@ -8,6 +8,7 @@
 #include "arch/x86_64/cpuid_decode.h"
 #include "arch/x86_64/irq.h"
 #include "drivers/input/keyboard.h"
+#include "drivers/net/e1000.h"
 #include "drivers/pci/pci.h"
 #include "drivers/rtc/rtc.h"
 #include "drivers/storage/ahci.h"
@@ -16,6 +17,7 @@
 #include "drivers/video/framebuffer.h"
 #include "kernel/console.h"
 #include "kernel/edit.h"
+#include "kernel/net.h"
 #include "kernel/power.h"
 #include "kernel/process.h"
 #include "kernel/programs.h"
@@ -748,6 +750,101 @@ static void command_kill(size_t argc, char **argv)
     }
 }
 
+static void write_ip(net_ip ip)
+{
+    char text[NET_IP_TEXT_SIZE];
+    net_format_ip(ip, text);
+    console_write(text);
+}
+
+static void command_ifconfig(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    uint8_t mac[6];
+    struct net_config config;
+    if (!net_info(mac, &config)) {
+        console_write("no network card\n");
+        return;
+    }
+    char mac_text[NET_MAC_TEXT_SIZE];
+    net_format_mac(mac, mac_text);
+    console_write("eth0  MAC ");
+    console_write(mac_text);
+    console_write(e1000_link_up() ? ", link up\n" : ", link down\n");
+    unsigned int prefix = 0;
+    for (net_ip m = config.netmask; (m & 0x80000000u) != 0; m <<= 1) {
+        prefix++;
+    }
+    console_write("      address ");
+    write_ip(config.address);
+    console_putc('/');
+    write_dec(prefix);
+    console_write(", gateway ");
+    write_ip(config.gateway);
+    console_write(", DNS ");
+    write_ip(config.dns);
+    uint64_t sent, received, errors;
+    e1000_counters(&sent, &received, &errors);
+    console_write("\n      frames: ");
+    write_dec(sent);
+    console_write(" sent, ");
+    write_dec(received);
+    console_write(" received, ");
+    write_dec(errors);
+    console_write(" with errors\n");
+}
+
+static void command_ping(size_t argc, char **argv)
+{
+    net_ip ip;
+    uint64_t count = 4;
+    if (!need_args(argc, 1, argv[0], "address [count]")) {
+        return;
+    }
+    if (!net_parse_ip(argv[1], &ip)) {
+        console_write("ping: not an IPv4 address: ");
+        console_write(argv[1]);
+        console_putc('\n');
+        return;
+    }
+    if (argc > 2 && (!parse_number(argv[2], &count) || count == 0 || count > 100)) {
+        console_write("ping: the count must be 1 to 100\n");
+        return;
+    }
+    uint64_t received = 0;
+    for (uint64_t i = 1; i <= count; i++) {
+        uint64_t rtt;
+        uint8_t ttl;
+        const uint64_t started = pit_ticks();
+        if (net_ping(ip, (uint16_t)i, 2000, &rtt, &ttl)) {
+            received++;
+            console_write("reply from ");
+            write_ip(ip);
+            console_write(": seq=");
+            write_dec(i);
+            console_write(" ttl=");
+            write_dec(ttl);
+            console_write(" time=");
+            write_dec(rtt);
+            console_write(" ms\n");
+        } else {
+            console_write("no reply: seq=");
+            write_dec(i);
+            console_putc('\n');
+        }
+        /* One a second. */
+        const uint64_t waited = pit_ticks() - started;
+        if (i < count && waited < 100) {
+            sched_sleep(100 - waited);
+        }
+    }
+    write_dec(count);
+    console_write(" sent, ");
+    write_dec(received);
+    console_write(" received\n");
+}
+
 static void command_disk(size_t argc, char **argv)
 {
     (void)argc;
@@ -798,6 +895,8 @@ static const struct command commands[] = {
     {"mount", "", "mount the disk's FAT32 at /disk", 0, command_mount, false},
     {"format", "disk [label]", "erase the disk: new FAT32", 2, command_format, false},
     {"df", "", "space used and free", 0, command_df, false},
+    {"ifconfig", "", "the network card and addresses", 0, command_ifconfig, false},
+    {"ping", "address [count]", "send ICMP echo requests", 2, command_ping, false},
     {"clear", "", "clear the screen", 0, command_clear, false},
     {"about", "", "about this system", 0, command_about, false},
     {"reboot", "", "restart the computer", 0, command_reboot, false},

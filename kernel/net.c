@@ -1,0 +1,424 @@
+/*
+ * kernel/net.c - The IPv4 stack. See net.h.
+ */
+#include "kernel/net.h"
+
+#include "arch/x86_64/cpu.h"
+#include "drivers/net/e1000.h"
+#include "drivers/timer/pit.h"
+#include "kernel/console.h"
+#include "kernel/sched.h"
+#include "lib/net.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define MS_PER_TICK     10
+#define ARP_ENTRIES     16
+#define ARP_TIMEOUT_MS  1000
+#define UDP_SLOTS       4
+#define UDP_PAYLOAD_MAX (E1000_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_UDP_HEADER)
+
+static const uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+
+static bool present;
+static uint8_t our_mac[6];
+static struct net_config config;
+static uint16_t next_ip_id = 1;
+static volatile bool busy;
+
+static struct {
+    net_ip ip;
+    uint8_t mac[6];
+} arp_cache[ARP_ENTRIES];
+static unsigned int arp_next;
+
+/* The echo reply net_ping() waits for. */
+static struct {
+    bool waiting, arrived;
+    uint16_t id, sequence;
+    uint8_t ttl;
+} ping_state;
+
+/* Datagrams kept for net_udp_receive(): one per bound port. */
+static struct {
+    uint16_t port; /* 0: free */
+    bool full;
+    net_ip from;
+    uint16_t from_port;
+    size_t size;
+    uint8_t data[UDP_PAYLOAD_MAX];
+} udp_slots[UDP_SLOTS];
+
+static uint8_t frame_in[E1000_FRAME_MAX];
+static uint8_t frame_out[E1000_FRAME_MAX];
+
+/* ---- Taking turns -------------------------------------------------------- */
+
+static void lock(void)
+{
+    for (;;) {
+        const bool enabled = cpu_interrupts_save();
+        if (!busy) {
+            busy = true;
+            cpu_interrupts_restore(enabled);
+            return;
+        }
+        cpu_interrupts_restore(enabled);
+        sched_yield();
+    }
+}
+
+static void unlock(void)
+{
+    busy = false;
+}
+
+/* Let other threads run (or the timer tick) before polling again. */
+static void pause_briefly(void)
+{
+    if (sched_others_ready()) {
+        sched_yield();
+    } else {
+        __asm__ volatile("sti; hlt" ::: "memory");
+    }
+}
+
+static uint64_t now_ms(void)
+{
+    return pit_ticks() * MS_PER_TICK;
+}
+
+/* ---- Sending ------------------------------------------------------------- */
+
+static void copy_mac(uint8_t *to, const uint8_t *from)
+{
+    for (int i = 0; i < 6; i++) {
+        to[i] = from[i];
+    }
+}
+
+static bool arp_lookup(net_ip ip, uint8_t mac[6])
+{
+    for (unsigned int i = 0; i < ARP_ENTRIES; i++) {
+        if (arp_cache[i].ip == ip && ip != 0) {
+            copy_mac(mac, arp_cache[i].mac);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void arp_remember(net_ip ip, const uint8_t mac[6])
+{
+    for (unsigned int i = 0; i < ARP_ENTRIES; i++) {
+        if (arp_cache[i].ip == ip) {
+            copy_mac(arp_cache[i].mac, mac);
+            return;
+        }
+    }
+    arp_cache[arp_next].ip = ip;
+    copy_mac(arp_cache[arp_next].mac, mac);
+    arp_next = (arp_next + 1) % ARP_ENTRIES;
+}
+
+static void send_arp(uint16_t operation, const uint8_t eth_to[6], const uint8_t target_mac[6],
+                     net_ip target_ip)
+{
+    struct net_arp arp = {
+        .operation = operation, .sender_ip = config.address, .target_ip = target_ip};
+    copy_mac(arp.sender_mac, our_mac);
+    copy_mac(arp.target_mac, target_mac);
+    size_t n = net_eth_build(frame_out, sizeof frame_out, eth_to, our_mac, NET_ETHERTYPE_ARP);
+    n += net_arp_build(frame_out + n, sizeof frame_out - n, &arp);
+    e1000_send(frame_out, n);
+}
+
+static void handle_frame(const uint8_t *frame, size_t size);
+
+/* Take every frame that has arrived. Called with the lock held. */
+static void poll_locked(void)
+{
+    size_t size;
+    while ((size = e1000_receive(frame_in)) != 0) {
+        handle_frame(frame_in, size);
+    }
+}
+
+/* The MAC address to send to for `ip`: itself on our subnet, otherwise
+ * the gateway's; broadcast for the broadcast address. Asks with ARP and
+ * waits, giving up the lock while it waits. */
+static bool next_hop_mac(net_ip ip, uint8_t mac[6])
+{
+    if (ip == 0xffffffffu) {
+        copy_mac(mac, broadcast_mac);
+        return true;
+    }
+    const net_ip hop =
+        (ip & config.netmask) == (config.address & config.netmask) ? ip : config.gateway;
+    if (arp_lookup(hop, mac)) {
+        return true;
+    }
+    const uint64_t until = now_ms() + ARP_TIMEOUT_MS;
+    uint64_t next_request = 0;
+    while (now_ms() < until) {
+        if (now_ms() >= next_request) {
+            static const uint8_t zero[6] = {0};
+            send_arp(NET_ARP_REQUEST, broadcast_mac, zero, hop);
+            next_request = now_ms() + 250;
+        }
+        poll_locked();
+        if (arp_lookup(hop, mac)) {
+            return true;
+        }
+        unlock();
+        pause_briefly();
+        lock();
+    }
+    return false;
+}
+
+/* Send the `payload_size` bytes at frame_out[NET_ETH_HEADER +
+ * NET_IP_HEADER ...] as an IPv4 packet. The lock is held. */
+static bool send_ip(net_ip destination, uint8_t protocol, size_t payload_size)
+{
+    uint8_t mac[6];
+    if (!next_hop_mac(destination, mac)) {
+        return false;
+    }
+    net_eth_build(frame_out, sizeof frame_out, mac, our_mac, NET_ETHERTYPE_IP);
+    net_ip_build(frame_out + NET_ETH_HEADER, sizeof frame_out - NET_ETH_HEADER, protocol,
+                 config.address, destination, next_ip_id++, payload_size);
+    return e1000_send(frame_out, NET_ETH_HEADER + NET_IP_HEADER + payload_size);
+}
+
+/* ---- Receiving ----------------------------------------------------------- */
+
+static void handle_arp(const struct net_eth *eth)
+{
+    struct net_arp arp;
+    if (!net_arp_parse(eth->payload, eth->payload_size, &arp)) {
+        return;
+    }
+    if (arp.sender_ip != 0) {
+        arp_remember(arp.sender_ip, arp.sender_mac);
+    }
+    if (arp.operation == NET_ARP_REQUEST && arp.target_ip == config.address &&
+        config.address != 0) {
+        send_arp(NET_ARP_REPLY, arp.sender_mac, arp.sender_mac, arp.sender_ip);
+    }
+}
+
+static void handle_icmp(const struct net_ip_packet *ip)
+{
+    struct net_icmp_echo echo;
+    if (!net_icmp_echo_parse(ip->payload, ip->payload_size, &echo)) {
+        return;
+    }
+    if (echo.type == NET_ICMP_ECHO_REPLY) {
+        if (ping_state.waiting && echo.id == ping_state.id &&
+            echo.sequence == ping_state.sequence) {
+            ping_state.arrived = true;
+            ping_state.ttl = ip->ttl;
+        }
+        return;
+    }
+    /* Someone pings us: answer with the same data. */
+    uint8_t *icmp = frame_out + NET_ETH_HEADER + NET_IP_HEADER;
+    const size_t room = sizeof frame_out - NET_ETH_HEADER - NET_IP_HEADER;
+    const size_t n = net_icmp_echo_build(icmp, room, NET_ICMP_ECHO_REPLY, echo.id, echo.sequence,
+                                         echo.data, echo.data_size);
+    if (n != 0) {
+        send_ip(ip->source, NET_PROTO_ICMP, n);
+    }
+}
+
+static void handle_udp(const struct net_ip_packet *ip)
+{
+    struct net_udp udp;
+    if (!net_udp_parse(ip->payload, ip->payload_size, ip->source, ip->destination, &udp)) {
+        return;
+    }
+    for (unsigned int i = 0; i < UDP_SLOTS; i++) {
+        if (udp_slots[i].port == udp.destination_port && !udp_slots[i].full &&
+            udp.payload_size <= UDP_PAYLOAD_MAX) {
+            for (size_t k = 0; k < udp.payload_size; k++) {
+                udp_slots[i].data[k] = udp.payload[k];
+            }
+            udp_slots[i].size = udp.payload_size;
+            udp_slots[i].from = ip->source;
+            udp_slots[i].from_port = udp.source_port;
+            udp_slots[i].full = true;
+            return;
+        }
+    }
+}
+
+static void handle_frame(const uint8_t *frame, size_t size)
+{
+    struct net_eth eth;
+    if (!net_eth_parse(frame, size, &eth)) {
+        return;
+    }
+    if (eth.type == NET_ETHERTYPE_ARP) {
+        handle_arp(&eth);
+        return;
+    }
+    struct net_ip_packet ip;
+    if (eth.type != NET_ETHERTYPE_IP || !net_ip_parse(eth.payload, eth.payload_size, &ip)) {
+        return;
+    }
+    /* Ours, broadcast, or (before an address) anything. */
+    if (ip.destination != config.address && ip.destination != 0xffffffffu && config.address != 0) {
+        return;
+    }
+    if (ip.protocol == NET_PROTO_ICMP) {
+        handle_icmp(&ip);
+    } else if (ip.protocol == NET_PROTO_UDP) {
+        handle_udp(&ip);
+    }
+}
+
+/* ---- The interface ---------------------------------------------------- */
+
+void net_init(void)
+{
+    if (!e1000_present(our_mac)) {
+        return;
+    }
+    /* QEMU's user network: us, its gateway and its DNS server. */
+    net_parse_ip("10.0.2.15", &config.address);
+    net_parse_ip("255.255.255.0", &config.netmask);
+    net_parse_ip("10.0.2.2", &config.gateway);
+    net_parse_ip("10.0.2.3", &config.dns);
+    present = true;
+}
+
+bool net_info(uint8_t mac[6], struct net_config *out)
+{
+    if (present) {
+        copy_mac(mac, our_mac);
+        *out = config;
+    }
+    return present;
+}
+
+void net_poll(void)
+{
+    if (!present) {
+        return;
+    }
+    lock();
+    poll_locked();
+    unlock();
+}
+
+bool net_ping(net_ip ip, uint16_t sequence, uint64_t timeout_ms, uint64_t *rtt_ms, uint8_t *ttl)
+{
+    if (!present) {
+        return false;
+    }
+    lock();
+    static const char data[] = "AUREON OS ping: 0123456789abcdefghijklmnopqrstuvwxyz";
+    uint8_t *icmp = frame_out + NET_ETH_HEADER + NET_IP_HEADER;
+    const size_t room = sizeof frame_out - NET_ETH_HEADER - NET_IP_HEADER;
+    ping_state.id = 0xa0e5;
+    ping_state.sequence = sequence;
+    ping_state.arrived = false;
+    ping_state.waiting = true;
+    const uint64_t start = now_ms();
+    /* Resolve first: building the packet after ARP keeps frame_out intact. */
+    uint8_t mac[6];
+    bool ok = next_hop_mac(ip, mac);
+    if (ok) {
+        const size_t n = net_icmp_echo_build(icmp, room, NET_ICMP_ECHO_REQUEST, ping_state.id,
+                                             sequence, data, sizeof data - 1);
+        const uint64_t sent = now_ms();
+        ok = send_ip(ip, NET_PROTO_ICMP, n);
+        while (ok && !ping_state.arrived && now_ms() < start + timeout_ms) {
+            poll_locked();
+            if (!ping_state.arrived) {
+                unlock();
+                pause_briefly();
+                lock();
+            }
+        }
+        ok = ok && ping_state.arrived;
+        *rtt_ms = now_ms() - sent;
+        *ttl = ping_state.ttl;
+    }
+    ping_state.waiting = false;
+    unlock();
+    return ok;
+}
+
+bool net_udp_send(net_ip ip, uint16_t source_port, uint16_t destination_port, const void *data,
+                  size_t size)
+{
+    if (!present || size > UDP_PAYLOAD_MAX) {
+        return false;
+    }
+    lock();
+    uint8_t mac[6];
+    bool ok = next_hop_mac(ip, mac);
+    if (ok) {
+        uint8_t *udp = frame_out + NET_ETH_HEADER + NET_IP_HEADER;
+        const uint8_t *bytes = data;
+        for (size_t i = 0; i < size; i++) {
+            udp[NET_UDP_HEADER + i] = bytes[i];
+        }
+        const size_t n = net_udp_build(udp, sizeof frame_out - NET_ETH_HEADER - NET_IP_HEADER,
+                                       config.address, ip, source_port, destination_port, size);
+        ok = send_ip(ip, NET_PROTO_UDP, n);
+    }
+    unlock();
+    return ok;
+}
+
+long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_ms, net_ip *from,
+                     uint16_t *from_port)
+{
+    if (!present) {
+        return -1;
+    }
+    lock();
+    unsigned int slot = UDP_SLOTS;
+    for (unsigned int i = 0; i < UDP_SLOTS; i++) {
+        if (udp_slots[i].port == 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == UDP_SLOTS) {
+        unlock();
+        return -1;
+    }
+    udp_slots[slot].port = port;
+    udp_slots[slot].full = false;
+    const uint64_t until = now_ms() + timeout_ms;
+    long result = -1;
+    for (;;) {
+        poll_locked();
+        if (udp_slots[slot].full) {
+            const size_t n = udp_slots[slot].size < size ? udp_slots[slot].size : size;
+            uint8_t *out = buffer;
+            for (size_t i = 0; i < n; i++) {
+                out[i] = udp_slots[slot].data[i];
+            }
+            *from = udp_slots[slot].from;
+            *from_port = udp_slots[slot].from_port;
+            result = (long)n;
+            break;
+        }
+        if (now_ms() >= until) {
+            break;
+        }
+        unlock();
+        pause_briefly();
+        lock();
+    }
+    udp_slots[slot].port = 0;
+    unlock();
+    return result;
+}

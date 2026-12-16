@@ -254,6 +254,8 @@ COMMANDS = [
     ("mount", "", "mount the disk's FAT32 at /disk"),
     ("format", "disk [label]", "erase the disk: new FAT32"),
     ("df", "", "space used and free"),
+    ("ifconfig", "", "the network card and addresses"),
+    ("ping", "address [count]", "send ICMP echo requests"),
     ("clear", "", "clear the screen"),
     ("about", "", "about this system"),
     ("reboot", "", "restart the computer"),
@@ -559,6 +561,21 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}df"),
         r"/      in memory: [1-9][0-9]* bytes in files",
         r'/disk  FAT32 "AUREON": [1-9][0-9]* KiB free of 6[0-9]{4} KiB']),
+    # The network: QEMU's user network answers pings to its gateway.
+    (keys_for("ping 10.0.2.2 2") + ("ret",), [
+        lit(f"{PROMPT}ping 10.0.2.2 2"),
+        r"reply from 10\.0\.2\.2: seq=1 ttl=[0-9]+ time=[0-9]+ ms",
+        r"reply from 10\.0\.2\.2: seq=2 ttl=[0-9]+ time=[0-9]+ ms",
+        lit("2 sent, 2 received")]),
+    (keys_for("ping 10.0.2.99 1") + ("ret",), [
+        lit(f"{PROMPT}ping 10.0.2.99 1"), lit("no reply: seq=1"), lit("1 sent, 0 received")]),
+    (keys_for("ping 10.0.2") + ("ret",), [
+        lit(f"{PROMPT}ping 10.0.2"), lit("ping: not an IPv4 address: 10.0.2")]),
+    (keys_for("ifconfig") + ("ret",), [
+        lit(f"{PROMPT}ifconfig"),
+        lit("eth0  MAC 52:54:00:12:34:56, link up"),
+        lit("      address 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3"),
+        r"      frames: [1-9][0-9]* sent, [1-9][0-9]* received, 0 with errors"]),
     (keys_for("cat /bin/nothing") + ("ret",), [
         lit(f"{PROMPT}cat /bin/nothing"),
         lit("cat: /bin/nothing: no such file or directory")]),
