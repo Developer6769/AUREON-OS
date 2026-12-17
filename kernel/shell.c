@@ -16,6 +16,7 @@
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
+#include "kernel/battery.h"
 #include "kernel/boot_files.h"
 #include "kernel/console.h"
 #include "kernel/desktop.h"
@@ -363,6 +364,30 @@ static void command_reboot(size_t argc, char **argv)
     (void)argv;
     console_write("[power] restarting\n");
     power_restart();
+}
+
+/* battery: the charge, from ACPI (kernel/battery.c). */
+static void command_battery(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    struct battery_state b;
+    battery_refresh(&b);
+    char name[64];
+    if (!battery_name(name, sizeof name)) {
+        console_write("no battery found");
+    } else if (!b.present) {
+        console_write(name);
+        console_write(": no battery in the bay");
+    } else {
+        char percent[8];
+        format_dec_u64(percent, sizeof percent, b.percent);
+        console_write(name);
+        console_write(": ");
+        console_write(percent);
+        console_write(b.charging ? "%, charging" : "%");
+    }
+    console_write(b.on_ac ? ", on AC power\n" : ", on battery power\n");
 }
 
 static void command_cpu(size_t argc, char **argv)
@@ -3162,6 +3187,7 @@ static const struct command commands[] = {
     {"stats", "", "interrupt and keyboard counters", 0, command_stats, false},
     {"pci", "", "list the PCI devices found at boot", 0, command_pci, false},
     {"cpu", "", "the processor: vendor, model, features", 0, command_cpu, false},
+    {"battery", "", "the battery's charge, from ACPI", 0, command_battery, false},
     {"timezone", "[zone]", "show or set the time zone (sofia, utc, +2...)", 1, command_timezone,
      false},
     {"date", "", "the local date and time", 0, command_date, false},
