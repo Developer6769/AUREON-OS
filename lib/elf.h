@@ -3,7 +3,8 @@
  *
  * Only what the kernel loads: static x86_64 executables (ET_EXEC), whose
  * PT_LOAD segments all lie in the user half of the address space, at or
- * above ELF_LOWEST_ADDRESS (page 0 stays unmapped, so NULL faults). Every
+ * above ELF_LOWEST_ADDRESS (page 0 stays unmapped, so NULL faults), and
+ * none of which is both writable and executable (W^X). Every
  * offset and size is checked against the file, so a damaged or hostile
  * file is refused rather than read out of bounds.
  *
@@ -28,13 +29,14 @@
 
 enum elf_result {
     ELF_OK = 0,
-    ELF_TOO_SMALL,   /* shorter than its headers */
-    ELF_BAD_MAGIC,   /* not an ELF file */
-    ELF_UNSUPPORTED, /* not a 64-bit little-endian x86_64 executable */
-    ELF_BAD_HEADERS, /* program headers out of the file, or malformed */
-    ELF_BAD_SEGMENT, /* a segment out of the file or of user space */
-    ELF_NO_SEGMENTS, /* nothing to load, or more than ELF_MAX_SEGMENTS */
-    ELF_BAD_ENTRY,   /* the entry point is in no executable segment */
+    ELF_TOO_SMALL,     /* shorter than its headers */
+    ELF_BAD_MAGIC,     /* not an ELF file */
+    ELF_UNSUPPORTED,   /* not a 64-bit little-endian x86_64 executable */
+    ELF_BAD_HEADERS,   /* program headers out of the file, or malformed */
+    ELF_BAD_SEGMENT,   /* a segment out of the file or of user space */
+    ELF_NO_SEGMENTS,   /* nothing to load, or more than ELF_MAX_SEGMENTS */
+    ELF_BAD_ENTRY,     /* the entry point is in no executable segment */
+    ELF_WRITABLE_CODE, /* a segment is both writable and executable */
 };
 
 struct elf_segment {

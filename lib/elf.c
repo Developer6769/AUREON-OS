@@ -68,6 +68,10 @@ enum elf_result elf_parse(const void *data, size_t size, struct elf_image *image
             segment.memory_size > ELF_USER_END - segment.address) {
             return ELF_BAD_SEGMENT;
         }
+        /* W^X: code that can be rewritten is refused, not loaded. */
+        if ((segment.flags & ELF_PF_W) != 0 && (segment.flags & ELF_PF_X) != 0) {
+            return ELF_WRITABLE_CODE;
+        }
         /* No two segments may share a page: each is mapped on its own. */
         const uint64_t first_page = segment.address & ~0xfffull;
         const uint64_t end = segment.address + segment.memory_size;
@@ -118,6 +122,8 @@ const char *elf_result_name(enum elf_result result)
         return "no loadable segments, or too many";
     case ELF_BAD_ENTRY:
         return "entry point outside the code";
+    case ELF_WRITABLE_CODE:
+        return "a segment is both writable and executable";
     }
     return "unknown error";
 }
