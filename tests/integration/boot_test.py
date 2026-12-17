@@ -997,7 +997,15 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
       "mouse_move 0 -105", "mouse_move 0 -105") + mouse_double_click(),
      [lit("[desktop] Files: /bin")]),
     (("esc", "down", "down", "ret"), [lit("[desktop] System")]),
-    ((DesktopCheck("System  -  Esc: close"), "esc", "esc"), [lit("[desktop] back to the shell")]),
+    ((DesktopCheck("System  -  Esc: close"), "esc", "down", "ret"), [lit("[desktop] Network")]),
+    # The Network window: P pings the gateway, R renews the address.
+    ((DesktopCheck("Network  -  P: ping gateway  R: renew address  Esc: close"), "p"),
+     [r"\[desktop\] ping 10\.0\.2\.2: 4 of 4 replies, average [0-9]+ ms"]),
+    (("r",), [r"\[net\] DHCP: address 10\.0\.2\.15/24, gateway 10\.0\.2\.2, "
+              r"DNS 10\.0\.2\.3, lease [1-9][0-9]* s",
+              lit("[desktop] DHCP: address 10.0.2.15 renewed")]),
+    ((DesktopCheck("Network  -  P: ping gateway  R: renew address  Esc: close"), "esc", "esc"),
+     [lit("[desktop] back to the shell")]),
     (keys_for("time primes 1000") + ("ret",), [
         lit(f"{PROMPT}time primes 1000"), lit("168 primes below 1000"), r"time: [0-9]+\.[0-9]{3} s"]),
     # color: the text color from now on, until "color default".
