@@ -36,6 +36,7 @@ static void lock(void)
         const bool enabled = cpu_interrupts_save();
         if (!busy) {
             busy = true;
+            sched_lock_taken();
             cpu_interrupts_restore(enabled);
             return;
         }
@@ -47,6 +48,7 @@ static void lock(void)
 static enum vfs_error unlock(enum vfs_error result)
 {
     busy = false;
+    sched_lock_released(); /* may end a killed thread: it holds nothing now */
     return result;
 }
 

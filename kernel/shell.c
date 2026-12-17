@@ -2251,6 +2251,18 @@ static void command_kill(size_t argc, char **argv)
         console_write("kill: no thread ");
         console_write(argv[1]);
         console_write(" to end (not the shell)\n");
+        return;
+    }
+    /* A program, or a thread holding a lock, ends a moment later: at its
+     * next return to user mode, or when it lets go. Wait for that. */
+    const uint64_t deadline = pit_ticks() + 300;
+    while (sched_alive((uint32_t)id) && pit_ticks() < deadline) {
+        sched_sleep(1);
+    }
+    if (sched_alive((uint32_t)id)) {
+        console_write("kill: thread ");
+        console_write(argv[1]);
+        console_write(" was asked to end, and has not yet\n");
     }
 }
 
@@ -3413,6 +3425,7 @@ static void command_waitpid(size_t argc, char **argv)
     console_write(last_status);
     console_write(status == PROCESS_STATUS_FAULT       ? " (a fault)\n"
                   : status == PROCESS_STATUS_INTERRUPT ? " (Ctrl+C)\n"
+                  : status == PROCESS_STATUS_KILLED    ? " (killed)\n"
                                                        : "\n");
 }
 

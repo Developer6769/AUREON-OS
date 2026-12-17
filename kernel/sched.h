@@ -64,8 +64,28 @@ void sched_sleep(uint64_t ticks);
 /* End the running thread. Thread 0 cannot exit. */
 __attribute__((noreturn)) void sched_exit(void);
 
-/* End thread `id`: false if there is none, or it is thread 0 or the caller. */
+/*
+ * End thread `id`: false if there is none, or it is thread 0 or the caller.
+ * A kernel thread that holds no lock ends at once. Any other is asked to
+ * end, never stopped while it holds a lock: a user program ends at its next
+ * return to user mode, a kernel thread when it lets go of its last lock.
+ * sched_alive() tells when it has. (A kernel thread's heap blocks and
+ * connections are not freed: they are not tracked.)
+ */
 bool sched_kill(uint32_t id);
+
+/*
+ * Every lock calls these: sched_lock_taken() once it holds the lock,
+ * sched_lock_released() once it has let go, so that sched_kill() knows
+ * what a thread holds. Letting go of the last lock ends a kernel thread
+ * that was asked to end.
+ */
+void sched_lock_taken(void);
+void sched_lock_released(void);
+
+/* Whether the running thread was asked to end by sched_kill() (rather
+ * than by sched_request_exit()). */
+bool sched_current_killed(void);
 
 /* Whether thread `id` exists and has not exited. */
 bool sched_alive(uint32_t id);

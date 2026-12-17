@@ -26,7 +26,9 @@ struct thread {
     uint64_t wake_tick; /* while sleeping */
     uint64_t space;     /* user address space (PML4), or 0: the kernel's */
     uint64_t ticks;
-    bool exit_requested; /* end at the next return to user mode */
+    bool exit_requested;     /* end at the next return to user mode */
+    unsigned int locks_held; /* see sched_lock_taken() */
+    bool killed;             /* the exit was asked by sched_kill() */
 };
 
 void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
@@ -176,6 +178,8 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
     t->id = next_id++;
     t->ticks = 0;
     t->exit_requested = false; /* the slot may be a stopped thread's */
+    t->locks_held = 0;
+    t->killed = false;
     size_t i = 0;
     for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
         t->name[i] = name[i];
@@ -225,19 +229,59 @@ static struct thread *find(uint32_t id)
     return NULL;
 }
 
+/* Ask `t` to end. A sleeper that holds no lock is woken to notice; one
+ * that holds a lock may be waiting for a device, so it sleeps on. */
+static void ask_to_end(struct thread *t)
+{
+    t->exit_requested = true;
+    if (t->state == SCHED_SLEEPING && t->locks_held == 0) {
+        t->wake_tick = 0;
+    }
+}
+
 bool sched_kill(uint32_t id)
 {
     const bool enabled = cpu_interrupts_save();
     struct thread *t = find(id);
-    const bool killed = t != NULL && t != &threads[0] && t != current;
-    if (killed) {
-        /* It is not running, and was interrupted with interrupts enabled,
-         * so it holds nothing the others need. */
+    const bool found = t != NULL && t != &threads[0] && t != current;
+    if (found && t->space == 0 && t->locks_held == 0) {
+        /* A kernel thread that is not running and holds no lock: nothing
+         * it has is something the others wait for. */
         t->state = SCHED_DEAD;
         reap();
+    } else if (found) {
+        t->killed = true;
+        /* A user program ends at its next return to user mode (see
+         * syscall_dispatch() and irq_dispatch()), a kernel thread when it
+         * lets go of its last lock (sched_lock_released()). */
+        ask_to_end(t);
     }
     cpu_interrupts_restore(enabled);
-    return killed;
+    return found;
+}
+
+void sched_lock_taken(void)
+{
+    if (current != NULL) {
+        current->locks_held++;
+    }
+}
+
+void sched_lock_released(void)
+{
+    if (current == NULL) {
+        return;
+    }
+    const bool enabled = cpu_interrupts_save();
+    if (current->locks_held > 0) {
+        current->locks_held--;
+    }
+    const bool end = current->locks_held == 0 && current->exit_requested && current->space == 0 &&
+                     current != &threads[0];
+    cpu_interrupts_restore(enabled);
+    if (end) {
+        sched_exit();
+    }
 }
 
 bool sched_alive(uint32_t id)
@@ -268,10 +312,7 @@ void sched_request_exit(uint32_t id)
     const bool enabled = cpu_interrupts_save();
     struct thread *t = find(id);
     if (t != NULL && t != &threads[0]) {
-        t->exit_requested = true;
-        if (t->state == SCHED_SLEEPING) {
-            t->wake_tick = 0; /* wake it, to notice */
-        }
+        ask_to_end(t);
     }
     cpu_interrupts_restore(enabled);
 }
@@ -279,6 +320,11 @@ void sched_request_exit(uint32_t id)
 bool sched_exit_requested(void)
 {
     return current != NULL && current->exit_requested;
+}
+
+bool sched_current_killed(void)
+{
+    return current != NULL && current->killed;
 }
 
 void sched_wait(uint32_t id)
@@ -370,6 +416,42 @@ static void test_thread(void *argument)
     (*count)++;
 }
 
+/* The self-test's lock holder: it must end when it lets go, not before. */
+static volatile int holder_stage;
+
+static void lock_holder(void *argument)
+{
+    (void)argument;
+    sched_lock_taken();
+    holder_stage = 1;
+    sched_sleep(5);
+    holder_stage = 2;
+    sched_lock_released(); /* asked to end meanwhile: ends here */
+    holder_stage = 3;
+}
+
+/* Killing a thread that holds a lock waits until it lets go of it. */
+static void kill_self_test(void)
+{
+    const uint32_t id = sched_spawn("test-lock", lock_holder, NULL);
+    if (id == 0) {
+        panic("sched self-test: cannot start the lock holder");
+    }
+    while (holder_stage == 0) {
+        sched_sleep(1);
+    }
+    if (!sched_kill(id) || !sched_alive(id)) {
+        panic("sched self-test: a thread holding a lock was ended at once");
+    }
+    const uint64_t deadline = pit_ticks() + 100;
+    while (sched_alive(id) && pit_ticks() < deadline) {
+        sched_sleep(1);
+    }
+    if (sched_alive(id) || holder_stage != 2) {
+        panic("sched self-test: a killed lock holder did not end when it let go");
+    }
+}
+
 void sched_self_test(void)
 {
     const uint64_t switches_before = switches;
@@ -385,6 +467,7 @@ void sched_self_test(void)
     if (sched_alive(a) || sched_alive(b) || test_counts[0] != 4 || test_counts[1] != 4) {
         panic("sched self-test: threads did not run to the end");
     }
+    kill_self_test();
     const bool enabled = cpu_interrupts_save();
     reap();
     cpu_interrupts_restore(enabled);
@@ -392,5 +475,5 @@ void sched_self_test(void)
     format_dec_u64(number, sizeof number, switches - switches_before);
     console_write("[sched] self-test: 2 threads ran, slept, were preempted and exited; ");
     console_write(number);
-    console_write(" switches\n");
+    console_write(" switches; a thread killed holding a lock ended when it let go\n");
 }
