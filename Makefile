@@ -71,6 +71,7 @@ KERNEL_SRCS := \
 	kernel/programs.c \
 	kernel/power.c \
 	kernel/battery.c \
+	kernel/acpi.c \
 	kernel/console.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
@@ -130,6 +131,7 @@ KERNEL_SRCS := \
 	lib/text_tools.c \
 	lib/ramfs.c \
 	lib/text_editor.c \
+	lib/aml.c \
 	lib/string.c
 
 # Assembly sources (NASM syntax). Objects are named <file>.asm.o so that an
@@ -187,6 +189,7 @@ UNIT_TEST_LINK_test_calendar := lib/calendar.c
 UNIT_TEST_LINK_test_timezone := lib/timezone.c lib/calendar.c
 UNIT_TEST_LINK_test_term_input := lib/term_input.c
 UNIT_TEST_LINK_test_text_tools := lib/text_tools.c
+UNIT_TEST_LINK_test_aml := lib/aml.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))

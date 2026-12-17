@@ -43,6 +43,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import battery_ssdt
 import screen_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -418,6 +419,7 @@ COMMANDS = [
     ("stats", "", "interrupt and keyboard counters"),
     ("pci", "", "list the PCI devices found at boot"),
     ("cpu", "", "the processor: vendor, model, features"),
+    ("battery", "", "the battery's charge, from ACPI"),
     ("timezone", "[zone]", "show or set the time zone (sofia, utc, +2...)"),
     ("date", "", "the local date and time"),
     ("cal", "[month [year]]", "a month's calendar"),
@@ -642,6 +644,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         r"family    [0-9]+, model [0-9]+, stepping [0-9]+",
         r"features  fpu( \S+)*",
     ]),
+    (keys_for("battery") + ("ret",), [
+        lit(f"{PROMPT}battery"), lit("\\_SB_.BAT0: 62%, charging, on AC power")]),
     (keys_for("about") + ("ret",), [
         lit(f"{PROMPT}about"),
         lit("AUREON OS 0.1.0-dev, a 64-bit hobby operating system"),
@@ -1543,6 +1547,9 @@ def expected_lines(case: str) -> list[str]:
             r"DNS 10\.0\.2\.3, lease [1-9][0-9]* s",
             lit("[fs] /disk: no FAT filesystem on the disk "
                 "(type 'format disk' to make one)"),
+            # QEMU's DSDT and the test's SSDT, with its battery.
+            r"\[acpi\] DSDT and 1 SSDT: [1-9][0-9]* objects",
+            lit("[battery] \\_SB_.BAT0"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
         ]
@@ -1598,6 +1605,8 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "-m", "256M",
         "-no-reboot",
         "-display", "none",
+        # A battery, in an extra ACPI table (battery_ssdt.py).
+        *(["-acpitable", f"file={args.ssdt}"] if getattr(args, "ssdt", None) else []),
         # The monitor, on a Unix socket, is how the test types on the
         # virtual keyboard.
         "-monitor", f"unix:{args.monitor},server=on,wait=off",
@@ -1790,8 +1799,10 @@ def run_with_fresh_vars(args: argparse.Namespace) -> int:
         private_vars = Path(scratch) / "ovmf_vars.fd"
         shutil.copyfile(template, private_vars)
         monitor = Path(scratch) / "monitor.sock"
+        ssdt = Path(scratch) / "battery.aml"
+        ssdt.write_bytes(battery_ssdt.ssdt())
         return run(argparse.Namespace(**{**vars(args), "ovmf_vars": private_vars,
-                                         "monitor": monitor}))
+                                         "monitor": monitor, "ssdt": ssdt}))
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
