@@ -94,7 +94,8 @@ firmware and Limine into its own C kernel, which:
   allocating, writing, verifying and freeing two pages;
 - builds its own page tables, with the kernel mapped W^X (code read-only,
   data non-executable), checks they map everything it uses, switches to them
-  and tests a mapping;
+  and tests a mapping; turns on SMEP, so the kernel cannot run code in
+  user pages, where the processor has it;
 - moves onto its own 64 KiB stack, and its exception (IST) stacks onto
   mapped ones, each with an unmapped guard page below it;
 - frees all the memory the bootloader used (42 MB in QEMU);
@@ -220,7 +221,7 @@ builds the kernel and boots it in QEMU, typing a session of shell commands on
 its virtual keyboard and checking their output, both on serial and on
 screen (read back from a screenshot, title bar included). It types
 `shutdown` and `reboot` in two more boots and checks that QEMU exits. It
-also boots it eighteen more
+also boots it nineteen more
 times with `selftest=<case>` on the command line, which makes the kernel
 deliberately trigger a divide error, invalid opcode, general protection
 fault, page fault, double fault, a double free of a physical page, a write
@@ -228,7 +229,8 @@ to its own code, a jump into its data, an overflow of the kernel stack or
 the double fault stack, a write into an allocation's guard page, a bad free
 of kernel memory, a heap double free, bad free or overflow, an interrupt
 with no handler, a fault inside the screen drawing code, or an unlock of a
-mutex the thread does not hold, and checks each
+mutex the thread does not hold, or a call from the kernel into a user page
+(refused by SMEP), and checks each
 report and panic on serial and on screen (see
 [docs/TESTING.md](docs/TESTING.md)).
 

@@ -91,6 +91,21 @@ static void trigger_execute_data(void)
     __asm__ volatile("call *%0" : : "r"(__data_start) : "memory");
 }
 
+/* A user page holding RET, in a new address space: with SMEP, calling it
+ * from ring 0 must fault (an instruction fetch, error 0x11). */
+static void trigger_smep(void)
+{
+    const uint64_t address = 0x400000;
+    const uint64_t space = vmm_space_create();
+    uint8_t *page = (uint8_t *)(uintptr_t)vmm_space_map_new(space, address, 0);
+    if (space == 0 || page == NULL) {
+        panic("selftest: no memory for the user page");
+    }
+    page[0] = 0xc3; /* ret */
+    vmm_space_switch(space);
+    __asm__ volatile("call *%0" : : "r"(address) : "memory");
+}
+
 /* Push until the stack pointer reaches the unmapped guard page. The loop is
  * in assembly so the compiler cannot reason about it or remove it. */
 static void trigger_kernel_stack_overflow(void)
@@ -242,6 +257,7 @@ static const struct selftest_case cases[] = {
     {"irq-unhandled", trigger_unhandled_irq},
     {"fb-fault", trigger_framebuffer_fault},
     {"mutex-not-owner", trigger_mutex_not_owner},
+    {"smep", trigger_smep},
 };
 
 void selftest_run_requested(const char *cmdline)
