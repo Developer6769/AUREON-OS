@@ -12,6 +12,7 @@
 #include "kernel/process.h"
 #include "kernel/sched.h"
 #include "kernel/shell.h"
+#include "kernel/usercopy.h"
 #include "kernel/vfs.h"
 #include "lib/path.h"
 #include "lib/string.h"
@@ -22,46 +23,26 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Whether [address, address + length) is in user pages of the running
- * program, writable too if `write`. */
-static bool user_range(uint64_t address, uint64_t length, bool write)
-{
-    const uint64_t space = sched_current_space();
-    if (space == 0 || address >= VMM_USER_END || length > VMM_USER_END - address) {
-        return false;
-    }
-    if (length == 0) {
-        return true;
-    }
-    const uint64_t last = (address + length - 1) & ~(uint64_t)(PAGING_PAGE_SIZE - 1);
-    for (uint64_t page = address & ~(uint64_t)(PAGING_PAGE_SIZE - 1); page <= last;
-         page += PAGING_PAGE_SIZE) {
-        uint64_t physical, flags;
-        if (!vmm_space_translate(space, page, &physical, &flags) || (flags & PTE_USER) == 0 ||
-            (write && (flags & PTE_WRITABLE) == 0)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static int64_t sys_write(uint64_t buffer, uint64_t length)
 {
     if (!user_range(buffer, length, false)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    /* The program's pages are mapped in the loaded address space. */
-    const char *text = (const char *)(uintptr_t)buffer;
     char chunk[129];
     for (uint64_t done = 0; done < length;) {
-        size_t n = 0;
-        while (n < sizeof chunk - 1 && done < length) {
-            const char c = text[done++];
-            if (c != '\0') {
-                chunk[n++] = c;
+        const size_t n =
+            length - done < sizeof chunk - 1 ? (size_t)(length - done) : sizeof chunk - 1;
+        if (!copy_from_user(chunk, buffer + done, n)) {
+            return SYSCALL_ERROR_BAD_ADDRESS;
+        }
+        done += n;
+        size_t kept = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (chunk[i] != '\0') {
+                chunk[kept++] = chunk[i];
             }
         }
-        chunk[n] = '\0';
+        chunk[kept] = '\0';
         console_write(chunk);
     }
     return (int64_t)length;
@@ -87,16 +68,8 @@ static int64_t sys_read_key(void)
 static bool user_path(uint64_t address, char out[PATH_MAX_LENGTH + 1])
 {
     char typed[PATH_MAX_LENGTH + 1];
-    for (size_t i = 0;; i++) {
-        if (i > PATH_MAX_LENGTH || !user_range(address + i, 1, false)) {
-            return false;
-        }
-        typed[i] = *(const char *)(uintptr_t)(address + i);
-        if (typed[i] == '\0') {
-            break;
-        }
-    }
-    return path_resolve(shell_cwd(), typed, out, PATH_MAX_LENGTH + 1);
+    return copy_string_from_user(typed, address, sizeof typed) &&
+           path_resolve(shell_cwd(), typed, out, PATH_MAX_LENGTH + 1);
 }
 
 static int64_t file_error(enum vfs_error error)
@@ -117,13 +90,9 @@ static int64_t sys_read_file(uint64_t path_address, uint64_t buffer, uint64_t si
         return file_error(error);
     }
     const size_t n = length < size ? length : size;
-    uint8_t *out = (uint8_t *)(uintptr_t)buffer;
-    const uint8_t *in = data;
-    for (size_t i = 0; i < n; i++) {
-        out[i] = in[i];
-    }
+    const bool copied = copy_to_user(buffer, data, n);
     kfree(data);
-    return (int64_t)n;
+    return copied ? (int64_t)n : SYSCALL_ERROR_BAD_ADDRESS;
 }
 
 static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t size, bool append)
@@ -132,13 +101,22 @@ static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t siz
     if (!user_path(path_address, path) || !user_range(data, size, false)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    const enum vfs_error error =
-        vfs_write(path, (const void *)(uintptr_t)data, (size_t)size, append);
+    /* The file system gets a kernel copy, never the program's memory. */
+    void *copy = kmalloc(size == 0 ? 1 : (size_t)size);
+    if (copy == NULL) {
+        return file_error(VFS_NO_MEMORY);
+    }
+    if (!copy_from_user(copy, data, (size_t)size)) {
+        kfree(copy);
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const enum vfs_error error = vfs_write(path, copy, (size_t)size, append);
+    kfree(copy);
     return error == VFS_OK ? (int64_t)size : file_error(error);
 }
 
 struct listing {
-    uint8_t *out;
+    uint64_t out; /* in the program's memory */
     size_t size, used;
 };
 
@@ -146,18 +124,16 @@ static void add_entry(void *context, const char *name, bool directory, uint64_t 
 {
     (void)size;
     struct listing *l = context;
-    const size_t length = strlen(name) + (directory ? 2 : 1);
-    if (l->used + length > l->size) {
+    const size_t name_length = strlen(name);
+    const char *end = directory ? "/\n" : "\n";
+    const size_t end_length = directory ? 2 : 1;
+    if (l->used + name_length + end_length > l->size ||
+        !copy_to_user(l->out + l->used, name, name_length) ||
+        !copy_to_user(l->out + l->used + name_length, end, end_length)) {
         l->used = l->size; /* no room: stop at a whole line */
         return;
     }
-    for (const char *c = name; *c != '\0'; c++) {
-        l->out[l->used++] = (uint8_t)*c;
-    }
-    if (directory) {
-        l->out[l->used++] = '/';
-    }
-    l->out[l->used++] = '\n';
+    l->used += name_length + end_length;
 }
 
 static int64_t sys_list(uint64_t path_address, uint64_t buffer, uint64_t size)
@@ -166,7 +142,7 @@ static int64_t sys_list(uint64_t path_address, uint64_t buffer, uint64_t size)
     if (!user_path(path_address, path) || !user_range(buffer, size, true)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    struct listing l = {(uint8_t *)(uintptr_t)buffer, (size_t)size, 0};
+    struct listing l = {buffer, (size_t)size, 0};
     const enum vfs_error error = vfs_list(path, add_entry, &l);
     return error == VFS_OK ? (int64_t)l.used : file_error(error);
 }

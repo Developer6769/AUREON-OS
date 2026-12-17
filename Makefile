@@ -68,6 +68,7 @@ KERNEL_SRCS := \
 	kernel/tcp.c \
 	kernel/process.c \
 	kernel/syscall.c \
+	kernel/usercopy.c \
 	kernel/programs.c \
 	kernel/power.c \
 	kernel/battery.c \

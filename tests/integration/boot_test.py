@@ -799,6 +799,20 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         rf"\[process\] fault: page fault at rip={HEX64}, address 0x00000000004[0-9a-f]{{5}}; "
         r"process ended",
     ]),
+    # Bad pointers to system calls are refused, never followed.
+    (keys_for("fault pointers") + ("ret",), [
+        lit(f"{PROMPT}fault pointers"),
+        lit("fault: about to break the rules (pointers)"),
+        lit("write from the kernel: refused"),
+        lit("write past a mapped page: refused"),
+        lit("read_file into the kernel: refused"),
+        lit("read_file into code: refused"),
+        lit("read_file from an unmapped path: refused"),
+        lit("write_file from the kernel: refused"),
+        lit("list into the kernel: refused"),
+        lit("fault: every bad pointer was refused"),
+    ]),
+    (keys_for("echo status $?") + ("ret",), [lit(f"{PROMPT}echo status $?"), lit("status 0")]),
     (keys_for("spin") + ("ret",), [lit(f"{PROMPT}spin"), lit("***** spin done")]),
     # Ctrl+C stops a program that would spin for 200 s.
     (keys_for("spin 1000") + ("ret", "ctrl-c"), [lit(f"{PROMPT}spin 1000"), r"\**\^C"]),
