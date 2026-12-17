@@ -16,6 +16,7 @@
 #include "drivers/video/fb_console.h"
 #include "drivers/video/font.h"
 #include "drivers/video/framebuffer.h"
+#include "kernel/battery.h"
 #include "kernel/console.h"
 #include "kernel/vfs.h"
 #include "lib/format.h"
@@ -606,6 +607,87 @@ static void set_status(const char *a, const char *b)
 
 /* ---- Drawing ------------------------------------------------------------ */
 
+static struct battery_state battery; /* read now and then, with the clock */
+
+/* clang-format off */
+static const char *const BOLT[] = {
+    "...yy",
+    "..yy.",
+    ".yy..",
+    "yyyyy",
+    "..yy.",
+    ".yy..",
+    "yy...",
+};
+static const char *const PLUG[] = {
+    ".w..w.",
+    ".w..w.",
+    "wwwwww",
+    "wwwwww",
+    ".wwww.",
+    "..ww..",
+    "..ww..",
+    "..ww..",
+};
+/* clang-format on */
+
+static void draw_pattern(int32_t x, int32_t y, const char *const *rows, size_t count,
+                         uint32_t color)
+{
+    for (size_t r = 0; r < count; r++) {
+        for (int32_t c = 0; rows[r][c] != '\0'; c++) {
+            if (rows[r][c] != '.') {
+                fill(x + c * 2, y + (int32_t)r * 2, 2, 2, color);
+            }
+        }
+    }
+}
+
+/* The battery, its icon and charge, ending at `right`; returns its left. */
+static int32_t draw_battery(int32_t right, int32_t text_top)
+{
+    const int32_t mid = BAR_HEIGHT / 2 - 1;
+    if (!battery.present) { /* mains power: a plug */
+        const int32_t left = right - text_width("AC");
+        draw_text(left, text_top, "AC", 0xe8ecf4, 4);
+        draw_pattern(left - 8 - 12, mid - 8, PLUG, 8, 0xe8ecf4);
+        return left - 8 - 12;
+    }
+    char label[8];
+    size_t n = 0;
+    if (battery.percent >= 100) {
+        label[n++] = '1';
+    }
+    if (battery.percent >= 10) {
+        label[n++] = (char)('0' + battery.percent / 10 % 10);
+    }
+    label[n++] = (char)('0' + battery.percent % 10);
+    label[n++] = '%';
+    label[n] = '\0';
+    const int32_t text_left = right - text_width(label);
+    draw_text(text_left, text_top, label, 0xe8ecf4, 4);
+    /* The body: an outline, the cap at the right, the charge inside. */
+    const int32_t w = 28, h = 14;
+    const int32_t x = text_left - 8 - 3 - w, y = mid - h / 2;
+    const uint32_t frame = 0xe8ecf4;
+    fill(x, y, w, 2, frame);
+    fill(x, y + h - 2, w, 2, frame);
+    fill(x, y, 2, h, frame);
+    fill(x + w - 2, y, 2, h, frame);
+    fill(x + w, y + 4, 3, h - 8, frame);
+    const int32_t inner = w - 8;
+    const int32_t level = (int32_t)((uint32_t)inner * battery.percent / 100);
+    const uint32_t color = battery.charging        ? 0x34e6a0
+                           : battery.percent <= 20 ? 0xe84a4a
+                                                   : 0x8af07a;
+    fill(x + 4, y + 4, level > 0 ? level : 1, h - 8, color);
+    if (battery.charging) {
+        draw_pattern(x - 6 - 10, mid - 7, BOLT, 7, 0xfacc3c);
+        return x - 6 - 10;
+    }
+    return x;
+}
+
 static void draw_bars(void)
 {
     /* Top: the name, and the clock at the right. */
@@ -616,7 +698,9 @@ static void draw_bars(void)
     draw_text(12 + name + CELL_W, text_top, "desktop", 0x8088a8, 20);
     char clock[48] = "";
     host->clock(clock, sizeof clock);
-    draw_text((int32_t)width - 12 - text_width(clock), text_top, clock, 0xe8ecf4, 40);
+    const int32_t clock_left = (int32_t)width - 12 - text_width(clock);
+    draw_text(clock_left, text_top, clock, 0xe8ecf4, 40);
+    draw_battery(clock_left - (clock[0] != '\0' ? 2 * CELL_W : 0), text_top);
     /* Bottom: what is selected, and the keys. */
     fill(0, (int32_t)height - BAR_HEIGHT, (int32_t)width, BAR_HEIGHT, 0x0d1020);
     fill(0, (int32_t)height - BAR_HEIGHT, (int32_t)width, 1, 0x2a3050);
@@ -1172,6 +1256,7 @@ bool desktop_run(const struct desktop_host *desktop_host)
     fb_console_set_hidden(true);
     char clock[48] = "", now[48];
     uint64_t waits = 0;
+    battery_read(&battery);
     for (bool changed = true;;) {
         if (changed) {
             host->clock(clock, sizeof clock);
@@ -1216,6 +1301,10 @@ bool desktop_run(const struct desktop_host *desktop_host)
         if (++waits % 32 == 0) { /* the clock, now and then */
             host->clock(now, sizeof now);
             changed = strcmp(now, clock) != 0;
+            const struct battery_state before = battery;
+            battery_read(&battery);
+            changed = changed || before.present != battery.present ||
+                      before.percent != battery.percent || before.charging != battery.charging;
         }
     }
     fb_console_set_hidden(false);

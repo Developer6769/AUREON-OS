@@ -28,6 +28,7 @@
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
+#include "kernel/battery.h"
 #include "kernel/boot_files.h"
 #include "kernel/cmdline.h"
 #include "kernel/console.h"
@@ -124,6 +125,13 @@ static volatile struct limine_executable_file_request executable_file_request = 
 LIMINE_REQUEST_IN(".limine_requests")
 static volatile struct limine_module_request module_request = {
     .id = LIMINE_MODULE_REQUEST_ID,
+    .revision = 0,
+};
+
+/* The ACPI tables' root pointer: the battery (kernel/battery.c). */
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_rsdp_request rsdp_request = {
+    .id = LIMINE_RSDP_REQUEST_ID,
     .revision = 0,
 };
 
@@ -634,6 +642,8 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     net_dhcp();
     vfs_init();
     vfs_mount_disk();
+    battery_init(rsdp_request.response != NULL ? (uint64_t)(uintptr_t)rsdp_request.response->address
+                                               : 0);
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);

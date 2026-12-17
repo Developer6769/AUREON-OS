@@ -70,6 +70,7 @@ KERNEL_SRCS := \
 	kernel/syscall.c \
 	kernel/programs.c \
 	kernel/power.c \
+	kernel/battery.c \
 	kernel/console.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
