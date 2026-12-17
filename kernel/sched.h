@@ -27,6 +27,7 @@ enum sched_state {
     SCHED_UNUSED,
     SCHED_READY,    /* running, or waiting for its turn */
     SCHED_SLEEPING, /* until its wake tick */
+    SCHED_BLOCKED,  /* waiting for a mutex */
     SCHED_DEAD,     /* exited; its stack is freed soon */
 };
 
@@ -75,13 +76,25 @@ __attribute__((noreturn)) void sched_exit(void);
 bool sched_kill(uint32_t id);
 
 /*
- * Every lock calls these: sched_lock_taken() once it holds the lock,
- * sched_lock_released() once it has let go, so that sched_kill() knows
- * what a thread holds. Letting go of the last lock ends a kernel thread
- * that was asked to end.
+ * A mutex: one thread at a time holds it. A thread that finds it held
+ * blocks, using no CPU, until its holder lets go. Only the holder may
+ * unlock it, a thread may not lock one it already holds, and no thread
+ * may exit holding one: each of these panics. sched_kill() never ends a
+ * thread holding a mutex (see above). Not for interrupt handlers.
+ * Initialize with MUTEX_INIT; it needs no other setup.
  */
-void sched_lock_taken(void);
-void sched_lock_released(void);
+struct mutex {
+    bool locked;
+    uint32_t owner;   /* the holder's thread id, while locked */
+    const char *name; /* for panic messages */
+};
+#define MUTEX_INIT(text)                                                                           \
+    {                                                                                              \
+        false, 0, (text)                                                                           \
+    }
+
+void mutex_lock(struct mutex *m);
+void mutex_unlock(struct mutex *m);
 
 /* Whether the running thread was asked to end by sched_kill() (rather
  * than by sched_request_exit()). */
