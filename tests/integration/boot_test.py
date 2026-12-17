@@ -154,6 +154,10 @@ SELFTEST_CASES: dict[str, list[str]] = {
         lit("[panic] KERNEL PANIC: vmm_free_pages: not an allocation from vmm_alloc_pages"),
     ],
     "heap-double-free": [lit("[panic] KERNEL PANIC: kfree: double free")],
+    "mutex-not-owner": [
+        lit("[sched] mutex selftest in thread shell"),
+        lit("[panic] KERNEL PANIC: mutex_unlock: not held by this thread"),
+    ],
     "heap-bad-free": [lit("[panic] KERNEL PANIC: kfree: not a heap pointer")],
     "heap-overflow": [lit("[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)")],
     "irq-unhandled": [
@@ -1542,7 +1546,7 @@ def expected_lines(case: str) -> list[str]:
         lit("[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked"),
         lit("[pit] self-test: 10 ticks received with interrupts enabled"),
         r"\[sched\] self-test: 2 threads ran, slept, were preempted and exited; [0-9]+ "
-        r"switches; a thread killed holding a lock ended when it let go",
+        r"switches; a thread killed holding a mutex ended when it let go",
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
         # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,
         # SATA and SMBus controllers, the standard VGA and the e1000e NIC.

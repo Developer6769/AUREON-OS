@@ -14,6 +14,7 @@
 #include "kernel/cmdline.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
+#include "kernel/sched.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
@@ -156,6 +157,12 @@ static void trigger_heap_double_free(void)
     kfree(block);
 }
 
+static void trigger_mutex_not_owner(void)
+{
+    static struct mutex never_locked = MUTEX_INIT("selftest");
+    mutex_unlock(&never_locked);
+}
+
 static void trigger_heap_bad_free(void)
 {
     uint64_t on_stack[4] __attribute__((aligned(16))) = {0};
@@ -234,6 +241,7 @@ static const struct selftest_case cases[] = {
     {"heap-overflow", trigger_heap_overflow},
     {"irq-unhandled", trigger_unhandled_irq},
     {"fb-fault", trigger_framebuffer_fault},
+    {"mutex-not-owner", trigger_mutex_not_owner},
 };
 
 void selftest_run_requested(const char *cmdline)

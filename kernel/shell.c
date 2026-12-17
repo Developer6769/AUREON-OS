@@ -2132,7 +2132,9 @@ static const char *state_name(const struct sched_info *info)
     if (info->current) {
         return "running";
     }
-    return info->state == SCHED_SLEEPING ? "sleeping" : "ready";
+    return info->state == SCHED_SLEEPING  ? "sleeping"
+           : info->state == SCHED_BLOCKED ? "blocked"
+                                          : "ready";
 }
 
 /* Write `text` right-aligned in `width` columns. */

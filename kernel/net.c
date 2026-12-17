@@ -30,7 +30,7 @@ static bool present;
 static uint8_t our_mac[6];
 static struct net_config config;
 static uint16_t next_ip_id = 1;
-static volatile bool busy;
+static struct mutex stack_mutex = MUTEX_INIT("net");
 
 static struct {
     net_ip ip;
@@ -66,23 +66,12 @@ static uint8_t frame_reply[NIC_FRAME_MAX];
 
 static void lock(void)
 {
-    for (;;) {
-        const bool enabled = cpu_interrupts_save();
-        if (!busy) {
-            busy = true;
-            sched_lock_taken();
-            cpu_interrupts_restore(enabled);
-            return;
-        }
-        cpu_interrupts_restore(enabled);
-        sched_yield();
-    }
+    mutex_lock(&stack_mutex);
 }
 
 static void unlock(void)
 {
-    busy = false;
-    sched_lock_released(); /* may end a killed thread: it holds nothing now */
+    mutex_unlock(&stack_mutex); /* may end a killed thread: it holds nothing now */
 }
 
 /* Let other threads run (or the timer tick) before polling again. */

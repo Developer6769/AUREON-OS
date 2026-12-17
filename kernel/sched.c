@@ -26,9 +26,10 @@ struct thread {
     uint64_t wake_tick; /* while sleeping */
     uint64_t space;     /* user address space (PML4), or 0: the kernel's */
     uint64_t ticks;
-    bool exit_requested;     /* end at the next return to user mode */
-    unsigned int locks_held; /* see sched_lock_taken() */
-    bool killed;             /* the exit was asked by sched_kill() */
+    bool exit_requested;             /* end at the next return to user mode */
+    unsigned int locks_held;         /* mutexes it holds */
+    const struct mutex *waiting_for; /* while blocked */
+    bool killed;                     /* the exit was asked by sched_kill() */
 };
 
 void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
@@ -43,6 +44,18 @@ static volatile bool need_switch;
 static uint64_t switches;
 static bool initialized;
 static bool in_schedule; /* an interrupt while it waits must not re-enter it */
+
+static void schedule(void);
+
+__attribute__((noreturn)) static void panic_mutex(const char *what, const struct mutex *m)
+{
+    console_write("[sched] mutex ");
+    console_write(m->name != NULL ? m->name : "(unnamed)");
+    console_write(" in thread ");
+    console_write(current->name);
+    console_write("\n");
+    panic(what);
+}
 
 void sched_init(const char *name)
 {
@@ -179,6 +192,7 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
     t->ticks = 0;
     t->exit_requested = false; /* the slot may be a stopped thread's */
     t->locks_held = 0;
+    t->waiting_for = NULL;
     t->killed = false;
     size_t i = 0;
     for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
@@ -212,6 +226,9 @@ __attribute__((noreturn)) void sched_exit(void)
     cpu_disable_interrupts();
     if (current == &threads[0]) {
         panic("sched_exit: thread 0 cannot exit");
+    }
+    if (current->locks_held != 0) {
+        panic("sched_exit: the thread holds a mutex");
     }
     current->state = SCHED_DEAD;
     schedule();
@@ -253,29 +270,59 @@ bool sched_kill(uint32_t id)
         t->killed = true;
         /* A user program ends at its next return to user mode (see
          * syscall_dispatch() and irq_dispatch()), a kernel thread when it
-         * lets go of its last lock (sched_lock_released()). */
+         * lets go of its last mutex (mutex_unlock()). */
         ask_to_end(t);
     }
     cpu_interrupts_restore(enabled);
     return found;
 }
 
-void sched_lock_taken(void)
-{
-    if (current != NULL) {
-        current->locks_held++;
-    }
-}
+/* ---- Mutexes ------------------------------------------------------------ */
 
-void sched_lock_released(void)
+void mutex_lock(struct mutex *m)
 {
+    const bool enabled = cpu_interrupts_save();
     if (current == NULL) {
+        m->locked = true; /* before sched_init(): nothing else runs */
+        cpu_interrupts_restore(enabled);
         return;
     }
-    const bool enabled = cpu_interrupts_save();
-    if (current->locks_held > 0) {
-        current->locks_held--;
+    if (m->locked && m->owner == current->id) {
+        panic_mutex("mutex_lock: already held by this thread", m);
     }
+    while (m->locked) {
+        current->state = SCHED_BLOCKED;
+        current->waiting_for = m;
+        schedule();
+    }
+    m->locked = true;
+    m->owner = current->id;
+    current->locks_held++;
+    cpu_interrupts_restore(enabled);
+}
+
+void mutex_unlock(struct mutex *m)
+{
+    const bool enabled = cpu_interrupts_save();
+    if (current == NULL) {
+        m->locked = false;
+        cpu_interrupts_restore(enabled);
+        return;
+    }
+    if (!m->locked || m->owner != current->id) {
+        panic_mutex("mutex_unlock: not held by this thread", m);
+    }
+    m->locked = false;
+    m->owner = 0;
+    current->locks_held--;
+    /* Wake every waiter: each looks again, and one takes it. */
+    for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state == SCHED_BLOCKED && threads[i].waiting_for == m) {
+            threads[i].state = SCHED_READY;
+            threads[i].waiting_for = NULL;
+        }
+    }
+    /* A kernel thread asked to end goes once it holds nothing. */
     const bool end = current->locks_held == 0 && current->exit_requested && current->space == 0 &&
                      current != &threads[0];
     cpu_interrupts_restore(enabled);
@@ -417,16 +464,17 @@ static void test_thread(void *argument)
 }
 
 /* The self-test's lock holder: it must end when it lets go, not before. */
+static struct mutex test_mutex = MUTEX_INIT("test");
 static volatile int holder_stage;
 
 static void lock_holder(void *argument)
 {
     (void)argument;
-    sched_lock_taken();
+    mutex_lock(&test_mutex);
     holder_stage = 1;
     sched_sleep(5);
     holder_stage = 2;
-    sched_lock_released(); /* asked to end meanwhile: ends here */
+    mutex_unlock(&test_mutex); /* asked to end meanwhile: ends here */
     holder_stage = 3;
 }
 
@@ -443,11 +491,17 @@ static void kill_self_test(void)
     if (!sched_kill(id) || !sched_alive(id)) {
         panic("sched self-test: a thread holding a lock was ended at once");
     }
+    /* Wait for the mutex: blocked until the holder lets go (and ends). */
+    mutex_lock(&test_mutex);
+    if (holder_stage != 2) {
+        panic("sched self-test: the mutex was taken while held");
+    }
+    mutex_unlock(&test_mutex);
     const uint64_t deadline = pit_ticks() + 100;
     while (sched_alive(id) && pit_ticks() < deadline) {
         sched_sleep(1);
     }
-    if (sched_alive(id) || holder_stage != 2) {
+    if (sched_alive(id)) {
         panic("sched self-test: a killed lock holder did not end when it let go");
     }
 }
@@ -475,5 +529,5 @@ void sched_self_test(void)
     format_dec_u64(number, sizeof number, switches - switches_before);
     console_write("[sched] self-test: 2 threads ran, slept, were preempted and exited; ");
     console_write(number);
-    console_write(" switches; a thread killed holding a lock ended when it let go\n");
+    console_write(" switches; a thread killed holding a mutex ended when it let go\n");
 }

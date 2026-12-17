@@ -26,29 +26,18 @@ static struct ramfs memory_fs;
 static bool memory_ready;
 static struct fat_fs disk_fs;
 static bool disk_mounted;
-static volatile bool busy;
+static struct mutex tree_mutex = MUTEX_INIT("vfs");
 
 /* ---- Taking turns -------------------------------------------------------- */
 
 static void lock(void)
 {
-    for (;;) {
-        const bool enabled = cpu_interrupts_save();
-        if (!busy) {
-            busy = true;
-            sched_lock_taken();
-            cpu_interrupts_restore(enabled);
-            return;
-        }
-        cpu_interrupts_restore(enabled);
-        sched_yield();
-    }
+    mutex_lock(&tree_mutex);
 }
 
 static enum vfs_error unlock(enum vfs_error result)
 {
-    busy = false;
-    sched_lock_released(); /* may end a killed thread: it holds nothing now */
+    mutex_unlock(&tree_mutex); /* may end a killed thread: it holds nothing now */
     return result;
 }
 

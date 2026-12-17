@@ -158,6 +158,7 @@ static void threads(struct text *t)
         add_number(t, info[i].id);
         add(t, info[i].current                   ? " running "
                : info[i].state == SCHED_SLEEPING ? " sleeping "
+               : info[i].state == SCHED_BLOCKED  ? " blocked "
                                                  : " ready ");
         add_number(t, info[i].ticks);
         add(t, " ");

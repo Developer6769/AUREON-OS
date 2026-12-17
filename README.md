@@ -220,14 +220,15 @@ builds the kernel and boots it in QEMU, typing a session of shell commands on
 its virtual keyboard and checking their output, both on serial and on
 screen (read back from a screenshot, title bar included). It types
 `shutdown` and `reboot` in two more boots and checks that QEMU exits. It
-also boots it seventeen more
+also boots it eighteen more
 times with `selftest=<case>` on the command line, which makes the kernel
 deliberately trigger a divide error, invalid opcode, general protection
 fault, page fault, double fault, a double free of a physical page, a write
 to its own code, a jump into its data, an overflow of the kernel stack or
 the double fault stack, a write into an allocation's guard page, a bad free
 of kernel memory, a heap double free, bad free or overflow, an interrupt
-with no handler, or a fault inside the screen drawing code, and checks each
+with no handler, a fault inside the screen drawing code, or an unlock of a
+mutex the thread does not hold, and checks each
 report and panic on serial and on screen (see
 [docs/TESTING.md](docs/TESTING.md)).
 
