@@ -12,6 +12,7 @@
  * answers before entry.
  */
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/cpuid.h"
 #include "arch/x86_64/exceptions.h"
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/gdt_descriptor.h"
@@ -407,6 +408,25 @@ static void init_guarded_ist_stacks(void)
     console_write("\n");
 }
 
+/*
+ * SMEP: the processor refuses to run code in user pages while in ring 0,
+ * so a kernel bug cannot be made to jump into a program's memory. CPUID
+ * leaf 7 says whether the processor has it (EBX bit 7).
+ */
+static void init_smep(void)
+{
+    const bool has_leaf_7 = cpuid(0).eax >= 7;
+    if (!has_leaf_7 || (cpuid(7).ebx & (1u << 7)) == 0) {
+        console_write("[cpu] SMEP: not supported by this processor\n");
+        return;
+    }
+    cpu_write_cr4(cpu_read_cr4() | CPU_CR4_SMEP);
+    if ((cpu_read_cr4() & CPU_CR4_SMEP) == 0) {
+        panic("SMEP was not enabled");
+    }
+    console_write("[cpu] SMEP on: ring 0 cannot run code in user pages\n");
+}
+
 /* Replace Limine's page tables with the kernel's own. */
 static void init_virtual_memory(void)
 {
@@ -417,6 +437,7 @@ static void init_virtual_memory(void)
     }
     vmm_init(memmap_request.response, kernel->physical_base, kernel->virtual_base);
     vmm_self_test();
+    init_smep();
     init_guarded_ist_stacks();
     kheap_init();
     kheap_self_test();

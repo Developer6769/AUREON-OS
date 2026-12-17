@@ -154,6 +154,12 @@ SELFTEST_CASES: dict[str, list[str]] = {
         lit("[panic] KERNEL PANIC: vmm_free_pages: not an allocation from vmm_alloc_pages"),
     ],
     "heap-double-free": [lit("[panic] KERNEL PANIC: kfree: double free")],
+    "smep": [
+        lit("[exception] #PF Page Fault (vector 0x0e)"),
+        # Error 0x11: present, and an instruction fetch, from ring 0.
+        r"\[exception\] error=0x0000000000000011 cr2=0x0000000000400000",
+        EXCEPTION_PANIC,
+    ],
     "mutex-not-owner": [
         lit("[sched] mutex selftest in thread shell"),
         lit("[panic] KERNEL PANIC: mutex_unlock: not held by this thread"),
@@ -1537,6 +1543,7 @@ def expected_lines(case: str) -> list[str]:
         lit("[vmm] allocator self-test: 3 pages at 0xffffd00000001000 zeroed, guarded, "
             "written, freed and reused"),
         # Kernel stack slots 1-3, 16 KiB each above a guard page.
+        lit("[cpu] SMEP on: ring 0 cannot run code in user pages"),
         lit("[tss] IST stacks moved to guarded mappings: 0xffffe00000025000 "
             "0xffffe00000045000 0xffffe00000065000"),
         # The 100000-byte block needs a second chunk, freed again; one 64 KiB
@@ -1642,6 +1649,8 @@ def build_command(args: argparse.Namespace) -> list[str]:
     return [
         *shlex.split(args.qemu),
         "-machine", "q35",
+        # QEMU's default processor, plus SMEP, which the kernel turns on.
+        "-cpu", "qemu64,+smep",
         "-m", "256M",
         "-no-reboot",
         "-display", "none",

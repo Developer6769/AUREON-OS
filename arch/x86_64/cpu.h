@@ -90,6 +90,21 @@ static inline void cpu_write_cr3(uint64_t value)
     __asm__ volatile("mov %0, %%cr3" : : "r"(value) : "memory");
 }
 
+/* CR4: feature switches, such as SMEP (bit 20) and SMAP (bit 21). */
+#define CPU_CR4_SMEP (1ull << 20)
+
+static inline uint64_t cpu_read_cr4(void)
+{
+    uint64_t value;
+    __asm__ volatile("mov %%cr4, %0" : "=r"(value));
+    return value;
+}
+
+static inline void cpu_write_cr4(uint64_t value)
+{
+    __asm__ volatile("mov %0, %%cr4" : : "r"(value) : "memory");
+}
+
 /* Drop the TLB entry for the page containing `virtual_address`, so the next
  * access re-reads the page tables. */
 static inline void cpu_invlpg(uint64_t virtual_address)
