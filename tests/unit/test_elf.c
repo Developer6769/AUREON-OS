@@ -119,6 +119,15 @@ int main(void)
     segment(2, 1, ELF_PF_W, 0x300, 0x3ff000, 0x10, 0x1001); /* runs into it */
     CHECK_EQ(parse(sizeof file, &image), ELF_BAD_SEGMENT);
 
+    /* W^X: a segment both writable and executable is refused. */
+    build();
+    segment(0, 1, ELF_PF_R | ELF_PF_W | ELF_PF_X, 0x200, 0x400000, 0x100, 0x100);
+    CHECK_EQ(parse(sizeof file, &image), ELF_WRITABLE_CODE);
+    build();
+    segment(2, 1, ELF_PF_W | ELF_PF_X, 0x300, 0x401000, 0x10, 0x2000);
+    CHECK_EQ(parse(sizeof file, &image), ELF_WRITABLE_CODE);
+    CHECK_EQ(strcmp(elf_result_name(ELF_WRITABLE_CODE), "unknown error") != 0, 1);
+
     /* The entry point must be in executable memory. */
     build();
     put(24, 0x401000, 8);
