@@ -18,6 +18,7 @@
 #include "drivers/video/framebuffer.h"
 #include "kernel/battery.h"
 #include "kernel/console.h"
+#include "kernel/net.h"
 #include "kernel/vfs.h"
 #include "lib/format.h"
 #include "lib/key_codes.h"
@@ -297,7 +298,7 @@ static const struct icon icons[] = {
     {"Editor", ICON_EDITOR, "Editor - write notes in /home/notes.txt", RUN, "edit /home/notes.txt",
      false},
     {"System", ICON_SYSTEM, "System - processor, memory, battery, disk", SYSTEM, NULL, false},
-    {"Network", ICON_NETWORK, "Network - addresses and connections", NETWORK, NULL, false},
+    {"Network", ICON_NETWORK, "Network - addresses, traffic, ping", NETWORK, NULL, false},
     {"Calendar", ICON_CALENDAR, "Calendar - this month", RUN, "cal", true},
     {"Starfall", ICON_STARFALL, "Starfall - catch the stars, dodge the rocks", RUN, "starfall",
      false},
@@ -643,6 +644,34 @@ static void draw_pattern(int32_t x, int32_t y, const char *const *rows, size_t c
     }
 }
 
+/* clang-format off */
+static const char *const WAVES[] = {
+    "......w",
+    "......w",
+    "....w.w",
+    "....w.w",
+    "..w.w.w",
+    "..w.w.w",
+    "w.w.w.w",
+};
+/* clang-format on */
+
+/* The network: its bars and address (or "offline"), ending at `right`. */
+static int32_t draw_network(int32_t right, int32_t text_top)
+{
+    uint8_t mac[6];
+    struct net_config config;
+    char label[NET_IP_TEXT_SIZE] = "offline";
+    const bool up = net_info(mac, &config) && config.address != 0;
+    if (up) {
+        net_format_ip(config.address, label);
+    }
+    const int32_t left = right - text_width(label);
+    draw_text(left, text_top, label, up ? 0xe8ecf4 : 0x8088a8, NET_IP_TEXT_SIZE);
+    draw_pattern(left - 8 - 14, BAR_HEIGHT / 2 - 8, WAVES, 7, up ? 0x34e6a0 : 0x8088a8);
+    return left - 8 - 14;
+}
+
 /* The battery, its icon and charge, ending at `right`; returns its left. */
 static int32_t draw_battery(int32_t right, int32_t text_top)
 {
@@ -700,7 +729,9 @@ static void draw_bars(void)
     host->clock(clock, sizeof clock);
     const int32_t clock_left = (int32_t)width - 12 - text_width(clock);
     draw_text(clock_left, text_top, clock, 0xe8ecf4, 40);
-    draw_battery(clock_left - (clock[0] != '\0' ? 2 * CELL_W : 0), text_top);
+    const int32_t battery_left =
+        draw_battery(clock_left - (clock[0] != '\0' ? 2 * CELL_W : 0), text_top);
+    draw_network(battery_left - 2 * CELL_W, text_top);
     /* Bottom: what is selected, and the keys. */
     fill(0, (int32_t)height - BAR_HEIGHT, (int32_t)width, BAR_HEIGHT, 0x0d1020);
     fill(0, (int32_t)height - BAR_HEIGHT, (int32_t)width, 1, 0x2a3050);
@@ -819,6 +850,15 @@ static void redraw(void)
 
 /* ---- Windows' contents ------------------------------------------------- */
 
+static uint64_t text_checksum(void)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < text_length; i++) {
+        h = (h ^ (uint8_t)text[i]) * 1099511628211ull;
+    }
+    return h;
+}
+
 static void add_text(const char *s)
 {
     while (*s != '\0' && text_length + 1 < TEXT_MAX) {
@@ -894,17 +934,181 @@ static void fill_system(void)
     }
 }
 
+static char network_result[160]; /* what P or R did last */
+
+static void add_ip(net_ip ip)
+{
+    char t[NET_IP_TEXT_SIZE];
+    net_format_ip(ip, t);
+    add_text(t);
+}
+
+static unsigned int prefix_length(net_ip mask)
+{
+    unsigned int n = 0;
+    while (n < 32 && (mask & (0x80000000u >> n))) {
+        n++;
+    }
+    return n;
+}
+
 static void fill_network(void)
 {
     text_length = 0;
     add_text("This computer on the network\n");
-    add_file("/proc/net");
+    uint8_t mac[6];
+    struct net_config config;
+    if (!net_info(mac, &config)) {
+        add_text("card:      none found\n");
+        return;
+    }
+    char m[NET_MAC_TEXT_SIZE];
+    net_format_mac(mac, m);
+    add_text("address:   ");
+    add_ip(config.address);
+    add_text("/");
+    add_number(prefix_length(config.netmask));
+    add_text("\ngateway:   ");
+    add_ip(config.gateway);
+    add_text("\ndns:       ");
+    add_ip(config.dns);
+    add_text("\nmac:       ");
+    add_text(m);
+    struct net_stats st;
+    net_get_stats(&st);
+    add_text("\n\nTraffic\nframes:    ");
+    add_number(st.frames_in);
+    add_text(" in, ");
+    add_number(st.frames_out);
+    add_text(" out\nreceived:  ARP ");
+    add_number(st.arp_in);
+    add_text(", ICMP ");
+    add_number(st.icmp_in);
+    add_text(", UDP ");
+    add_number(st.udp_in);
+    add_text(", TCP ");
+    add_number(st.tcp_in);
+    add_text(", other ");
+    add_number(st.ignored);
+    add_text("\n\nNeighbors\n");
+    net_ip ips[8];
+    uint8_t macs[8][6];
+    const size_t n = net_arp_entries(ips, macs, 8);
+    for (size_t i = 0; i < n && i < 8; i++) {
+        net_format_mac(macs[i], m);
+        add_ip(ips[i]);
+        add_text("  ");
+        add_text(m);
+        add_text("\n");
+    }
+    if (n == 0) {
+        add_text("(none)\n");
+    }
     add_text("\nConnections\n");
     const size_t before = text_length;
     add_file("/proc/tcp");
     if (text_length == before) {
         add_text("(none)\n");
     }
+    if (network_result[0] != '\0') {
+        add_text("\nlast:      ");
+        add_text(network_result);
+        add_text("\n");
+    }
+}
+
+static void set_result(const char *a, const char *b, const char *c)
+{
+    size_t n = 0;
+    const char *parts[] = {a, b, c};
+    for (size_t i = 0; i < 3; i++) {
+        for (const char *p = parts[i]; p != NULL && *p != '\0' && n + 1 < sizeof network_result;
+             p++) {
+            network_result[n++] = *p;
+        }
+    }
+    network_result[n] = '\0';
+    console_write("[desktop] ");
+    console_write(network_result);
+    console_putc('\n');
+}
+
+static void redraw(void);
+
+/* P: ping the gateway four times. */
+static void ping_gateway(void)
+{
+    uint8_t mac[6];
+    struct net_config config;
+    if (!net_info(mac, &config)) {
+        return;
+    }
+    char ip[NET_IP_TEXT_SIZE];
+    net_format_ip(config.gateway, ip);
+    set_status("Network  -  pinging ", ip);
+    redraw();
+    unsigned int replies = 0;
+    uint64_t total = 0;
+    for (uint16_t i = 0; i < 4; i++) {
+        uint64_t rtt;
+        uint8_t ttl;
+        if (net_ping(config.gateway, (uint16_t)(i + 1), 1000, &rtt, &ttl)) {
+            replies++;
+            total += rtt;
+        }
+    }
+    char counts[64];
+    size_t k = 0;
+    counts[k++] = ':';
+    counts[k++] = ' ';
+    counts[k++] = (char)('0' + replies);
+    const char *of = " of 4 replies";
+    for (const char *p = of; *p != '\0'; p++) {
+        counts[k++] = *p;
+    }
+    if (replies != 0) {
+        const char *avg = ", average ";
+        for (const char *p = avg; *p != '\0'; p++) {
+            counts[k++] = *p;
+        }
+        k += format_dec_u64(counts + k, sizeof counts - k - 4, total / replies);
+        counts[k++] = ' ';
+        counts[k++] = 'm';
+        counts[k++] = 's';
+    }
+    counts[k] = '\0';
+    set_result("ping ", ip, counts);
+}
+
+/* R: ask the DHCP server for the address again. */
+static void renew_address(void)
+{
+    set_status("Network  -  ", "asking the DHCP server");
+    redraw();
+    uint8_t mac[6];
+    struct net_config config;
+    if (net_dhcp() && net_info(mac, &config)) {
+        char ip[NET_IP_TEXT_SIZE];
+        net_format_ip(config.address, ip);
+        set_result("DHCP: address ", ip, " renewed");
+    } else {
+        set_result("DHCP: ", "no answer; the address is kept", NULL);
+    }
+}
+
+#define NETWORK_KEYS "  -  P: ping gateway  R: renew address  Esc: close"
+
+static void network_key(char key)
+{
+    if (key == 'p' || key == 'P') {
+        ping_gateway();
+    } else if (key == 'r' || key == 'R') {
+        renew_address();
+    } else {
+        return;
+    }
+    fill_network();
+    set_status("Network", NETWORK_KEYS);
 }
 
 static void add_entry(void *context, const char *name, bool directory, uint64_t size)
@@ -1061,7 +1265,7 @@ static bool open_icon(void)
         console_write("[desktop] ");
         console_write(icon->label);
         console_putc('\n');
-        set_status(icon->label, "  -  Esc: close");
+        set_status(icon->label, icon->action == NETWORK ? NETWORK_KEYS : "  -  Esc: close");
         break;
     case RUN:
         console_write("[desktop] running ");
@@ -1137,6 +1341,8 @@ static bool handle_key(char key)
             select_icon(selected);
         } else if (shown == FILES) {
             files_key(key);
+        } else if (shown == NETWORK) {
+            network_key(key);
         }
         return true;
     }
@@ -1311,6 +1517,13 @@ bool desktop_run(const struct desktop_host *desktop_host)
         if (++waits % 32 == 0) { /* the clock, now and then */
             host->clock(now, sizeof now);
             changed = strcmp(now, clock) != 0;
+            if (shown == NETWORK) { /* live: answer the network, and count it */
+                net_poll();
+                const size_t length = text_length;
+                const uint64_t sum = text_checksum();
+                fill_network();
+                changed = changed || length != text_length || sum != text_checksum();
+            }
             const struct battery_state before = battery;
             battery_read(&battery);
             changed = changed || before.present != battery.present ||
