@@ -254,7 +254,6 @@ void syscall_dispatch(struct interrupt_frame *frame)
     }
     frame->rax = (uint64_t)result;
     if (sched_exit_requested()) {
-        process_record_exit(sched_current_id(), PROCESS_STATUS_INTERRUPT);
-        sched_exit(); /* asked to end (Ctrl+C): before returning to it */
+        process_end_requested(); /* Ctrl+C or kill: before returning to it */
     }
 }

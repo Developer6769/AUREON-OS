@@ -210,6 +210,13 @@ static const char *fault_name(uint64_t vector)
     }
 }
 
+__attribute__((noreturn)) void process_end_requested(void)
+{
+    process_record_exit(sched_current_id(),
+                        sched_current_killed() ? PROCESS_STATUS_KILLED : PROCESS_STATUS_INTERRUPT);
+    sched_exit();
+}
+
 __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint64_t address)
 {
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];

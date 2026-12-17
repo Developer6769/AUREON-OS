@@ -107,7 +107,8 @@ firmware and Limine into its own C kernel, which:
   interrupts enabled, that it ticks;
 - runs kernel threads, each on a guarded stack, under a preemptive
   round-robin scheduler with a 50 ms time slice, and tests it at boot with
-  two threads that sleep, get preempted and exit;
+  two threads that sleep, get preempted and exit, and with a thread
+  killed while it holds a lock, which must end only once it lets go;
 - runs user programs in ring 3: static ELF64 executables (built from
   `user/*.c` into the kernel and installed in `/bin`), each in its own
   address space with W^X segments and a 64 KiB stack, talking to the
@@ -115,12 +116,14 @@ firmware and Limine into its own C kernel, which:
   `poll_key`, `sleep`, `time`, `getpid`, `yield`, `read_file`,
   `write_file`, `append_file`, `list`, `clear`, `move_cursor`,
   `screen_size`) whose pointers are checked; a fault in a program ends only
-  that program, and Ctrl+C stops one. Type a program's name or path to run
+  that program, and Ctrl+C or `kill` stops one (on its way back to user
+  mode, never in the middle of a system call). Type a program's name or path to run
   it, with `&` to run it in the background: the games `starfall` (steer
   your ship, catch the stars, dodge the rocks; the best score is kept) and
   `worm` (steer a growing worm to the food), `life` (Conway's Game of Life,
   animated), `tree` (a directory and everything under it),
-  `note` (keeps notes in `/home/notes.txt`), `hello`, `spin`, `fault`;
+  `note` (keeps notes in `/home/notes.txt`), `hello`, `spin`, `churn`
+  (writes and reads a file until stopped), `fault`;
 - finds the network card (Intel e1000/e1000e or virtio-net), gets an address by DHCP, and
   speaks ARP, IPv4, ICMP, UDP, DNS and TCP: `ping` a host by name or
   address, look names up with `host`, download files over HTTP with
@@ -319,7 +322,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | 0.4 | Virtual memory, paging | **Done** (kernel page tables, W^X, guarded stacks, kernel address allocator, MMIO mappings) |
 | 0.5 | Kernel heap | **Done** (`kmalloc`/`kzalloc`/`kfree` with corruption checks) |
 | 0.6 | Timer, framebuffer, keyboard, PCI | Done (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard, framebuffer text console, PCI bus scan, kernel shell with line editing and completion) |
-| 0.7 | Threads, scheduler, synchronization | **Done** (preemptive round robin, sleep, kill, background jobs) |
+| 0.7 | Threads, scheduler, synchronization | **Done** (preemptive round robin, sleep, kill that never ends a thread holding a lock, background jobs) |
 | 0.8 | User mode, system calls | **Done** (ELF64 programs in ring 3 with their own address spaces, `int 0x80`) |
 | 0.9 | VFS, filesystems, disk | **Done** (RAM filesystem, AHCI SATA driver, FAT12/16/32 with long names at `/disk`, checkfs, install) |
 | 0.10 | Init, shell, utilities | Planned (a kernel shell exists; this is the user-mode one) |
