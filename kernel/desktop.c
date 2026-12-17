@@ -296,7 +296,7 @@ static const struct icon icons[] = {
     {"Files", ICON_FILES, "Files - browse folders and files", FILES, NULL, false},
     {"Editor", ICON_EDITOR, "Editor - write notes in /home/notes.txt", RUN, "edit /home/notes.txt",
      false},
-    {"System", ICON_SYSTEM, "System - processor, memory, disk", SYSTEM, NULL, false},
+    {"System", ICON_SYSTEM, "System - processor, memory, battery, disk", SYSTEM, NULL, false},
     {"Network", ICON_NETWORK, "Network - addresses and connections", NETWORK, NULL, false},
     {"Calendar", ICON_CALENDAR, "Calendar - this month", RUN, "cal", true},
     {"Starfall", ICON_STARFALL, "Starfall - catch the stars, dodge the rocks", RUN, "starfall",
@@ -867,6 +867,16 @@ static void fill_system(void)
         kfree(data);
     }
     add_text(" seconds\n");
+    struct battery_state b;
+    battery_read(&b);
+    add_text("battery:   ");
+    if (b.present) {
+        add_number(b.percent);
+        add_text(b.charging ? "%, charging" : "%");
+    } else {
+        add_text("none");
+    }
+    add_text(b.on_ac ? ", on AC power\n" : ", on battery power\n");
     char label[12];
     uint64_t total, free_bytes;
     if (vfs_disk_usage(label, &total, &free_bytes)) {
