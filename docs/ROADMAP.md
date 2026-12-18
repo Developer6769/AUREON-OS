@@ -21,19 +21,19 @@ Each is its own commit, with a test where the fault can be produced.
 | TCP sent one segment per round trip | `kernel/tcp.c`: `tcp_send()` | Go-back-N within the peer's window, 8 segments at most |
 | A crash during a FAT write could leave entries pointing at freed or unwritten clusters | `lib/fat.c` | Ordered writes and the volume's clean bit; crash test at every write |
 | `read_file` loaded the whole file (up to 8 MiB) into the kernel heap however little was asked for, and could not read a file over 8 MiB at all (F1) | `kernel/syscall.c`: `sys_read_file()` | `vfs_read()` reads only what is asked, 16 KiB at a time |
+| No stack protector in the kernel (F8) | `Makefile`, `kernel/panic.c` | `-fstack-protector-strong` with a random global canary; fault test `stack-smash` |
+| Programs had no working directory of their own: a background program's relative paths moved with the shell's `cd` (F2) | `kernel/syscall.c`: `user_path()` | Each program keeps its spawner's directory; boot test `fault dir &` |
+| Only the last 32 exit statuses were kept, waited for or not (F5) | `kernel/process.c` | A process table: a status is kept until collected; only past 64 programs running or unwaited is the oldest unwaited one given up |
+| A finished program's address space and kernel stack were freed only when the next thread was spawned or killed (F7) | `kernel/sched.c`: `reap()` | Also reaped whenever a thread sleeps |
 
 ## Open findings
 
 | # | Severity | Finding | Where |
 |---|---|---|---|
-| F2 | Medium | Programs have no working directory of their own: relative paths are resolved against the shell's, so a background program's paths change when the shell changes directory | `kernel/syscall.c`: `user_path()` uses `shell_cwd()` |
 | F3 | Medium | The network cards are polled: while nothing in the kernel waits on the network (and the desktop's Network window is closed), pings and connections go unanswered and frames pile up in the card's ring | `drivers/net/`, `kernel/net.c` |
-| F4 | Medium | Interrupts only through the legacy PICs; the MADT is not read, so there is no I/O APIC, MSI or APIC timer, and SMP cannot start | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
-| F5 | Medium | Only 32 exit statuses are kept; `waitpid` for an older program finds nothing | `kernel/process.c`: `exits[]` |
+| F4 | Medium | Interrupts only through the legacy PICs; the MADT is read but not yet used, so there is no I/O APIC, MSI or APIC timer, and SMP cannot start | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
 | F6 | Low | A kernel thread killed while it holds heap memory (but no mutex) leaks it: it is marked dead at once | `kernel/sched.c`: `sched_kill()` |
-| F7 | Low | A finished program's address space and kernel stack are freed only when the next thread is spawned or killed | `kernel/sched.c`: `reap()` |
-| F8 | Low | No stack protector in the kernel | `Makefile`: `-fno-stack-protector` |
-| F9 | Low | The ACPI tables and the AML interpreter have not been checked against crafted firmware | `kernel/acpi.c`, `lib/aml.c` |
+| F9 | Low | The AML interpreter and the FADT/DSDT reads have not been checked against crafted firmware (the MADT parser has: `tests/unit/test_madt.c`) | `kernel/acpi.c`, `lib/aml.c` |
 | F10 | Info | No access control at all: no users, no file permissions | design |
 
 ## Roadmap
@@ -45,18 +45,14 @@ documented before the next starts.
 
 ### P0: correctness and security
 
-1. **Kernel stack protector (F8).** `-fstack-protector-strong` with a
-   `__stack_chk_fail` that panics, and a random guard from
-   `kernel/random.c`; a fault test that smashes a stack.
-2. **Exit statuses kept per process (F5)**, as part of P1's process
-   structure if that comes first.
+None open.
 
 ### P1: foundations
 
 Dependencies are in brackets.
 
-1. **Process structure** apart from the thread: parent, children, exit
-   status kept until waited for, working directory (F2), address space,
+1. **Process structure** apart from the thread: parent, children, (done:
+   exit status kept until waited for, working directory), address space,
    later file descriptors. [none]
 2. **File descriptors and a stable system call ABI:** `open`, `read`,
    `write`, `close`, `lseek`, `dup`, `stat`, `readdir`, `chdir`, `getcwd`,
@@ -64,7 +60,7 @@ Dependencies are in brackets.
    kept for the existing programs. [1]
 3. **Spawn and wait:** `spawn(path, argv, envp)` (or `fork` + `exec`) and
    `waitpid`, with exit statuses. [1]
-4. **ACPI MADT, I/O APIC and the APIC timer** (F4), with the PICs kept as a
+4. **ACPI MADT (done: parsed and logged), I/O APIC and the APIC timer** (F4), with the PICs kept as a
    fallback until the I/O APIC path passes the boot tests. [none]
 5. **Interrupt-driven network cards and disk** (F3), on I/O APIC lines and
    then MSI. [4]
