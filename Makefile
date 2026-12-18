@@ -81,6 +81,7 @@ KERNEL_SRCS := \
 	arch/x86_64/pic.c \
 	arch/x86_64/irq.c \
 	arch/x86_64/lapic.c \
+	arch/x86_64/ioapic.c \
 	arch/x86_64/exceptions.c \
 	drivers/input/i8042.c \
 	drivers/input/keyboard.c \
