@@ -92,6 +92,19 @@ static inline void cpu_write_cr3(uint64_t value)
 
 /* CR4: feature switches, such as SMEP (bit 20) and SMAP (bit 21). */
 #define CPU_CR4_SMEP (1ull << 20)
+#define CPU_CR4_SMAP (1ull << 21)
+
+/* With SMAP on, RFLAGS.AC lets ring 0 reach user pages: STAC sets it, CLAC
+ * clears it. Both are invalid instructions on a processor without SMAP. */
+static inline void cpu_stac(void)
+{
+    __asm__ volatile("stac" : : : "memory");
+}
+
+static inline void cpu_clac(void)
+{
+    __asm__ volatile("clac" : : : "memory");
+}
 
 static inline uint64_t cpu_read_cr4(void)
 {

@@ -7,6 +7,10 @@
  * so that a program cannot make the kernel read or write kernel memory, or
  * fault on an unmapped page. Each program has one thread, so nothing can
  * unmap the pages between the check and the copy.
+ *
+ * With SMAP on (see usercopy_enable_smap()), these functions are the only
+ * code that can reach user pages at all: any other kernel access to them
+ * page-faults.
  */
 #ifndef AUREON_KERNEL_USERCOPY_H
 #define AUREON_KERNEL_USERCOPY_H
@@ -30,5 +34,20 @@ bool copy_to_user(uint64_t to, const void *from, size_t length);
 /* Copy the NUL-terminated string at the program's `from` into `to`, which
  * holds `size` bytes, NUL included. False if it is unreadable or longer. */
 bool copy_string_from_user(char *to, uint64_t from, size_t size);
+
+/* Set once CR4.SMAP is on: user accesses then open with STAC and close
+ * with CLAC, and every interrupt entry clears RFLAGS.AC (user mode can set
+ * it with POPF). */
+extern bool usercopy_smap;
+void usercopy_enable_smap(void);
+
+/* Close user access at interrupt entry, whatever the interrupted code had
+ * open; IRETQ restores its RFLAGS. */
+static inline void usercopy_interrupt_entry(void)
+{
+    if (usercopy_smap) {
+        __asm__ volatile("clac" : : : "memory");
+    }
+}
 
 #endif /* AUREON_KERNEL_USERCOPY_H */
