@@ -8,7 +8,8 @@ driver is attached.
 |-----------|--------|
 | Configuration address encoding, class names, descriptions (`drivers/pci/pci_config.h`, `pci_class.c`) | **Implemented and unit-tested** |
 | Bus scan (`drivers/pci/pci.c`), boot log, `pci` command | **Implemented and verified in QEMU** |
-| Memory-mapped configuration (ECAM), BARs, interrupts, drivers | Planned |
+| BARs, read by the drivers that use them (e1000 BAR 0, AHCI BAR 5), and the drivers (`drivers/net/`, `drivers/storage/`) | **Implemented** (see NETWORKING.md) |
+| Memory-mapped configuration (ECAM), PCI interrupt lines, MSI | Planned |
 
 ## Configuration space
 
