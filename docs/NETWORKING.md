@@ -149,13 +149,16 @@ and HEAD, request heads up to 2048 bytes (413 beyond it), and paths are
 resolved and refused (403) if they lead outside the served directory.
 
 The desktop's weather widget fetches `http://wttr.in/?format=...` (see
-`WEATHER_PATH` in `lib/weather.h`) only when asked (W, or a click on the
-widget): one line, place|conditions|temperature|humidity, read by
+`WEATHER_PATH` in `lib/weather.h`) by itself when the desktop opens and
+every 30 minutes while it is open (5 after a failure), skipped without a
+DHCP address, and on W or a click on the widget; the desktop waits for
+it, a few seconds at most: one line, place|conditions|temperature|humidity, read by
 `lib/weather.c` (unit-tested). The request names no place: wttr.in
 guesses one from the address it comes from, so it learns roughly where
 the machine is. Plain HTTP: anyone on the path can read or change the
-answer. The boot test does not press W, so the tests never reach outside
-QEMU for it.
+answer. The boot test opens the desktop, so it fetches once (from QEMU's
+user network, which reaches the internet where the host does); the
+result is not checked, only that the desktop goes on working.
 
 ## Shell commands
 
