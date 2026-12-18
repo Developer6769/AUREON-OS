@@ -314,6 +314,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 - [Keyboard](docs/KEYBOARD.md)
 - [PCI](docs/PCI.md)
 - [Networking](docs/NETWORKING.md)
+- [Security](docs/SECURITY.md)
 - [Shell](docs/SHELL.md)
 - [Framebuffer text output](docs/FRAMEBUFFER.md)
 - [Testing](docs/TESTING.md)
