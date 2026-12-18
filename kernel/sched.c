@@ -215,6 +215,7 @@ void sched_yield(void)
 void sched_sleep(uint64_t ticks)
 {
     const bool enabled = cpu_interrupts_save();
+    reap(); /* free ended threads soon, not only at the next spawn */
     current->wake_tick = pit_ticks() + ticks;
     current->state = SCHED_SLEEPING;
     schedule();
