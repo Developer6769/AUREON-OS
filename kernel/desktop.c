@@ -779,7 +779,10 @@ static void select_icon(size_t i);
 
 static struct weather weather;
 static bool weather_known;
-static char weather_note[48] = "W or click: fetch from wttr.in";
+static char weather_note[48] = "fetching from wttr.in";
+static uint64_t weather_next;     /* pit_ticks() when to fetch again by itself; 0: now */
+#define WEATHER_EVERY_MS 1800000u /* 30 minutes; 5 after a failure */
+#define WEATHER_RETRY_MS 300000u
 
 /* Where the widgets go; false if the screen is too narrow beside the icons. */
 static bool widget_left(int32_t *x)
@@ -911,13 +914,24 @@ static const char *fetch_weather(struct weather *out)
 
 static void redraw(void);
 
-/* W, or a click on the widget: fetch the weather (a few seconds at most). */
+/* An address from DHCP: without one, fetching could only wait and fail. */
+static bool network_up(void)
+{
+    uint8_t mac[6];
+    struct net_config config;
+    return net_info(mac, &config) && config.address != 0;
+}
+
+/* Fetch the weather (a few seconds at most): by itself when the desktop
+ * opens and every half hour, or on W or a click on the widget. */
 static void update_weather(void)
 {
     set_status("Weather  -  ", "asking wttr.in");
     redraw();
     struct weather fresh;
     const char *why = fetch_weather(&fresh);
+    const uint64_t wait_ms = why == NULL ? WEATHER_EVERY_MS : WEATHER_RETRY_MS;
+    weather_next = pit_ticks() + wait_ms * 1000000ull / pit_tick_length_ns();
     char clock[48] = "";
     host->clock(clock, sizeof clock);
     size_t n = 0;
@@ -1675,6 +1689,11 @@ bool desktop_run(const struct desktop_host *desktop_host)
             host->clock(clock, sizeof clock);
             redraw();
             changed = false;
+        }
+        if (shown == LEAVE && pit_ticks() >= weather_next && network_up()) {
+            update_weather(); /* by itself: on opening, then every half hour */
+            changed = true;
+            continue;
         }
         char key;
         if (host->poll_key(&key)) {
