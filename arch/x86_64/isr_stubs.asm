@@ -71,10 +71,10 @@ ISR_WITH_ERROR_CODE  29  ; #VC VMM communication
 ISR_WITH_ERROR_CODE  30  ; #SX security exception
 ISR_NO_ERROR_CODE    31  ; reserved
 
-; Hardware interrupts IRQ 0-15 from the 8259 PICs (see pic.h), on vectors
-; 0x20-0x2f. The CPU never pushes an error code for them.
+; Hardware interrupts IRQ 0-15 (ISA: from the PICs or the I/O APIC) on
+; vectors 0x20-0x2f, and the LAPIC timer on 0x30. No error code for them.
 %assign vector 32
-%rep 16
+%rep 17
 ISR_NO_ERROR_CODE    vector
 %assign vector vector + 1
 %endrep
@@ -138,7 +138,7 @@ align 8
 global isr_stub_table
 isr_stub_table:
 %assign vector 0
-%rep 48
+%rep 49
     dq isr_stub_ %+ vector
 %assign vector vector + 1
 %endrep
