@@ -167,7 +167,7 @@ firmware and Limine into its own C kernel, which:
   with line editing, history, Tab completion of commands and file names,
   colors (ANSI escape codes, which programs can use too; `color` picks
   the text color) and
-  PageUp/PageDown scrollback, sleeping between keys. Wildcards (`*`, `?`,
+  scrollback with PageUp/PageDown or the mouse wheel, sleeping between keys. Wildcards (`*`, `?`,
   `[a-z]`) in arguments become the matching names; pipes join commands
   (`sort fruit | uniq -c | head -n 3`: each command's output becomes the
   next one's file); `>` and `>>` save output to a file. The shell also
