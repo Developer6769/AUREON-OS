@@ -4,6 +4,7 @@
 #include "arch/x86_64/lapic.h"
 
 #include "arch/x86_64/cpu.h"
+#include "drivers/timer/pit.h"
 #include "kernel/panic.h"
 #include "mm/vmm.h"
 
@@ -17,14 +18,20 @@
 
 /* Register offsets in the MMIO page. Each register is 32 bits wide, at a
  * 16-byte-aligned offset. */
-#define LAPIC_REG_ID        0x020 /* bits 24-31: this LAPIC's id */
-#define LAPIC_REG_TPR       0x080 /* task priority */
-#define LAPIC_REG_EOI       0x0b0 /* end of interrupt: write 0 */
-#define LAPIC_REG_SPURIOUS  0x0f0 /* spurious vector, software enable */
-#define LAPIC_REG_LVT_TIMER 0x320
-#define LAPIC_REG_LVT_LINT0 0x350
-#define LAPIC_REG_LVT_LINT1 0x360
-#define LAPIC_REG_LVT_ERROR 0x370
+#define LAPIC_REG_ID            0x020 /* bits 24-31: this LAPIC's id */
+#define LAPIC_REG_TPR           0x080 /* task priority */
+#define LAPIC_REG_EOI           0x0b0 /* end of interrupt: write 0 */
+#define LAPIC_REG_SPURIOUS      0x0f0 /* spurious vector, software enable */
+#define LAPIC_REG_LVT_TIMER     0x320
+#define LAPIC_REG_LVT_LINT0     0x350
+#define LAPIC_REG_LVT_LINT1     0x360
+#define LAPIC_REG_LVT_ERROR     0x370
+#define LAPIC_REG_TIMER_INITIAL 0x380
+#define LAPIC_REG_TIMER_CURRENT 0x390
+#define LAPIC_REG_TIMER_DIVIDE  0x3e0 /* 0x3: divide by 16 */
+
+/* PAUSEs to wait for a PIT tick before giving up: seconds, on any CPU. */
+#define CALIBRATE_SPIN_LIMIT 200000000ull
 
 /* Local vector table entry fields. */
 #define LVT_MASKED          (1u << 16)
@@ -102,4 +109,32 @@ void lapic_end_of_interrupt(void)
 void lapic_mask_lint0(void)
 {
     write_register(LAPIC_REG_LVT_LINT0, LVT_MASKED | LVT_DELIVERY_EXTINT);
+}
+
+uint64_t lapic_timer_calibrate(unsigned int pit_ticks_to_wait)
+{
+    if (pit_ticks_to_wait == 0) {
+        return 0;
+    }
+    /* Counts down whether its interrupt is masked or not. */
+    write_register(LAPIC_REG_LVT_TIMER, LVT_MASKED);
+    write_register(LAPIC_REG_TIMER_DIVIDE, 0x3);
+    /* Start on a tick edge, so the measured time is whole ticks. */
+    const uint64_t start = pit_ticks();
+    for (uint64_t spins = 0; pit_ticks() == start; spins++) {
+        if (spins == CALIBRATE_SPIN_LIMIT) {
+            return 0; /* the PIT does not tick: no interrupts? */
+        }
+        cpu_pause();
+    }
+    write_register(LAPIC_REG_TIMER_INITIAL, 0xffffffffu);
+    const uint64_t first = pit_ticks();
+    while (pit_ticks() - first < pit_ticks_to_wait) {
+        cpu_pause();
+    }
+    const uint32_t left = read_register(LAPIC_REG_TIMER_CURRENT);
+    write_register(LAPIC_REG_TIMER_INITIAL, 0); /* stop it */
+    const uint64_t counted = 0xffffffffull - left;
+    const uint64_t elapsed_ns = pit_ticks_to_wait * pit_tick_length_ns();
+    return counted * 1000000000ull / elapsed_ns;
 }

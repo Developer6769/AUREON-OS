@@ -44,4 +44,9 @@ void lapic_end_of_interrupt(void);
  * For when the I/O APIC delivers the interrupts instead. */
 void lapic_mask_lint0(void);
 
+/* The LAPIC timer's rate in counts per second, divided by 16, measured
+ * over `pit_ticks_to_wait` PIT ticks (interrupts must be on). 0 if the
+ * PIT does not tick. The timer is left stopped and masked. */
+uint64_t lapic_timer_calibrate(unsigned int pit_ticks_to_wait);
+
 #endif /* AUREON_ARCH_X86_64_LAPIC_H */
