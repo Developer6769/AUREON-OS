@@ -291,7 +291,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -363,6 +363,12 @@ endef
 $(ISO_IMAGE): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
 	$(call build_iso,$(ISO_ROOT),$@,)
 
+# The same kernel on the PICs and the PIT (see test-fallback).
+FALLBACK_ISO := $(BUILD_DIR)/fallback.iso
+
+$(FALLBACK_ISO): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
+	$(call build_iso,$(BUILD_DIR)/fallback-root,$@,ioapic=off lapictimer=off)
+
 # Fault-injection images: the same kernel, booted with selftest=<case> (see
 # kernel/selftest.h). One image per case.
 SELFTEST_CASES := fault-de fault-ud fault-gp fault-pf fault-df pmm-double-free \
@@ -428,6 +434,10 @@ test-power: $(ISO_IMAGE)
 	$(BOOT_TEST) --case shutdown --iso $(ISO_IMAGE)
 	$(BOOT_TEST) --case reboot --iso $(ISO_IMAGE)
 
+# Boot with ioapic=off lapictimer=off: type, sleep, read the uptime, power off.
+test-fallback: $(FALLBACK_ISO)
+	$(BOOT_TEST) --case fallback --iso $(FALLBACK_ISO)
+
 test-faults: $(SELFTEST_ISOS)
 	@failed=""; \
 	for case in $(SELFTEST_CASES); do \
@@ -487,6 +497,7 @@ help:
 	@echo "  run-gui        boot in QEMU with a display window"
 	@echo "  debug          boot in QEMU halted, waiting for GDB on :1234"
 	@echo "  test           boot in QEMU and verify the expected serial output"
+	@echo "  test-fallback  boot on the PICs and the PIT (ioapic=off lapictimer=off)"
 	@echo "  test-faults    boot with each deliberate CPU fault; verify the reports"
 	@echo "  unit-test      build and run host-side unit tests"
 	@echo "  check-format   verify clang-format compliance"

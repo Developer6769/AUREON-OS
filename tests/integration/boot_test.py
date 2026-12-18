@@ -209,7 +209,11 @@ POWER_EXIT_SECONDS = 10
 # Install: boot the ISO, format the disk and install on it, power off
 # ("install"); then boot the disk alone, without the ISO ("installed").
 # Both end turning the machine off.
-SESSION_CASES = ("install", "installed")
+# Fallback: the PICs and the PIT, as on a machine with no usable I/O APIC
+# or LAPIC timer: the keyboard must still type, and `sleep` must still wake.
+# Ends turning the machine off.
+FALLBACK_CMDLINE = "ioapic=off lapictimer=off"
+SESSION_CASES = ("install", "installed", "fallback")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -1574,18 +1578,25 @@ INSTALLED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}checkfs"), lit("checking /disk..."), lit("no problems found")]),
     SHUTDOWN_STEP,
 ]
+FALLBACK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("sleep 1") + ("ret",), [lit(f"{PROMPT}sleep 1")]),
+    (keys_for("uptime") + ("ret",), [
+        lit(f"{PROMPT}uptime"), r"up [0-9]+\.[0-9]{2} s \([1-9][0-9]* timer ticks\)"]),
+    SHUTDOWN_STEP,
+]
 
 
 def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
     return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
-            "installed": INSTALLED_SESSION}.get(case, SHELL_SESSION)
+            "installed": INSTALLED_SESSION, "fallback": FALLBACK_SESSION}.get(case, SHELL_SESSION)
 
 
 def expected_lines(case: str) -> list[str]:
     """Patterns, in order, that the serial output must match for `case`."""
     name = read_define(VERSION_HEADER, "AUREON_NAME")
     version = read_define(VERSION_HEADER, "AUREON_VERSION_STRING")
-    cmdline = f"selftest={case}" if case in SELFTEST_CASES else ""
+    cmdline = (f"selftest={case}" if case in SELFTEST_CASES else
+               FALLBACK_CMDLINE if case == "fallback" else "")
     common = [
         lit(f"{name} {version}"),
         lit("[boot] Limine base revision 6 accepted"),
@@ -1688,6 +1699,11 @@ def expected_lines(case: str) -> list[str]:
         if case == "installed":
             # Booted from the disk: its filesystem is there from the start.
             lines.append(r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free')
+        if case == "fallback":
+            lines += [lit("[irq] ioapic=off: interrupts stay on the PICs"),
+                      r"\[lapic\] timer: [1-9][0-9]* kHz \(bus clock / 16\), measured over "
+                      r"100 ms of PIT ticks",
+                      lit("[lapic] lapictimer=off: the PIT keeps the tick")]
         lines += [lit("[boot] early initialization complete"),
                   lit("[shell] AUREON OS shell; type 'help' for commands")]
         for _keys, step_lines in session_for(case):
