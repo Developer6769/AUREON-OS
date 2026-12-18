@@ -110,13 +110,21 @@ static bool arp_lookup(net_ip ip, uint8_t mac[6])
     return false;
 }
 
-static void arp_remember(net_ip ip, const uint8_t mac[6])
+/* RFC 826's rule: an address already known is updated from any ARP
+ * packet, but a new one is added only from a packet addressed to us (a
+ * request for our address, or the reply to ours). Otherwise any host could
+ * flood the cache with made-up addresses until the gateway's entry is
+ * pushed out, then answer for the gateway. */
+static void arp_remember(net_ip ip, const uint8_t mac[6], bool for_us)
 {
     for (unsigned int i = 0; i < ARP_ENTRIES; i++) {
         if (arp_cache[i].ip == ip) {
             copy_mac(arp_cache[i].mac, mac);
             return;
         }
+    }
+    if (!for_us) {
+        return;
     }
     arp_cache[arp_next].ip = ip;
     copy_mac(arp_cache[arp_next].mac, mac);
@@ -210,11 +218,14 @@ static void handle_arp(const struct net_eth *eth)
     if (!net_arp_parse(eth->payload, eth->payload_size, &arp)) {
         return;
     }
-    if (arp.sender_ip != 0) {
-        arp_remember(arp.sender_ip, arp.sender_mac);
+    const bool for_us = config.address != 0 && arp.target_ip == config.address;
+    /* Never believe a claim to our own address, to the broadcast address,
+     * or from a multicast or broadcast MAC (its low first bit set). */
+    if (arp.sender_ip != 0 && arp.sender_ip != config.address && arp.sender_ip != 0xffffffffu &&
+        (arp.sender_mac[0] & 1) == 0) {
+        arp_remember(arp.sender_ip, arp.sender_mac, for_us);
     }
-    if (arp.operation == NET_ARP_REQUEST && arp.target_ip == config.address &&
-        config.address != 0) {
+    if (arp.operation == NET_ARP_REQUEST && for_us) {
         send_arp(NET_ARP_REPLY, arp.sender_mac, arp.sender_mac, arp.sender_ip);
     }
 }
@@ -231,6 +242,13 @@ static void handle_icmp(const struct net_eth *eth, const struct net_ip_packet *i
             ping_state.arrived = true;
             ping_state.ttl = ip->ttl;
         }
+        return;
+    }
+    /* Only a ping to our own address is answered: one to the broadcast
+     * address would make every host answer at once, and can be sent with a
+     * forged source to flood it. */
+    if (config.address == 0 || ip->destination != config.address || ip->source == 0 ||
+        ip->source == 0xffffffffu) {
         return;
     }
     /* Someone pings us: answer with the same data, to where it came from. */
