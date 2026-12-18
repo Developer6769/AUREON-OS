@@ -709,6 +709,9 @@ __attribute__((noreturn)) void kmain(void);
 
 __attribute__((noreturn)) void kmain(void)
 {
+    /* Before any protected function that will return: kmain never does. */
+    __stack_chk_guard = random_u64() & ~(uintptr_t)0xff;
+
     /*
      * Serial first: it needs nothing from the bootloader, so even a protocol
      * mismatch below can still be reported. If the UART is absent the write

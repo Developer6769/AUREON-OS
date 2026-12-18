@@ -223,7 +223,7 @@ builds the kernel and boots it in QEMU, typing a session of shell commands on
 its virtual keyboard and checking their output, both on serial and on
 screen (read back from a screenshot, title bar included). It types
 `shutdown` and `reboot` in two more boots and checks that QEMU exits. It
-also boots it twenty more
+also boots it twenty-one more
 times with `selftest=<case>` on the command line, which makes the kernel
 deliberately trigger a divide error, invalid opcode, general protection
 fault, page fault, double fault, a double free of a physical page, a write

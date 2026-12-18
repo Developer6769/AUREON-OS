@@ -171,6 +171,9 @@ SELFTEST_CASES: dict[str, list[str]] = {
         lit("[panic] KERNEL PANIC: mutex_unlock: not held by this thread"),
     ],
     "heap-bad-free": [lit("[panic] KERNEL PANIC: kfree: not a heap pointer")],
+    "stack-smash": [
+        lit("[panic] KERNEL PANIC: stack smashing detected (stack protector canary overwritten)"),
+    ],
     "heap-overflow": [lit("[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)")],
     "irq-unhandled": [
         rf"\[irq\] unexpected IRQ 0x03 \(vector 0x23\) at rip={HEX64}",

@@ -33,3 +33,15 @@ __attribute__((noreturn)) void panic(const char *reason)
 
     cpu_halt_forever();
 }
+
+/* The stack protector's canary (-mstack-protector-guard=global). Set from
+ * random_u64() at the top of kmain(); the low byte is kept zero so a string
+ * copy cannot write it back. */
+uintptr_t __stack_chk_guard = 0x595e9fbd94fda700ull;
+
+__attribute__((noreturn)) void __stack_chk_fail(void);
+
+__attribute__((noreturn)) void __stack_chk_fail(void)
+{
+    panic("stack smashing detected (stack protector canary overwritten)");
+}

@@ -123,6 +123,18 @@ static void trigger_smap(void)
                                 : "[selftest] smap: user page read gave a wrong value\n");
 }
 
+/* Write past a local array into the canary: the return must panic. The
+ * pointer goes through asm so the compiler cannot see the overflow. */
+__attribute__((noinline)) static void trigger_stack_smash(void)
+{
+    volatile char buffer[16];
+    volatile char *p = buffer;
+    __asm__ volatile("" : "+r"(p));
+    for (int i = 0; i < 32; i++) {
+        p[i] = 'A';
+    }
+}
+
 /* Push until the stack pointer reaches the unmapped guard page. The loop is
  * in assembly so the compiler cannot reason about it or remove it. */
 static void trigger_kernel_stack_overflow(void)
@@ -276,6 +288,7 @@ static const struct selftest_case cases[] = {
     {"mutex-not-owner", trigger_mutex_not_owner},
     {"smep", trigger_smep},
     {"smap", trigger_smap},
+    {"stack-smash", trigger_stack_smash},
 };
 
 void selftest_run_requested(const char *cmdline)
