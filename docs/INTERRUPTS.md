@@ -14,7 +14,8 @@ interrupts. This document covers what is implemented so far.
 | Local APIC in virtual wire mode | **Implemented and verified** |
 | IRQ dispatch, spurious IRQs, EOI | **Implemented and verified** |
 | I/O APIC: ISA IRQs routed from the MADT, PICs masked | **Implemented and verified** (boot test) |
-| LAPIC timer, MSI | Planned |
+| LAPIC timer on vector 0x30 (IRQ 16), the tick | **Implemented and verified** (boot test) |
+| MSI | Planned |
 
 ## The GDT
 
