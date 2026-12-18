@@ -16,6 +16,7 @@
 #include "drivers/storage/ahci.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
+#include "drivers/video/font.h"
 #include "drivers/video/framebuffer.h"
 #include "kernel/battery.h"
 #include "kernel/boot_files.h"
@@ -3860,6 +3861,147 @@ void shell_execute(char *line)
 
 static void run_expanded(size_t argc, char **argv);
 
+/* ---- Not in help ---------------------------------------------------------- */
+
+/* "cis moll": the text half as large again, or back to normal. */
+static void toggle_big_text(void)
+{
+    const bool big = fb_console_scale() == FB_CONSOLE_SCALE;
+    if (!fb_console_set_scale(big ? FB_CONSOLE_SCALE + 1 : FB_CONSOLE_SCALE)) {
+        console_write("cis moll: no room for bigger text\n");
+        return;
+    }
+    console_write(big ? "cis moll: big text (type cis moll again for normal)\n"
+                      : "cis moll: normal text\n");
+}
+
+/* "limoncho": a picture, until a key is pressed. 32x32, one letter a pixel. */
+/* clang-format off */
+static const char *const LIMONCHO[32] = {
+    "................................",
+    ".........kkkkkkkkkk.............",
+    "........khhhhhhhhhhk............",
+    ".......khhhhhhhhhhhhk...........",
+    ".......khsssssssssshk...........",
+    ".......ksswwsssswwssk...........",
+    ".......ksswksssswkssk...........",
+    ".......kSssssSSssssSk...........",
+    ".......kSsrrrrrrrrsSk...........",
+    ".......kSSsrrrrrrsSSk...........",
+    "........kSSssssssSSk............",
+    ".........kkSSSSSSkk.............",
+    "......kkkkkkkkkkkkkkkk..........",
+    ".....kttttttttttttttttk.........",
+    "....kttttttttttttttttttk.GGGGGG.",
+    "...kttttttttttttttttttkssgggggg.",
+    "...kttttttttttttttttttkssGG.....",
+    "...kttttttttttttttttttk..GG.....",
+    "...kTTTTTTTTTTTTTTTTTTk.........",
+    "...kTTTTTTTTTTTTTTTTTTk.........",
+    "....kTTTTTTTTTTTTTTTTk..........",
+    ".....kppppppppppppppk...........",
+    ".....kppppppkkppppppk...........",
+    ".....kpppppk..kpppppk...........",
+    ".....kpppppk..kpppppk...........",
+    "....kbbbbbbk..kbbbbbbk..........",
+    "....kkkkkkkk..kkkkkkkk..........",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+};
+/* clang-format on */
+
+static uint32_t limoncho_color(char c)
+{
+    switch (c) {
+    case 'k':
+        return framebuffer_color(0x10, 0x10, 0x14); /* outline */
+    case 'h':
+        return framebuffer_color(0x3b, 0x2a, 0x1a); /* hair */
+    case 's':
+        return framebuffer_color(0xf1, 0xc2, 0x7d); /* skin */
+    case 'S':
+        return framebuffer_color(0xd9, 0xa0, 0x66);
+    case 'w':
+        return framebuffer_color(0xff, 0xff, 0xff); /* eyes */
+    case 'r':
+        return framebuffer_color(0xc0, 0x39, 0x2b); /* smile */
+    case 't':
+        return framebuffer_color(0xf5, 0xd3, 0x3a); /* a lemon-yellow shirt */
+    case 'T':
+        return framebuffer_color(0xd4, 0xb0, 0x20);
+    case 'p':
+        return framebuffer_color(0x2f, 0x4f, 0x8f); /* trousers */
+    case 'b':
+        return framebuffer_color(0x22, 0x22, 0x22); /* shoes */
+    case 'g':
+        return framebuffer_color(0x5a, 0x60, 0x6c); /* the pistol */
+    case 'G':
+        return framebuffer_color(0x2a, 0x2d, 0x33);
+    default:
+        return framebuffer_color(0x14, 0x18, 0x22); /* the console's background */
+    }
+}
+
+/* Text in the console's font, each font pixel `scale` pixels square. */
+static void limoncho_text(uint32_t x, uint32_t y, const char *text, uint32_t scale, uint32_t color)
+{
+    for (; *text != '\0'; text++, x += (FONT_GLYPH_WIDTH + 1) * scale) {
+        for (unsigned int row = 0; row < FONT_GLYPH_HEIGHT; row++) {
+            const uint8_t bits = font_glyph_row(*text, row);
+            for (unsigned int column = 0; column < FONT_GLYPH_WIDTH; column++) {
+                if (bits & (1u << (FONT_GLYPH_WIDTH - 1 - column))) {
+                    framebuffer_fill_rect(x + column * scale, y + row * scale, scale, scale, color);
+                }
+            }
+        }
+    }
+}
+
+static void show_limoncho(void)
+{
+    const struct framebuffer_info *fb = framebuffer_get();
+    if (fb == NULL || !fb_console_ready() || fb->width < 420 || fb->height < 520) {
+        console_write("limoncho: the screen is too small\n");
+        return;
+    }
+    fb_console_set_hidden(true); /* the console keeps its text meanwhile */
+    framebuffer_fill_rect(0, 0, fb->width, fb->height, limoncho_color('.'));
+    const uint32_t pixel = 12;
+    const uint32_t left = (fb->width - 32 * pixel) / 2;
+    const uint32_t top = (fb->height - 32 * pixel - 90) / 2;
+    for (uint32_t y = 0; y < 32; y++) {
+        for (uint32_t x = 0; x < 32; x++) {
+            framebuffer_fill_rect(left + x * pixel, top + y * pixel, pixel, pixel,
+                                  limoncho_color(LIMONCHO[y][x]));
+        }
+    }
+    const char *name = "LIMONCHO";
+    const uint32_t name_x = (fb->width - 8 * (FONT_GLYPH_WIDTH + 1) * 6) / 2;
+    limoncho_text(name_x, top + 32 * pixel - 40, name, 6, framebuffer_color(0xf5, 0xd3, 0x3a));
+    const char *hint = "press any key";
+    limoncho_text((fb->width - 13 * (FONT_GLYPH_WIDTH + 1) * 2) / 2, top + 32 * pixel + 40, hint, 2,
+                  framebuffer_color(0x80, 0x88, 0x98));
+    (void)wait_for_char();
+    fb_console_set_hidden(false);
+}
+
+/* Lines that run something not in help, or false. */
+static bool run_secret(size_t argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[0], "cis") == 0 && strcmp(argv[1], "moll") == 0) {
+        toggle_big_text();
+        return true;
+    }
+    if (argc == 1 && strcmp(argv[0], "limoncho") == 0) {
+        show_limoncho();
+        return true;
+    }
+    return false;
+}
+
 static void execute(char *typed)
 {
     /* Room for one argument more: a pipe's input file. */
@@ -3887,6 +4029,9 @@ static void execute(char *typed)
         console_write("error: ");
         console_write(args_result_name(result));
         console_putc('\n');
+        return;
+    }
+    if (run_secret(argc, argv)) {
         return;
     }
     /* calc's '*' multiplies. */
