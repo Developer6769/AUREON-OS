@@ -40,6 +40,8 @@
 #define SYS_READ     19 /* read(fd, buffer, size): bytes read, 0 at the end */
 #define SYS_WRITE_FD 20 /* write_fd(fd, data, size): added to the file's end */
 #define SYS_SEEK     21 /* seek(fd, offset): where the next read starts */
+#define SYS_CHDIR    22 /* chdir(path): the program's own working directory */
+#define SYS_GETCWD   23 /* getcwd(buffer, size): its length */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
