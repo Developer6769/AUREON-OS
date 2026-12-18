@@ -8,7 +8,8 @@ that later drives preemptive scheduling and timeouts.
 | PIT rate arithmetic (`drivers/timer/pit_divisor.h`) | **Implemented and unit-tested** |
 | PIT channel 0 at 100 Hz on IRQ 0 (`drivers/timer/pit.c`) | **Implemented and verified at boot** |
 | Sleeping, timeouts | Planned |
-| LAPIC timer, TSC calibration | Planned |
+| LAPIC timer, calibrated against the PIT, as the tick (`arch/x86_64/lapic.c`, `kernel/main.c`) | **Implemented and verified at boot** |
+| TSC calibration | Planned |
 
 ## The PIT
 
@@ -85,8 +86,11 @@ fault somewhere else than the case expects.
 
 - **The tick counter is all there is.** No sleeping, timeouts or wall-clock
   time yet.
-- **The PIT is slow to program and coarse.** The LAPIC timer, calibrated
-  against the PIT, is faster to use and per-CPU; it will replace the PIT for
-  scheduling.
+- **The PIT starts the clock, the LAPIC timer keeps it.** After ACPI, the
+  LAPIC timer is measured over 10 PIT ticks (divide by 16) and set,
+  periodic, to the same period as the PIT's tick (10000151 ns), on vector
+  0x30; then the PIT's IRQ 0 is masked. `pit_ticks()` stays the clock
+  everything reads. Measured over only 100 ms, the period can be off by a
+  few parts in 10^4; `lapictimer=off` on the command line keeps the PIT.
 - **The TSC bound in the self-test assumes the TSC runs.** It is only a
   safety net against a hang; the TSC rate is not measured.
