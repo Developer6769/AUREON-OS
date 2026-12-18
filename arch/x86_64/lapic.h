@@ -49,4 +49,8 @@ void lapic_mask_lint0(void);
  * PIT does not tick. The timer is left stopped and masked. */
 uint64_t lapic_timer_calibrate(unsigned int pit_ticks_to_wait);
 
+/* Interrupt on `vector` every `initial_count` counts (divided by 16, as
+ * lapic_timer_calibrate() measures them), for good. */
+void lapic_timer_start_periodic(uint8_t vector, uint32_t initial_count);
+
 #endif /* AUREON_ARCH_X86_64_LAPIC_H */
