@@ -8,6 +8,7 @@
 #include "arch/x86_64/ioapic.h"
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pic.h"
+#include "drivers/input/i8042.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "kernel/process.h"
@@ -68,9 +69,15 @@ bool irq_use_ioapic(const struct madt_info *madt)
     }
     lapic_mask_lint0();
     ioapic_in_use = true;
-    /* shortcut: an edge the PIC took just before the switch, and did not
-     * deliver, is lost; only the keyboard could lose one, before the shell
-     * reads it. Drain the i8042 here if that ever shows. */
+    /* A byte the i8042 raised its line for before the switch would keep
+     * the line high, and the I/O APIC, edge-triggered, would never see an
+     * edge again: read whatever is waiting now. */
+    static const unsigned int edge_devices[] = {I8042_KEYBOARD_IRQ, I8042_MOUSE_IRQ};
+    for (size_t i = 0; i < sizeof edge_devices / sizeof edge_devices[0]; i++) {
+        if (handlers[edge_devices[i]] != NULL) {
+            handlers[edge_devices[i]](NULL); /* they do not read the frame */
+        }
+    }
     cpu_interrupts_restore(enabled);
     return true;
 }
