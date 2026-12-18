@@ -35,6 +35,7 @@
 #define SYS_SEEK        21
 #define SYS_CHDIR       22
 #define SYS_GETCWD      23
+#define SYS_STAT        24
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
@@ -228,6 +229,16 @@ static inline long chdir(const char *path)
 static inline long getcwd(char *buffer, size_t size)
 {
     return syscall3(SYS_GETCWD, (long)buffer, (long)size, 0);
+}
+
+struct file_stat {
+    unsigned long size;
+    unsigned long directory; /* 1 for a directory */
+};
+
+static inline long stat(const char *path, struct file_stat *out)
+{
+    return syscall3(SYS_STAT, (long)path, (long)out, 0);
 }
 
 static inline const char *error_name(long error)
