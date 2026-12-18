@@ -39,6 +39,10 @@ its authors, and it should not be trusted with anything valuable.
   pages at all, except inside `kernel/usercopy.c`, which opens access with
   STAC for its checked copies and closes it with CLAC. A program can set
   RFLAGS.AC with POPF, so every interrupt entry clears it (`smap`).
+- **Stack protector:** the kernel is built with `-fstack-protector-strong`;
+  the canary is random from `kernel/random.c`, set first thing in `kmain`,
+  and an overwritten canary panics in `__stack_chk_fail` (`stack-smash`).
+  Programs are not built with it.
 - **Locking:** kernel structures shared between threads (the VFS tree, the
   network stack) are guarded by mutexes with owners; a thread that unlocks
   a mutex it does not hold panics (`mutex-not-owner`). The page and heap
@@ -150,8 +154,6 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
   read and write any file through system calls, including the disk.
 - **No address randomization:** the kernel and programs load at fixed
   addresses.
-- **No stack protector** in the kernel (`-fno-stack-protector`: there is
-  no `__stack_chk_fail` yet).
 - **No encryption:** no TLS; HTTP, DNS and DHCP are in clear text and DHCP
   and ARP answers can be forged by a host on the same network.
 - **Randomness without RDRAND** is not cryptographic.

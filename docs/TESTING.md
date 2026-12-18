@@ -192,6 +192,7 @@ Each image is booted with `boot_test.py --case <case>`.
 | `mutex-not-owner` | unlock a mutex that no thread holds | No exception; `[sched] mutex selftest in thread shell`, then `[panic] KERNEL PANIC: mutex_unlock: not held by this thread` |
 | `smep` | map a user page holding `ret` and call it from the kernel | `#PF Page Fault (vector 0x0e)`, error `0x11` (an instruction fetch from a present page), `cr2=0x400000`: SMEP is on |
 | `smap` | map a user page and read it from the kernel, outside `copy_from_user` | `#PF Page Fault (vector 0x0e)`, error `0x1` (a read of a present page), `cr2=0x400000`: SMAP is on |
+| `stack-smash` | write 32 bytes into a 16-byte local array, then return | `KERNEL PANIC: stack smashing detected (stack protector canary overwritten)`: the kernel's stack protector caught the overwritten canary |
 | `irq-unhandled` | `int $0x23`, the vector of IRQ 3, which has no handler | No exception; `[irq] unexpected IRQ 0x03 (vector 0x23) at rip=...`, then `[panic] KERNEL PANIC: unhandled IRQ` |
 | `fb-fault` | point the framebuffer at an unmapped address, then print | `#PF Page Fault (vector 0x0e)`, error `0x2`, raised while drawing; the report faults again while drawing, and the report of that fault goes to serial only (see [FRAMEBUFFER.md](FRAMEBUFFER.md)). The screen must show the log up to `[selftest] triggering fb-fault` and nothing after |
 

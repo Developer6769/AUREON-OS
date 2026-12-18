@@ -10,6 +10,8 @@
 #ifndef AUREON_KERNEL_PANIC_H
 #define AUREON_KERNEL_PANIC_H
 
+#include <stdint.h>
+
 /*
  * Print "KERNEL PANIC: <reason>" and halt this CPU forever with interrupts
  * disabled. A NULL reason is reported as "(no reason given)".
@@ -19,5 +21,8 @@
  * again, so a broken reporting path cannot recurse forever.
  */
 __attribute__((noreturn)) void panic(const char *reason);
+
+/* The stack protector's canary, defined in panic.c and set by kmain(). */
+extern uintptr_t __stack_chk_guard;
 
 #endif /* AUREON_KERNEL_PANIC_H */

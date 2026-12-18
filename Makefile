@@ -212,7 +212,9 @@ WARNINGS := \
 
 # Freestanding kernel code generation for x86_64:
 #   -ffreestanding / -fno-builtin  no hosted C library; don't assume libc semantics
-#   -fno-stack-protector           no __stack_chk_* runtime exists (yet)
+#   -fstack-protector-strong       canary in every frame with an array or a
+#   -mstack-protector-guard=global local whose address is taken; the guard is
+#                                  one global (no TLS), see kernel/panic.c
 #   -fno-PIC                       absolute addressing; kernel is not relocatable
 #   -mcmodel=kernel                code lives in the top 2 GiB (see linker script)
 #   -mno-red-zone                  interrupts would clobber the 128-byte red zone
@@ -224,7 +226,7 @@ KERNEL_CFLAGS := \
 	-std=c17 -O2 -g -pipe \
 	$(WARNINGS) \
 	-ffreestanding -fno-builtin \
-	-fno-stack-protector -fno-stack-check \
+	-fstack-protector-strong -mstack-protector-guard=global -fno-stack-check \
 	-fno-PIC -fno-pie \
 	-fno-common -fno-strict-aliasing \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -363,7 +365,7 @@ $(ISO_IMAGE): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
 SELFTEST_CASES := fault-de fault-ud fault-gp fault-pf fault-df pmm-double-free \
 	vmm-write-text vmm-exec-data kernel-stack-overflow ist-stack-overflow \
 	vmm-alloc-guard vmm-bad-free heap-double-free heap-bad-free heap-overflow \
-	irq-unhandled fb-fault mutex-not-owner smep smap
+	irq-unhandled fb-fault mutex-not-owner smep smap stack-smash
 SELFTEST_ISOS  := $(SELFTEST_CASES:%=$(SELFTEST_DIR)/%.iso)
 
 $(SELFTEST_DIR)/%.iso: $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
