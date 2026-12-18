@@ -1,0 +1,183 @@
+# Networking
+
+AUREON OS has a small IPv4 stack in the kernel: Ethernet, ARP, IPv4,
+ICMP echo, UDP and TCP, with a DHCP client, a DNS stub resolver and an
+HTTP/1.0 client and server built on them. It is tested under QEMU's
+user-mode network (`-netdev user`), with an Intel e1000e card and with
+virtio-net. It has not been tested on real network hardware.
+
+| Part | Where | Status |
+|---|---|---|
+| Card drivers | `drivers/net/e1000.c`, `drivers/net/virtio_net.c`, behind `drivers/net/nic.c` | e1000/e1000e and legacy virtio-net, polled |
+| Packet building and parsing | `lib/net.c` | Unit-tested (`tests/unit/test_net.c`) |
+| ARP, IPv4, ICMP, UDP | `kernel/net.c` | Implemented |
+| TCP | `kernel/tcp.c` | Implemented, simple (see limitations) |
+| DHCP | `lib/dhcp.c`, `net_dhcp()` | Unit-tested; run once at boot |
+| DNS | `lib/dns.c`, `net_lookup()` | Unit-tested; A records, following CNAMEs |
+| HTTP | `lib/http.c`; `wget` and `httpd` in `kernel/shell.c` | HTTP/1.0, no TLS |
+| Random identifiers | `kernel/random.c` | RDRAND where present, otherwise TSC timing |
+| IPv6, TLS, sockets for programs | | Not implemented |
+
+## Cards
+
+`nic_init()` takes the first supported card found by PCI enumeration:
+an Intel e1000 or e1000e, or a legacy (transitional) virtio-net device.
+`nic_send()` and `nic_receive()` hide the difference. Frames are at most
+`NIC_FRAME_MAX` (1514) bytes, without the CRC.
+
+Neither driver uses interrupts: the stack polls the receive ring whenever
+it waits for something (an ARP reply, a TCP acknowledgement, a datagram),
+and the desktop polls it now and then while its Network window is open.
+Otherwise nothing answers pings or SYNs until the next network command. A
+frame that arrives while nobody polls waits in
+the card's ring (e1000: 32 descriptors).
+
+Each driver checks the length the card reports against its buffer before
+copying a frame out, and drops frames the card marks bad.
+
+## Taking turns
+
+The whole stack (ARP cache, UDP slots, TCP connections, frame buffers) is
+guarded by one mutex, `stack_mutex` in `kernel/net.c`. Every public
+function takes it. While waiting, the stack gives it up between polls
+(`pause_briefly()`), so a long download does not stop other threads from
+using the network.
+
+## ARP
+
+The cache holds 16 entries (`ARP_ENTRIES`), replaced round-robin. Sending
+to an address on our subnet resolves that address; anything else goes to
+the gateway's MAC. An unknown address is asked for every 250 ms, for up to
+1 s (`ARP_TIMEOUT_MS`).
+
+The cache follows RFC 826's rule: an address already in it is updated
+from any ARP packet, but a new address is added only from a packet
+addressed to us (a request for our address, or the reply to our request).
+A claim to our own address or to the broadcast address, or from a
+broadcast or multicast MAC, is never stored. This keeps another host from
+filling the cache with made-up entries until the gateway's is pushed out.
+A host on the same network can still answer a request for the gateway
+before the gateway does: ARP has no authentication.
+
+## IPv4 and ICMP
+
+`net_ip_parse()` accepts only IPv4 with a valid header checksum, a header
+length of at least 20 bytes and a total length within the frame.
+Fragments are dropped: nothing is reassembled. Packets are kept if they
+are for our address, for the broadcast address, or (before DHCP has given
+us an address) for anyone.
+
+Echo requests to our own address are answered with the same data. Echo
+requests to the broadcast address are not answered, so a forged source
+cannot use this machine to flood a victim. `ping` sends echo requests and
+times the replies.
+
+## UDP
+
+There is no socket table: `net_udp_receive()` binds a port for as long as
+it waits (4 slots, `UDP_SLOTS`) and keeps one datagram per slot; others
+that arrive for the port meanwhile are dropped. A datagram's checksum is
+checked when the sender set one.
+
+## DHCP
+
+At boot, `net_dhcp()` broadcasts DISCOVER and REQUEST up to three times
+and takes the address, netmask, router and DNS server from the ACK. The
+transaction id is random (see below), and a reply must match it and our
+MAC. The lease is not renewed: the address is kept until the next boot.
+
+## DNS
+
+`net_lookup()` sends one A query to the configured server (or one named by
+the caller), twice at most, and waits 2 s for each. The answer must come
+from that server's address and port and carry the query's id, and the
+query id and local port (49152-65535) are each chosen at random, so a
+forged answer has to guess 32 bits. `lib/dns.c` follows CNAME records
+within the answer, bounds compression pointers, and checks every length
+against the message.
+
+## TCP
+
+`kernel/tcp.c` keeps up to 8 connections (`TCP_CONNECTIONS`), listeners
+included, each with a 64 KiB receive ring.
+
+- **Opening:** `tcp_connect()` sends SYN every second until the timeout,
+  from a random local port (40000-60999) not in use, with a random
+  initial sequence number.
+- **Listening:** `tcp_listen()` claims a port; a SYN for it takes a free
+  slot and is answered with SYN-ACK. A slot whose handshake has not
+  finished within 5 s is freed when a slot is next needed, and at most
+  half the slots may hold connections not yet taken by `tcp_accept()`.
+  Beyond that, a SYN is answered with RST. Without these limits, any host
+  could keep every slot half-open and stop outgoing connections.
+- **Sending:** `tcp_send()` sends one segment at a time (at most the
+  peer's MSS) and waits for it to be acknowledged, resending every
+  500 ms.
+- **Receiving:** only in-order data is kept; anything else is
+  acknowledged with what we expect next, and the peer resends it. The
+  advertised window is the free space in the ring.
+- **Resets:** a RST is believed only if its sequence number is exactly the
+  next one expected (or, while connecting, if it acknowledges our SYN).
+- **Closing:** `tcp_close()` sends FIN and waits up to 2 s for its
+  acknowledgement, then frees the slot. There is no TIME-WAIT state.
+
+## Random identifiers
+
+The numbers that other hosts must not guess (TCP initial sequence numbers
+and local ports, DNS ids and ports, DHCP transaction ids) come from
+`random_u32()` in `kernel/random.c`. Where the processor has RDRAND, every
+number mixes in its output. Without it, they come from the time-stamp
+counter, sampled at boot and at each call and stirred into a SplitMix64
+state: hard to predict from the network, but not cryptographic. The boot
+log says which is in use:
+
+```
+[random] RDRAND in use for network identifiers
+```
+
+## HTTP
+
+`wget url [file]` downloads over HTTP/1.0 (no HTTPS); redirects are
+not followed. `httpd [dir] [port]` serves files from a directory: only GET
+and HEAD, request heads up to 2048 bytes (413 beyond it), and paths are
+resolved and refused (403) if they lead outside the served directory.
+
+## Shell commands
+
+| Command | Does |
+|---|---|
+| `ifconfig` | The card, MAC, address, netmask, gateway and DNS server |
+| `ping host [count]` | ICMP echo, by address or name |
+| `host name [server]` | A DNS lookup |
+| `wget url [file]` | An HTTP download, to the screen or a file |
+| `nc host port [line ...]` | A TCP connection by hand |
+| `udp-send host port text ...` | Send a UDP datagram, show a reply |
+| `udp-listen port [seconds]` | Show the UDP datagrams to a port |
+| `httpd [dir] [port]` | A small file server |
+| `netstat` | Counters, TCP connections and the ARP cache |
+
+## Known limitations
+
+- **Slow TCP:** one segment in flight at a time, no congestion control, no
+  window scaling, no selective acknowledgement, no out-of-order buffering.
+- **No TIME-WAIT:** a closed connection's slot is reused at once.
+- **No IP fragment reassembly**, and no IP options are interpreted.
+- **No sockets for user programs:** only the kernel and the shell use the
+  network; programs have no network system calls.
+- **No IPv6, no TLS.**
+- **DHCP leases are not renewed.**
+- **One card**, polled, without interrupts: while no network code runs,
+  incoming frames wait in the card's ring and are not answered.
+- **Without RDRAND, identifiers are not cryptographically random.**
+
+## Testing
+
+`tests/unit/test_net.c`, `test_dhcp.c`, `test_dns.c` and `test_http.c`
+build and parse packets on the host, malformed ones included, under
+AddressSanitizer and UBSan. The boot test (`make test`, and
+`make test-virtio` for virtio-net) runs DHCP, `ping`, `host`, `wget`
+(checked by CRC-32), `nc`, a UDP exchange, `netstat` and `httpd` with a
+request from the host through a QEMU port forward. QEMU's user-mode
+network completes TCP handshakes itself and cannot deliver forged ARP or
+broadcast pings, so the SYN, ARP and broadcast protections above are not
+exercised by a test.
