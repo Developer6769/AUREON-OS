@@ -18,6 +18,7 @@
 /* Addresses of the per-vector entry stubs, defined in isr_stubs.asm. */
 extern const uint64_t isr_stub_table[IDT_STUB_COUNT];
 void isr_stub_128(void);
+void lapic_spurious_stub(void);
 
 _Static_assert(sizeof(struct idt_gate_descriptor) == 16, "an IDT gate is 16 bytes");
 
@@ -57,6 +58,11 @@ void idt_init(void)
     idt[IDT_SYSCALL_VECTOR] =
         idt_make_gate((uint64_t)(uintptr_t)isr_stub_128, GDT_KERNEL_CODE_SELECTOR,
                       IDT_GATE_IST_NONE, IDT_GATE_TYPE_INTERRUPT, IDT_GATE_DPL_USER);
+
+    /* The LAPIC's spurious vector: a bare IRETQ. */
+    idt[IDT_LAPIC_SPURIOUS_VECTOR] =
+        idt_make_gate((uint64_t)(uintptr_t)lapic_spurious_stub, GDT_KERNEL_CODE_SELECTOR,
+                      IDT_GATE_IST_NONE, IDT_GATE_TYPE_INTERRUPT, IDT_GATE_DPL_KERNEL);
 
     const struct cpu_descriptor_table_pointer pointer = {
         .limit = (uint16_t)(sizeof idt - 1),
