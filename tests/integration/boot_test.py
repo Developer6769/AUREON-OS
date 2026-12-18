@@ -827,6 +827,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("read_file into the kernel: refused"),
         lit("read_file into code: refused"),
         lit("read_file from an unmapped path: refused"),
+        lit("read_file of 16 bytes: 16, from the start"),
         lit("write_file from the kernel: refused"),
         lit("list into the kernel: refused"),
         lit("fault: every bad pointer was refused"),

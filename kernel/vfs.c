@@ -518,6 +518,66 @@ enum vfs_error vfs_read_all(const char *path, void **data, size_t *size)
     return unlock(VFS_OK);
 }
 
+enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t size, size_t *done)
+{
+    *done = 0;
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    uint8_t *out = buffer;
+    /* /proc and /dev files are made on each read, and small: read whole. */
+    if (in_proc(path) != NULL || in_dev(path) != NULL) {
+        void *data;
+        size_t length;
+        const enum vfs_error error = vfs_read_all(path, &data, &length);
+        if (error != VFS_OK) {
+            return error;
+        }
+        if (offset < length) {
+            const size_t n = length - offset < size ? (size_t)(length - offset) : size;
+            memcpy(out, (const uint8_t *)data + offset, n);
+            *done = n;
+        }
+        kfree(data);
+        return VFS_OK;
+    }
+    lock();
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL) {
+        struct fat_stat st;
+        enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
+        if (r != FAT_OK) {
+            return unlock(from_fat(r));
+        }
+        if (st.directory) {
+            return unlock(VFS_IS_DIRECTORY);
+        }
+        /* FAT sizes and offsets are 32-bit. */
+        if (offset >= st.size || size == 0) {
+            return unlock(VFS_OK);
+        }
+        const uint32_t n = size < st.size - offset ? (uint32_t)size : st.size - (uint32_t)offset;
+        uint32_t got;
+        r = fat_read(&disk_fs, disk_path, (uint32_t)offset, out, n, &got);
+        *done = got;
+        return unlock(from_fat(r));
+    }
+    enum ramfs_error e;
+    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+    if (node == NULL) {
+        return unlock(from_ramfs(e));
+    }
+    if (node->type != RAMFS_FILE) {
+        return unlock(VFS_IS_DIRECTORY);
+    }
+    if (offset < node->size) {
+        const size_t n = node->size - offset < size ? (size_t)(node->size - offset) : size;
+        memcpy(out, node->data + offset, n);
+        *done = n;
+    }
+    return unlock(VFS_OK);
+}
+
 enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append)
 {
     if (!memory_ready) {

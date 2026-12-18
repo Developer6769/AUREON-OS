@@ -29,11 +29,20 @@ static int bad_pointers(void)
     wrong += expect_refused("write past a mapped page", write(buffer, 1ul << 20));
     wrong += expect_refused("read_file into the kernel",
                             read_file("/bin/hello", (void *)KERNEL_ADDRESS, 64));
-    wrong += expect_refused("read_file into code", read_file("/bin/hello", (void *)&expect_refused, 64));
+    wrong +=
+        expect_refused("read_file into code", read_file("/bin/hello", (void *)&expect_refused, 64));
     wrong += expect_refused("read_file from an unmapped path", read_file(unmapped, buffer, 64));
+    /* Part of a file: exactly what was asked for, from its start. */
+    char head[16];
+    const long got = read_file("/bin/hello", head, sizeof head);
+    const int right = got == (long)sizeof head && head[0] == 0x7f && head[1] == 'E' &&
+                      head[2] == 'L' && head[3] == 'F';
+    print(right ? "read_file of 16 bytes: 16, from the start\n" : "read_file of 16 bytes: WRONG\n");
+    wrong += right ? 0 : 1;
     wrong += expect_refused("write_file from the kernel", write_file("/tmp/bad", kernel, 64));
     wrong += expect_refused("list into the kernel", list("/", (char *)KERNEL_ADDRESS, 64));
-    print(wrong == 0 ? "fault: every bad pointer was refused\n" : "fault: a bad pointer got through\n");
+    print(wrong == 0 ? "fault: every bad pointer was refused\n"
+                     : "fault: a bad pointer got through\n");
     return wrong == 0 ? 0 : 1;
 }
 

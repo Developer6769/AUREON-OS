@@ -20,12 +20,12 @@ Each is its own commit, with a test where the fault can be produced.
 | Any host could fill the ARP cache and push the gateway out; broadcast pings were answered | `kernel/net.c`: `handle_arp()`, `handle_icmp()` | RFC 826 cache rule; broadcast echo ignored |
 | TCP sent one segment per round trip | `kernel/tcp.c`: `tcp_send()` | Go-back-N within the peer's window, 8 segments at most |
 | A crash during a FAT write could leave entries pointing at freed or unwritten clusters | `lib/fat.c` | Ordered writes and the volume's clean bit; crash test at every write |
+| `read_file` loaded the whole file (up to 8 MiB) into the kernel heap however little was asked for, and could not read a file over 8 MiB at all (F1) | `kernel/syscall.c`: `sys_read_file()` | `vfs_read()` reads only what is asked, 16 KiB at a time |
 
 ## Open findings
 
 | # | Severity | Finding | Where |
 |---|---|---|---|
-| F1 | Medium | `read_file` loads the whole file into the kernel heap, whatever the program's buffer: asking for 16 bytes of a file makes the kernel allocate the whole file (up to `VFS_READ_MAX`, 8 MiB), and a file over 8 MiB cannot be read at all | `kernel/syscall.c`: `sys_read_file()` calls `vfs_read_all()` |
 | F2 | Medium | Programs have no working directory of their own: relative paths are resolved against the shell's, so a background program's paths change when the shell changes directory | `kernel/syscall.c`: `user_path()` uses `shell_cwd()` |
 | F3 | Medium | The network cards are polled: while nothing in the kernel waits on the network (and the desktop's Network window is closed), pings and connections go unanswered and frames pile up in the card's ring | `drivers/net/`, `kernel/net.c` |
 | F4 | Medium | Interrupts only through the legacy PICs; the MADT is not read, so there is no I/O APIC, MSI or APIC timer, and SMP cannot start | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
@@ -45,13 +45,10 @@ documented before the next starts.
 
 ### P0: correctness and security
 
-1. **Bounded file reads (F1).** A `vfs_read(path, offset, buffer, size)`
-   that reads only what is asked (FAT already reads at an offset), used by
-   `read_file`.
-2. **Kernel stack protector (F8).** `-fstack-protector-strong` with a
+1. **Kernel stack protector (F8).** `-fstack-protector-strong` with a
    `__stack_chk_fail` that panics, and a random guard from
    `kernel/random.c`; a fault test that smashes a stack.
-3. **Exit statuses kept per process (F5)**, as part of P1's process
+2. **Exit statuses kept per process (F5)**, as part of P1's process
    structure if that comes first.
 
 ### P1: foundations

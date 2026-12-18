@@ -77,22 +77,43 @@ static int64_t file_error(enum vfs_error error)
     return SYSCALL_ERROR_FILE - (int64_t)error;
 }
 
+/* Bytes read_file passes through the kernel at a time. */
+#define READ_CHUNK 16384u
+
+/* Only what the program asked for is read, a chunk at a time: never the
+ * whole file into the kernel heap. */
 static int64_t sys_read_file(uint64_t path_address, uint64_t buffer, uint64_t size)
 {
     char path[PATH_MAX_LENGTH + 1];
     if (!user_path(path_address, path) || !user_range(buffer, size, true)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    void *data;
-    size_t length;
-    const enum vfs_error error = vfs_read_all(path, &data, &length);
-    if (error != VFS_OK) {
-        return file_error(error);
+    uint8_t *chunk = kmalloc(READ_CHUNK);
+    if (chunk == NULL) {
+        return file_error(VFS_NO_MEMORY);
     }
-    const size_t n = length < size ? length : size;
-    const bool copied = copy_to_user(buffer, data, n);
-    kfree(data);
-    return copied ? (int64_t)n : SYSCALL_ERROR_BAD_ADDRESS;
+    uint64_t total = 0;
+    int64_t result = 0;
+    for (;;) {
+        const size_t want = size - total < READ_CHUNK ? (size_t)(size - total) : READ_CHUNK;
+        size_t got = 0;
+        const enum vfs_error error = vfs_read(path, total, chunk, want, &got);
+        if (error != VFS_OK) {
+            result = file_error(error);
+            break;
+        }
+        if (!copy_to_user(buffer + total, chunk, got)) {
+            result = SYSCALL_ERROR_BAD_ADDRESS;
+            break;
+        }
+        total += got;
+        if (got < want || total == size) {
+            result = (int64_t)total; /* the end of the file, or the buffer full */
+            break;
+        }
+    }
+    kfree(chunk);
+    return result;
 }
 
 static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t size, bool append)
