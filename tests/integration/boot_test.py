@@ -1097,7 +1097,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # The desktop: icons, chosen with the keyboard and the mouse.
     (keys_for("desktop") + ("ret",), [
         lit(f"{PROMPT}desktop"),
-        lit("[desktop] 10 icons: arrows move, Enter opens, Esc goes back to the shell"),
+        lit("[desktop] 14 icons: arrows move, Enter opens, Esc goes back to the shell"),
         lit("[desktop] mouse: click selects, double-click opens")]),
     ((DesktopCheck("Terminal - back to the AUREON shell  -  Enter: open  Esc: terminal"),
       "down", "ret"), [lit("[desktop] Files: /")]),
