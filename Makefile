@@ -129,6 +129,7 @@ KERNEL_SRCS := \
 	lib/glob.c \
 	lib/diff.c \
 	lib/calendar.c \
+	lib/weather.c \
 	lib/timezone.c \
 	lib/term_input.c \
 	lib/text_tools.c \
@@ -190,6 +191,7 @@ UNIT_TEST_LINK_test_expand := lib/expand.c
 UNIT_TEST_LINK_test_glob := lib/glob.c
 UNIT_TEST_LINK_test_diff := lib/diff.c lib/text_tools.c
 UNIT_TEST_LINK_test_calendar := lib/calendar.c
+UNIT_TEST_LINK_test_weather := lib/weather.c
 UNIT_TEST_LINK_test_timezone := lib/timezone.c lib/calendar.c
 UNIT_TEST_LINK_test_term_input := lib/term_input.c
 UNIT_TEST_LINK_test_text_tools := lib/text_tools.c
