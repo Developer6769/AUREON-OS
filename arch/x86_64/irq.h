@@ -18,7 +18,10 @@
 
 #include "arch/x86_64/interrupt_frame.h"
 
+#include <stdbool.h>
 #include <stdint.h>
+
+struct madt_info;
 
 typedef void (*irq_handler_fn)(struct interrupt_frame *frame);
 
@@ -32,5 +35,10 @@ void irq_dispatch(struct interrupt_frame *frame);
 
 /* Spurious interrupts on IRQ 7 and 15 ignored since boot. */
 uint64_t irq_spurious_count(void);
+
+/* Move every IRQ, registered or not yet, from the PICs to the I/O APICs in
+ * `madt`, and mask the PICs. False, with the PICs still in use, if there
+ * is no I/O APIC or one of the registered IRQs has no pin. */
+bool irq_use_ioapic(const struct madt_info *madt);
 
 #endif /* AUREON_ARCH_X86_64_IRQ_H */

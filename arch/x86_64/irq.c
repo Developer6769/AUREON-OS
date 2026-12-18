@@ -3,7 +3,10 @@
  */
 #include "arch/x86_64/irq.h"
 
+#include "arch/x86_64/cpu.h"
 #include "arch/x86_64/idt.h"
+#include "arch/x86_64/ioapic.h"
+#include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pic.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
@@ -18,6 +21,9 @@ _Static_assert(IDT_IRQ_BASE == PIC_MASTER_VECTOR, "the IRQ gates are where the P
 _Static_assert(IDT_IRQ_COUNT == PIC_IRQ_COUNT, "one gate per PIC line");
 
 static irq_handler_fn handlers[IDT_IRQ_COUNT];
+
+/* True once the I/O APIC delivers the IRQs: then they end at the LAPIC. */
+static bool ioapic_in_use;
 
 static volatile uint64_t spurious_count = 0;
 
@@ -35,7 +41,38 @@ void irq_register(unsigned int irq, irq_handler_fn handler)
         panic("irq_register: IRQ already has a handler");
     }
     handlers[irq] = handler;
-    pic_unmask(irq);
+    if (!ioapic_in_use) {
+        pic_unmask(irq);
+    } else if (!ioapic_unmask_irq(irq)) {
+        panic("irq_register: no I/O APIC pin for the IRQ");
+    }
+}
+
+bool irq_use_ioapic(const struct madt_info *madt)
+{
+    if (!ioapic_init(madt)) {
+        return false;
+    }
+    const bool enabled = cpu_interrupts_save();
+    for (unsigned int irq = 0; irq < IDT_IRQ_COUNT; irq++) {
+        if (handlers[irq] != NULL && !ioapic_unmask_irq(irq)) {
+            for (unsigned int i = 0; i < IDT_IRQ_COUNT; i++) {
+                ioapic_mask_irq(i);
+            }
+            cpu_interrupts_restore(enabled);
+            return false;
+        }
+    }
+    for (unsigned int irq = 0; irq < PIC_IRQ_COUNT; irq++) {
+        pic_mask(irq);
+    }
+    lapic_mask_lint0();
+    ioapic_in_use = true;
+    /* shortcut: an edge the PIC took just before the switch, and did not
+     * deliver, is lost; only the keyboard could lose one, before the shell
+     * reads it. Drain the i8042 here if that ever shows. */
+    cpu_interrupts_restore(enabled);
+    return true;
 }
 
 static void report_unexpected(const struct interrupt_frame *frame, unsigned int irq)
@@ -67,7 +104,11 @@ void irq_dispatch(struct interrupt_frame *frame)
         panic("unhandled IRQ");
     }
     handlers[irq](frame);
-    pic_end_of_interrupt(irq);
+    if (ioapic_in_use) {
+        lapic_end_of_interrupt();
+    } else {
+        pic_end_of_interrupt(irq);
+    }
     /* After the end of interrupt: another thread may run before this one
      * returns from the interrupt. */
     sched_irq_exit();
