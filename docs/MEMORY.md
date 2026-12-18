@@ -11,7 +11,7 @@ what is verified.
 | Page bitmap | **Implemented and unit-tested** |
 | Page allocator (`pmm_alloc_page` / `pmm_free_page`) | **Implemented and verified at boot** |
 | Reclaiming bootloader memory | **Implemented** (after the switch to the kernel's own page tables and stack) |
-| Multi-page (contiguous) allocations | Planned |
+| Multi-page (contiguous) allocations (`pmm_alloc_pages`) | **Implemented** |
 
 ## Where the information comes from
 
