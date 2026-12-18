@@ -360,6 +360,34 @@ static int64_t sys_seek(uint64_t fd, uint64_t offset)
     return (int64_t)offset;
 }
 
+static int64_t sys_chdir(uint64_t path_address)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    struct vfs_stat st;
+    const enum vfs_error error = vfs_stat(path, &st);
+    if (error != VFS_OK || !st.directory) {
+        return file_error(error != VFS_OK ? error : VFS_NOT_DIRECTORY);
+    }
+    return process_set_cwd(path) ? 0 : SYSCALL_ERROR_ARGUMENTS;
+}
+
+/* The working directory and its NUL into `buffer`; -3 if it does not fit. */
+static int64_t sys_getcwd(uint64_t buffer, uint64_t size)
+{
+    const char *cwd = process_cwd();
+    const size_t length = strlen(cwd);
+    if (size < length + 1) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    if (!user_range(buffer, length + 1, true) || !copy_to_user(buffer, cwd, length + 1)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    return (int64_t)length;
+}
+
 static int64_t sys_screen_size(void)
 {
     uint64_t columns = fb_console_columns(), rows = fb_console_rows();
@@ -448,6 +476,12 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_SEEK:
         result = sys_seek(frame->rdi, frame->rsi);
+        break;
+    case SYS_CHDIR:
+        result = sys_chdir(frame->rdi);
+        break;
+    case SYS_GETCWD:
+        result = sys_getcwd(frame->rdi, frame->rsi);
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;
