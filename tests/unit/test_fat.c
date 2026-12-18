@@ -20,6 +20,18 @@ static uint8_t *disk;
 static uint64_t disk_sectors = DISK_SECTORS;
 static bool fail_writes;
 
+/* For the crash tests: writes allowed before the disk "loses power"
+ * (negative: no limit), a count of writes, and an undo log of the sectors
+ * overwritten, so each trial can put the image back cheaply. */
+static long writes_left = -1;
+static size_t writes_done;
+struct undo {
+    uint64_t lba;
+    uint8_t data[FAT_SECTOR_SIZE];
+};
+static struct undo *undo_log;
+static size_t undo_count, undo_capacity;
+
 static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
 {
     (void)context;
@@ -33,11 +45,34 @@ static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
 static bool disk_write(void *context, uint64_t lba, uint32_t count, const void *buffer)
 {
     (void)context;
-    if (fail_writes || lba + count > disk_sectors) {
+    if (fail_writes || lba + count > disk_sectors || writes_left == 0) {
         return false;
+    }
+    if (writes_left > 0) {
+        writes_left--;
+    }
+    writes_done++;
+    for (uint32_t i = 0; i < count; i++) {
+        if (undo_count == undo_capacity) {
+            undo_capacity = undo_capacity == 0 ? 256 : undo_capacity * 2;
+            undo_log = realloc(undo_log, undo_capacity * sizeof *undo_log);
+        }
+        undo_log[undo_count].lba = lba + i;
+        memcpy(undo_log[undo_count].data, disk + (lba + i) * FAT_SECTOR_SIZE, FAT_SECTOR_SIZE);
+        undo_count++;
     }
     memcpy(disk + lba * FAT_SECTOR_SIZE, buffer, (size_t)count * FAT_SECTOR_SIZE);
     return true;
+}
+
+/* Put back every sector written since the log was last emptied. */
+static void undo_writes(void)
+{
+    while (undo_count > 0) {
+        undo_count--;
+        memcpy(disk + undo_log[undo_count].lba * FAT_SECTOR_SIZE, undo_log[undo_count].data,
+               FAT_SECTOR_SIZE);
+    }
 }
 
 static struct fat_device device(void)
@@ -591,6 +626,200 @@ static void test_corrupt_start_cluster(void)
     free(before);
 }
 
+/* ---- Crash safety --------------------------------------------------------
+ *
+ * Each operation is run again and again on the same image, with the disk
+ * failing every write from the Nth on, for each N up to the number the
+ * operation makes: a loss of power at every point. After each, a fresh
+ * mount must find a sound volume (no cross-links, no chains into free
+ * clusters), the files the operation did not touch unchanged, and the one
+ * it did touch either as it was or as it was meant to be. Lost clusters
+ * are allowed: checkfs reclaims them.
+ */
+
+static uint8_t old_data[1300], new_data[1700], appended[900];
+static int filler_files; /* d/f0.txt ... made by crash_setup() */
+
+enum crash_op {
+    OP_APPEND,
+    OP_REWRITE,
+    OP_REWRITE_BELOW, /* a file whose data lies below its directory */
+    OP_CREATE,
+    OP_MKDIR,
+    OP_REMOVE,
+    OP_GROW_DIRECTORY
+};
+static const char *const crash_op_names[] = {
+    "append", "rewrite",         "rewrite below its directory", "create", "mkdir",
+    "remove", "grow a directory"};
+
+static enum fat_result run_op(struct fat_fs *fs, enum crash_op op)
+{
+    switch (op) {
+    case OP_APPEND:
+        return fat_write(fs, "old.bin", appended, sizeof appended, true);
+    case OP_REWRITE:
+        return fat_write(fs, "old.bin", new_data, sizeof new_data, false);
+    case OP_REWRITE_BELOW:
+        return fat_write(fs, "hi/f.bin", new_data, sizeof new_data, false);
+    case OP_CREATE:
+        return fat_write(fs, "new.bin", new_data, sizeof new_data, false);
+    case OP_MKDIR:
+        return fat_mkdir(fs, "made");
+    case OP_REMOVE:
+        return fat_remove(fs, "old.bin");
+    case OP_GROW_DIRECTORY:
+        return fat_write(fs, "d/grow.bin", new_data, sizeof new_data, false);
+    }
+    return FAT_IO_ERROR;
+}
+
+/* Whether `path` holds exactly `size` bytes of `data`, or is absent when
+ * `data` is NULL. */
+static bool holds(struct fat_fs *fs, const char *path, const void *data, uint32_t size)
+{
+    struct fat_stat st;
+    const enum fat_result r = fat_stat(fs, path, &st);
+    if (data == NULL) {
+        return r == FAT_NOT_FOUND;
+    }
+    return r == FAT_OK && file_is(fs, path, data, size);
+}
+
+/* What a fresh mount must find after `op`, cut short or not. */
+static bool sound_after(struct fat_fs *fs, enum crash_op op)
+{
+    void *memory = malloc(fat_check_memory(fs));
+    struct fat_check report;
+    const bool checked = fat_check(fs, memory, false, &report, NULL, NULL) == FAT_OK;
+    free(memory);
+    if (!checked || report.cross_links != 0 || report.bad_chains != 0 || report.incomplete ||
+        !holds(fs, "keep.txt", "keep", 4) || !holds(fs, "d/x.txt", "x", 1)) {
+        return false;
+    }
+    if (op != OP_REWRITE_BELOW && !holds(fs, "hi/f.bin", old_data, sizeof old_data)) {
+        return false;
+    }
+    static uint8_t both[sizeof old_data + sizeof appended];
+    memcpy(both, old_data, sizeof old_data);
+    memcpy(both + sizeof old_data, appended, sizeof appended);
+    struct fat_stat st;
+    switch (op) {
+    case OP_APPEND:
+        return holds(fs, "old.bin", old_data, sizeof old_data) ||
+               holds(fs, "old.bin", both, sizeof both);
+    case OP_REWRITE:
+        return holds(fs, "old.bin", old_data, sizeof old_data) || holds(fs, "old.bin", "", 0) ||
+               holds(fs, "old.bin", new_data, sizeof new_data);
+    case OP_REWRITE_BELOW:
+        return holds(fs, "hi/f.bin", old_data, sizeof old_data) || holds(fs, "hi/f.bin", "", 0) ||
+               holds(fs, "hi/f.bin", new_data, sizeof new_data);
+    case OP_CREATE:
+        return holds(fs, "new.bin", NULL, 0) || holds(fs, "new.bin", "", 0) ||
+               holds(fs, "new.bin", new_data, sizeof new_data);
+    case OP_MKDIR:
+        return fat_stat(fs, "made", &st) == FAT_NOT_FOUND ||
+               (fat_stat(fs, "made", &st) == FAT_OK && st.directory && list(fs, "made").count == 0);
+    case OP_REMOVE:
+        return holds(fs, "old.bin", old_data, sizeof old_data) || holds(fs, "old.bin", NULL, 0);
+    case OP_GROW_DIRECTORY:
+        /* x.txt and every filler file still listed, whatever grow.bin is. */
+        return list(fs, "d").count >= filler_files + 1 &&
+               (holds(fs, "d/grow.bin", NULL, 0) || holds(fs, "d/grow.bin", "", 0) ||
+                holds(fs, "d/grow.bin", new_data, sizeof new_data));
+    }
+    return false;
+}
+
+/* The files every crash test starts from. "d" is filled so that one more
+ * entry needs a new cluster of directory entries. */
+static void crash_setup(struct fat_fs *fs)
+{
+    fill_pattern(old_data, sizeof old_data, 1);
+    fill_pattern(new_data, sizeof new_data, 2);
+    fill_pattern(appended, sizeof appended, 3);
+    /* hi/f.bin: in clusters below its directory's, as a file that takes
+     * space freed after its directory was made. On the disk, sectors are
+     * written back in order of address, so only here would writing the
+     * data before the entry go wrong. */
+    static uint8_t spacer[8192];
+    CHECK_EQ(fat_write(fs, "spacer.bin", spacer, sizeof spacer, false), FAT_OK);
+    CHECK_EQ(fat_mkdir(fs, "hi"), FAT_OK);
+    CHECK_EQ(fat_remove(fs, "spacer.bin"), FAT_OK);
+    struct fat_device d = device();
+    CHECK_EQ(fat_mount(fs, &d), FAT_OK); /* the next free cluster is searched from the start */
+    CHECK_EQ(fat_write(fs, "hi/f.bin", old_data, sizeof old_data, false), FAT_OK);
+    CHECK_EQ(fat_write(fs, "keep.txt", "keep", 4, false), FAT_OK);
+    CHECK_EQ(fat_write(fs, "old.bin", old_data, sizeof old_data, false), FAT_OK);
+    CHECK_EQ(fat_mkdir(fs, "d"), FAT_OK);
+    CHECK_EQ(fat_write(fs, "d/x.txt", "x", 1, false), FAT_OK);
+    const uint32_t per_cluster = fat_cluster_bytes(fs) / 32;
+    /* ".", "..", x.txt (2 entries: lowercase needs a long name), then 2
+     * entries a file, up to one short of full. */
+    filler_files = 0;
+    for (uint32_t used = 4; used + 2 <= per_cluster - 1; used += 2) {
+        char name[16];
+        snprintf(name, sizeof name, "d/f%d.txt", filler_files++);
+        CHECK_EQ(fat_write(fs, name, "f", 1, false), FAT_OK);
+    }
+}
+
+static void test_crash_safety(const char *what, int type)
+{
+    if (type == 32) {
+        memset(disk, 0, (size_t)DISK_SECTORS * FAT_SECTOR_SIZE);
+        disk_sectors = DISK_SECTORS;
+        struct fat_device d = device();
+        CHECK_EQ(fat_format(&d, "CRASH"), FAT_OK);
+    } else {
+        make_small_fat(type);
+    }
+    struct fat_device d = device();
+    struct fat_fs fs;
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    crash_setup(&fs);
+    undo_count = 0; /* the starting image: kept */
+    int failures = 0, trials = 0;
+    for (enum crash_op op = OP_APPEND; op <= OP_GROW_DIRECTORY; op++) {
+        /* Once in full, to count its writes. */
+        CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+        writes_done = 0;
+        CHECK_EQ(run_op(&fs, op), FAT_OK);
+        const size_t writes = writes_done;
+        CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+        CHECK_EQ(sound_after(&fs, op), true);
+        CHECK_EQ(fs.mounted_dirty, false); /* finished: marked clean again */
+        undo_writes();
+        for (size_t n = 0; n < writes; n++) {
+            CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+            writes_left = (long)n;
+            (void)run_op(&fs, op); /* fails at the cut */
+            writes_left = -1;
+            CHECK_EQ(fat_mount(&fs, &d), FAT_OK); /* the cache is lost */
+            trials++;
+            const bool sound = sound_after(&fs, op);
+            /* Any write at all marks the volume as in use (not FAT12),
+             * until the change is whole: its last writes set the clean
+             * bit in each FAT copy, the first copy (the one mount reads)
+             * first. */
+            const bool flagged =
+                type == 12 || n == 0 || n > writes - fs.fat_count || fs.mounted_dirty;
+            if (!sound || !flagged) {
+                if (failures++ < 5) {
+                    fprintf(stderr, "%s: %s cut after %zu of %zu writes: %s\n", what,
+                            crash_op_names[op], n, writes,
+                            !sound ? "volume unsound" : "not marked dirty");
+                }
+            }
+            undo_writes();
+        }
+    }
+    CHECK_EQ(failures, 0);
+    fprintf(stderr, "%s: %d crash points, %d unsound\n", what, trials, failures);
+    CHECK_EQ(trials > 30, true); /* the operations did write */
+    disk_sectors = DISK_SECTORS;
+}
+
 int main(void)
 {
     disk = calloc(DISK_SECTORS, FAT_SECTOR_SIZE);
@@ -604,6 +833,9 @@ int main(void)
         test_small_fat(16);
         test_check();
         test_corrupt_start_cluster();
+        test_crash_safety("FAT32", 32);
+        test_crash_safety("FAT16", 16);
+        test_crash_safety("FAT12", 12);
     }
     free(disk);
     UNIT_TEST_MAIN_END("fat");

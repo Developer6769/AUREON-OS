@@ -67,6 +67,10 @@ struct fat_fs {
     uint64_t data_start;   /* sector of cluster 2 */
     uint32_t cluster_count;
     uint32_t next_free; /* where the next search for a free cluster starts */
+    /* FAT16/32: the volume's "cleanly unmounted" bit was off at mount (a
+     * change was cut short, by a crash or loss of power). It stays off
+     * until fat_check() repairs the volume. Always false for FAT12. */
+    bool mounted_dirty;
     char label[12];
     /* The sector cache, and the sector the last load() or claim() gave. */
     struct fat_cached_sector {

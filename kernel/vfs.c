@@ -214,6 +214,10 @@ static void log_mount(void)
     format_dec_u64(number, sizeof number, free / 1024 / 1024);
     console_write(number);
     console_write(" MiB free\n");
+    if (disk_fs.mounted_dirty) {
+        console_write("[fs] " VFS_DISK_PATH ": not cleanly unmounted (a change was cut short); "
+                      "run checkfs -f\n");
+    }
 }
 
 enum vfs_error vfs_mount_disk(void)
