@@ -12,8 +12,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CELL_WIDTH  ((FONT_GLYPH_WIDTH + 1) * FB_CONSOLE_SCALE)
-#define CELL_HEIGHT ((FONT_GLYPH_HEIGHT + 2) * FB_CONSOLE_SCALE)
+/* The text's scale: FB_CONSOLE_SCALE, or larger after fb_console_set_scale().
+ * The title bar always uses FB_CONSOLE_SCALE, to fit its fixed height. */
+static uint32_t scale = FB_CONSOLE_SCALE;
+#define CELL_WIDTH_AT(s)  ((FONT_GLYPH_WIDTH + 1) * (s))
+#define CELL_HEIGHT_AT(s) ((FONT_GLYPH_HEIGHT + 2) * (s))
+#define CELL_WIDTH        CELL_WIDTH_AT(scale)
+#define CELL_HEIGHT       CELL_HEIGHT_AT(scale)
+#define TITLE_CELL_WIDTH  CELL_WIDTH_AT(FB_CONSOLE_SCALE)
+#define TITLE_CELL_HEIGHT CELL_HEIGHT_AT(FB_CONSOLE_SCALE)
 
 /* Where the text grid starts on screen: below the title bar, inside the
  * margins. */
@@ -42,12 +49,13 @@ static uint32_t cursor_x, cursor_y;
 
 /* One character cell at pixel (left, top): the glyph in `foreground` on
  * `fill`. */
-static void draw_glyph(uint32_t left, uint32_t top, char c, uint32_t foreground, uint32_t fill)
+static void draw_glyph(uint32_t left, uint32_t top, char c, uint32_t foreground, uint32_t fill,
+                       uint32_t s)
 {
     if (hidden) {
         return;
     }
-    framebuffer_fill_rect(left, top, CELL_WIDTH, CELL_HEIGHT, fill);
+    framebuffer_fill_rect(left, top, CELL_WIDTH_AT(s), CELL_HEIGHT_AT(s), fill);
     for (unsigned int row = 0; row < FONT_GLYPH_HEIGHT; row++) {
         const uint8_t bits = font_glyph_row(c, row);
         if (bits == 0) {
@@ -55,9 +63,7 @@ static void draw_glyph(uint32_t left, uint32_t top, char c, uint32_t foreground,
         }
         for (unsigned int column = 0; column < FONT_GLYPH_WIDTH; column++) {
             if (bits & (1u << (FONT_GLYPH_WIDTH - 1 - column))) {
-                framebuffer_fill_rect(left + column * FB_CONSOLE_SCALE,
-                                      top + (row + 1) * FB_CONSOLE_SCALE, FB_CONSOLE_SCALE,
-                                      FB_CONSOLE_SCALE, foreground);
+                framebuffer_fill_rect(left + column * s, top + (row + 1) * s, s, s, foreground);
             }
         }
     }
@@ -68,7 +74,8 @@ static void draw_cell(void *context, uint32_t x, uint32_t y, char c, uint8_t att
     (void)context;
     const uint32_t foreground =
         palette[attribute < FB_CONSOLE_COLOR_COUNT ? attribute : FB_CONSOLE_NORMAL];
-    draw_glyph(ORIGIN_X + x * CELL_WIDTH, ORIGIN_Y + y * CELL_HEIGHT, c, foreground, background);
+    draw_glyph(ORIGIN_X + x * CELL_WIDTH, ORIGIN_Y + y * CELL_HEIGHT, c, foreground, background,
+               scale);
 }
 
 /* The title bar: its background, the accent line, the left text from the
@@ -83,11 +90,12 @@ static void draw_title(void)
                           title_background);
     framebuffer_fill_rect(0, FB_CONSOLE_TITLE_HEIGHT - ACCENT_HEIGHT, screen_width, ACCENT_HEIGHT,
                           title_accent);
-    const uint32_t top = (FB_CONSOLE_TITLE_HEIGHT - ACCENT_HEIGHT - CELL_HEIGHT) / 2;
-    const uint32_t cells = (screen_width - 2 * FB_CONSOLE_MARGIN) / CELL_WIDTH;
+    const uint32_t top = (FB_CONSOLE_TITLE_HEIGHT - ACCENT_HEIGHT - TITLE_CELL_HEIGHT) / 2;
+    const uint32_t cells = (screen_width - 2 * FB_CONSOLE_MARGIN) / TITLE_CELL_WIDTH;
     uint32_t x = 0;
     for (const char *p = title_left; *p != '\0' && x < cells; p++, x++) {
-        draw_glyph(ORIGIN_X + x * CELL_WIDTH, top, *p, title_text, title_background);
+        draw_glyph(ORIGIN_X + x * TITLE_CELL_WIDTH, top, *p, title_text, title_background,
+                   FB_CONSOLE_SCALE);
     }
     uint32_t length = 0;
     while (title_right[length] != '\0') {
@@ -95,8 +103,8 @@ static void draw_title(void)
     }
     if (length <= cells) {
         for (uint32_t i = 0; i < length; i++) {
-            draw_glyph(ORIGIN_X + (cells - length + i) * CELL_WIDTH, top, title_right[i],
-                       title_clock, title_background);
+            draw_glyph(ORIGIN_X + (cells - length + i) * TITLE_CELL_WIDTH, top, title_right[i],
+                       title_clock, title_background, FB_CONSOLE_SCALE);
         }
     }
 }
@@ -121,8 +129,8 @@ static void draw_cursor_bar(uint32_t x, uint32_t y, uint32_t color)
         return;
     }
     framebuffer_fill_rect(ORIGIN_X + x * CELL_WIDTH,
-                          ORIGIN_Y + y * CELL_HEIGHT + CELL_HEIGHT - FB_CONSOLE_SCALE,
-                          CELL_WIDTH - FB_CONSOLE_SCALE, FB_CONSOLE_SCALE, color);
+                          ORIGIN_Y + y * CELL_HEIGHT + CELL_HEIGHT - scale, CELL_WIDTH - scale,
+                          scale, color);
 }
 
 /* Move the cursor bar to the grid's cursor. While a wrap is pending the
@@ -366,4 +374,65 @@ uint32_t fb_console_origin_x(void)
 uint32_t fb_console_origin_y(void)
 {
     return ORIGIN_Y;
+}
+
+bool fb_console_set_scale(uint32_t new_scale)
+{
+    if (!ready || new_scale == 0) {
+        return false;
+    }
+    if (new_scale == scale) {
+        return true;
+    }
+    const struct framebuffer_info *fb = framebuffer_get();
+    const uint32_t columns = (fb->width - 2 * FB_CONSOLE_MARGIN) / CELL_WIDTH_AT(new_scale);
+    const uint32_t rows = (fb->height - ORIGIN_Y - FB_CONSOLE_MARGIN) / CELL_HEIGHT_AT(new_scale);
+    if (columns < 20 || rows < 5) {
+        return false; /* too little room for a shell */
+    }
+    char *cells = kmalloc((size_t)columns * rows);
+    uint8_t *attributes = kmalloc((size_t)columns * rows);
+    char *back_cells = kmalloc((size_t)columns * FB_CONSOLE_SCROLLBACK_ROWS);
+    uint8_t *back_attributes = kmalloc((size_t)columns * FB_CONSOLE_SCROLLBACK_ROWS);
+    if (cells == NULL || attributes == NULL) {
+        kfree(cells);
+        kfree(attributes);
+        kfree(back_cells);
+        kfree(back_attributes);
+        return false;
+    }
+    if (depth >= 2) {
+        ready = false;
+        return false;
+    }
+    depth++;
+    kfree(grid.cells);
+    kfree(grid.attributes);
+    kfree(grid.scrollback_cells);
+    kfree(grid.scrollback_attributes);
+    const uint8_t attribute = grid.attribute;
+    scale = new_scale;
+    /* A fresh grid, empty: the old text does not fit the new cells. */
+    text_grid_init(&grid, cells, attributes, columns, rows, draw_cell, redraw_all, NULL);
+    if (back_cells != NULL && back_attributes != NULL) {
+        text_grid_set_scrollback(&grid, back_cells, back_attributes, FB_CONSOLE_SCROLLBACK_ROWS);
+    } else {
+        kfree(back_cells);
+        kfree(back_attributes);
+    }
+    text_grid_set_attribute(&grid, attribute);
+    if (!hidden) {
+        framebuffer_fill_rect(0, 0, fb->width, fb->height, background);
+        draw_title();
+        redraw_all(NULL);
+    }
+    cursor_shown = false;
+    update_cursor();
+    depth--;
+    return true;
+}
+
+uint32_t fb_console_scale(void)
+{
+    return ready ? scale : 0;
 }
