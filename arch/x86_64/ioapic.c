@@ -17,6 +17,7 @@
 #define REG_VERSION     0x01 /* bits 16-23: the last redirection entry */
 #define REG_REDIRECTION 0x10 /* entry n: registers 0x10 + 2n (low), + 1 (high) */
 #define MAX_PINS        120  /* entries whose registers an 8-bit index reaches */
+#define ISA_IRQS        16
 
 #define ENTRY_MASKED     (1u << 16)
 #define ENTRY_LEVEL      (1u << 15)
@@ -92,7 +93,7 @@ static const struct ioapic *serving(uint32_t gsi, uint32_t *pin)
 
 bool ioapic_unmask_irq(unsigned int irq)
 {
-    if (madt == NULL || irq >= IDT_IRQ_COUNT) {
+    if (madt == NULL || irq >= ISA_IRQS) {
         return false;
     }
     uint16_t flags;
@@ -119,7 +120,7 @@ bool ioapic_unmask_irq(unsigned int irq)
 
 void ioapic_mask_irq(unsigned int irq)
 {
-    if (madt == NULL || irq >= IDT_IRQ_COUNT) {
+    if (madt == NULL || irq >= ISA_IRQS) {
         return;
     }
     uint16_t flags;

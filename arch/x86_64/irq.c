@@ -19,7 +19,7 @@
 #include <stdint.h>
 
 _Static_assert(IDT_IRQ_BASE == PIC_MASTER_VECTOR, "the IRQ gates are where the PIC delivers");
-_Static_assert(IDT_IRQ_COUNT == PIC_IRQ_COUNT, "one gate per PIC line");
+_Static_assert(IDT_IRQ_LAPIC_TIMER == PIC_IRQ_COUNT, "the ISA IRQs, then the LAPIC's");
 
 static irq_handler_fn handlers[IDT_IRQ_COUNT];
 
@@ -42,6 +42,9 @@ void irq_register(unsigned int irq, irq_handler_fn handler)
         panic("irq_register: IRQ already has a handler");
     }
     handlers[irq] = handler;
+    if (irq >= PIC_IRQ_COUNT) {
+        return; /* from the LAPIC: unmasked where it is started */
+    }
     if (!ioapic_in_use) {
         pic_unmask(irq);
     } else if (!ioapic_unmask_irq(irq)) {
@@ -55,9 +58,9 @@ bool irq_use_ioapic(const struct madt_info *madt)
         return false;
     }
     const bool enabled = cpu_interrupts_save();
-    for (unsigned int irq = 0; irq < IDT_IRQ_COUNT; irq++) {
+    for (unsigned int irq = 0; irq < PIC_IRQ_COUNT; irq++) {
         if (handlers[irq] != NULL && !ioapic_unmask_irq(irq)) {
-            for (unsigned int i = 0; i < IDT_IRQ_COUNT; i++) {
+            for (unsigned int i = 0; i < PIC_IRQ_COUNT; i++) {
                 ioapic_mask_irq(i);
             }
             cpu_interrupts_restore(enabled);
@@ -111,7 +114,7 @@ void irq_dispatch(struct interrupt_frame *frame)
         panic("unhandled IRQ");
     }
     handlers[irq](frame);
-    if (ioapic_in_use) {
+    if (ioapic_in_use || irq >= PIC_IRQ_COUNT) {
         lapic_end_of_interrupt();
     } else {
         pic_end_of_interrupt(irq);
