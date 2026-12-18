@@ -11,8 +11,9 @@
  * CPU fetch the vector from the PIC as if the LAPIC were not there, and
  * LINT1 delivers NMI. The LAPIC's own timer stays masked.
  *
- * Only xAPIC mode (registers in a 4 KiB MMIO page) is supported. The I/O
- * APIC and the LAPIC timer are left for later.
+ * Only xAPIC mode (registers in a 4 KiB MMIO page) is supported. Once the
+ * I/O APIC (ioapic.c) takes over, LINT0 is masked and interrupts end with
+ * lapic_end_of_interrupt(). The LAPIC timer is left for later.
  *
  * Reference: Intel SDM Vol. 3A, chapter 12 "Advanced Programmable Interrupt
  * Controller (APIC)".
@@ -32,5 +33,15 @@ void lapic_init(void);
 /* The physical and virtual address of the LAPIC registers (after init). */
 uint64_t lapic_physical_base(void);
 uint64_t lapic_virtual_base(void);
+
+/* This CPU's LAPIC id: where the I/O APIC sends its interrupts. */
+uint8_t lapic_id(void);
+
+/* End an interrupt the I/O APIC delivered (not one of the PIC's). */
+void lapic_end_of_interrupt(void);
+
+/* Leave virtual wire mode: the PIC's ExtINT on LINT0 no longer arrives.
+ * For when the I/O APIC delivers the interrupts instead. */
+void lapic_mask_lint0(void);
 
 #endif /* AUREON_ARCH_X86_64_LAPIC_H */

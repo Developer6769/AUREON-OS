@@ -17,7 +17,9 @@
 
 /* Register offsets in the MMIO page. Each register is 32 bits wide, at a
  * 16-byte-aligned offset. */
+#define LAPIC_REG_ID        0x020 /* bits 24-31: this LAPIC's id */
 #define LAPIC_REG_TPR       0x080 /* task priority */
+#define LAPIC_REG_EOI       0x0b0 /* end of interrupt: write 0 */
 #define LAPIC_REG_SPURIOUS  0x0f0 /* spurious vector, software enable */
 #define LAPIC_REG_LVT_TIMER 0x320
 #define LAPIC_REG_LVT_LINT0 0x350
@@ -85,4 +87,19 @@ uint64_t lapic_physical_base(void)
 uint64_t lapic_virtual_base(void)
 {
     return (uint64_t)(uintptr_t)registers;
+}
+
+uint8_t lapic_id(void)
+{
+    return (uint8_t)(read_register(LAPIC_REG_ID) >> 24);
+}
+
+void lapic_end_of_interrupt(void)
+{
+    write_register(LAPIC_REG_EOI, 0);
+}
+
+void lapic_mask_lint0(void)
+{
+    write_register(LAPIC_REG_LVT_LINT0, LVT_MASKED | LVT_DELIVERY_EXTINT);
 }
