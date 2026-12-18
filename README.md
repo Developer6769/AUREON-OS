@@ -313,6 +313,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 - [Timer](docs/TIMER.md)
 - [Keyboard](docs/KEYBOARD.md)
 - [PCI](docs/PCI.md)
+- [Networking](docs/NETWORKING.md)
 - [Shell](docs/SHELL.md)
 - [Framebuffer text output](docs/FRAMEBUFFER.md)
 - [Testing](docs/TESTING.md)
