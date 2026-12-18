@@ -19,10 +19,15 @@
 #include "kernel/battery.h"
 #include "kernel/console.h"
 #include "kernel/net.h"
+#include "kernel/tcp.h"
 #include "kernel/vfs.h"
+#include "lib/calendar.h"
+#include "lib/dns.h"
 #include "lib/format.h"
+#include "lib/http.h"
 #include "lib/key_codes.h"
 #include "lib/string.h"
+#include "lib/weather.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
 
@@ -365,16 +370,23 @@ static void round_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t radiu
     }
 }
 
-static void draw_char(int32_t x, int32_t y, char c, uint32_t color)
+/* A glyph with each of its pixels `scale` pixels square. */
+static void draw_char_scaled(int32_t x, int32_t y, char c, uint32_t color, int32_t scale)
 {
     for (unsigned int row = 0; row < FONT_GLYPH_HEIGHT; row++) {
         const uint8_t bits = font_glyph_row(c, row);
         for (unsigned int column = 0; column < FONT_GLYPH_WIDTH; column++) {
             if (bits & (1u << (FONT_GLYPH_WIDTH - 1 - column))) {
-                fill(x + (int32_t)column * 2, y + ((int32_t)row + 1) * 2, 2, 2, color);
+                fill(x + (int32_t)column * scale, y + ((int32_t)row + 1) * scale, scale, scale,
+                     color);
             }
         }
     }
+}
+
+static void draw_char(int32_t x, int32_t y, char c, uint32_t color)
+{
+    draw_char_scaled(x, y, c, color, 2);
 }
 
 /* Text from (x, y), at most `cells` characters; returns its width. */
@@ -754,6 +766,181 @@ static void draw_icons(void)
     }
 }
 
+static void select_icon(size_t i);
+
+/* ---- Widgets: the time and the weather, at the top right ---------------- */
+
+#define WIDGET_W     320
+#define CLOCK_H      124
+#define WEATHER_H    130
+#define WIDGET_GAP   16
+#define CLOCK_SCALE  6 /* the time's glyphs: 30x42 pixels */
+#define WEATHER_KEYS "W or click: update"
+
+static struct weather weather;
+static bool weather_known;
+static char weather_note[48] = "W or click: fetch from wttr.in";
+
+/* Where the widgets go; false if the screen is too narrow beside the icons. */
+static bool widget_left(int32_t *x)
+{
+    int32_t icons_right, y;
+    slot_position(ICON_COUNT - 1, &icons_right, &y);
+    *x = (int32_t)width - WIDGET_W - 24;
+    return *x >= icons_right + SLOT_W + 24;
+}
+
+static void widget_panel(int32_t x, int32_t y, int32_t h, const char *title)
+{
+    round_rect(x + 6, y + 8, WIDGET_W, h, 12, 0x000000, 90); /* shadow */
+    round_rect(x, y, WIDGET_W, h, 12, 0x161a2a, 200);
+    round_rect(x, y, WIDGET_W, 2, 1, 0x7ff0c0, 200);
+    draw_text(x + 16, y + 10, title, 0x8088a8, 20);
+}
+
+/* "2026-12-18 20:30:46" from the host: the time big, the date under it. */
+static void draw_clock_widget(int32_t x, int32_t y, const char *clock)
+{
+    widget_panel(x, y, CLOCK_H, "Time");
+    if (strlen(clock) < 19) {
+        draw_text(x + 16, y + 52, "the clock is not set", 0xe8ecf4, 24);
+        return;
+    }
+    const int32_t advance = (FONT_GLYPH_WIDTH + 1) * CLOCK_SCALE;
+    const int32_t time_x = x + (WIDGET_W - 8 * advance + CLOCK_SCALE) / 2;
+    for (int32_t i = 0; i < 8; i++) {
+        draw_char_scaled(time_x + i * advance, y + 26, clock[11 + i], 0xf2f4f8, CLOCK_SCALE);
+    }
+    const int year =
+        (clock[0] - '0') * 1000 + (clock[1] - '0') * 100 + (clock[2] - '0') * 10 + (clock[3] - '0');
+    const int month = (clock[5] - '0') * 10 + (clock[6] - '0');
+    const int day = (clock[8] - '0') * 10 + (clock[9] - '0');
+    static const char *const days[] = {"Sunday",   "Monday", "Tuesday", "Wednesday",
+                                       "Thursday", "Friday", "Saturday"};
+    char date[48];
+    size_t n = 0;
+    const char *parts[] = {days[calendar_weekday(year, month, day)],
+                           ", ",
+                           clock + 8,
+                           " ",
+                           calendar_month_name(month),
+                           " ",
+                           clock};
+    const size_t lengths[] = {SIZE_MAX, SIZE_MAX, 2, SIZE_MAX, SIZE_MAX, SIZE_MAX, 4};
+    for (size_t p = 0; p < sizeof parts / sizeof parts[0]; p++) {
+        for (size_t i = 0; parts[p][i] != '\0' && i < lengths[p] && n + 1 < sizeof date; i++) {
+            date[n++] = parts[p][i];
+        }
+    }
+    date[n] = '\0';
+    draw_text(x + (WIDGET_W - text_width(date)) / 2, y + 90, date, 0x7ff0c0, 26);
+}
+
+static void draw_weather_widget(int32_t x, int32_t y)
+{
+    widget_panel(x, y, WEATHER_H, "Weather");
+    if (weather_known) {
+        size_t town = 0; /* "Sofia, Sofia-Capital, BG": the town is enough */
+        while (weather.place[town] != '\0' && weather.place[town] != ',' && town < 24) {
+            town++;
+        }
+        draw_text(x + 16, y + 30, weather.place, 0xe8ecf4, town);
+        for (size_t i = 0; weather.temperature[i] != '\0' && i < 6; i++) {
+            draw_char_scaled(x + 16 + (int32_t)i * 24, y + 50, weather.temperature[i], 0xf2f4f8, 4);
+        }
+        draw_text(x + 170, y + 56, weather.conditions, 0xe8ecf4, 12);
+        draw_text(x + 170, y + 76, weather.humidity, 0x8088a8, 12);
+        draw_text(x + 170 + text_width(weather.humidity) + CELL_W, y + 76, "humid", 0x8088a8, 6);
+    }
+    draw_text(x + 16, y + WEATHER_H - 28, weather_note, 0x8088a8, 24);
+}
+
+static void draw_widgets(const char *clock)
+{
+    int32_t x;
+    if (!widget_left(&x)) {
+        return;
+    }
+    draw_clock_widget(x, BAR_HEIGHT + 24, clock);
+    draw_weather_widget(x, BAR_HEIGHT + 24 + CLOCK_H + WIDGET_GAP);
+}
+
+static bool on_weather_widget(int32_t px, int32_t py)
+{
+    int32_t x;
+    const int32_t y = BAR_HEIGHT + 24 + CLOCK_H + WIDGET_GAP;
+    return widget_left(&x) && px >= x && px < x + WIDGET_W && py >= y && py < y + WEATHER_H;
+}
+
+/* GET wttr.in's one line; NULL, with the reason, on failure. */
+static const char *fetch_weather(struct weather *out)
+{
+    net_ip ip;
+    if (net_lookup("wttr.in", 0, DNS_PORT, &ip) != NET_LOOKUP_FOUND) {
+        return "wttr.in not found";
+    }
+    const int connection = tcp_connect(ip, 80, 5000);
+    if (connection < 0) {
+        return "no connection to wttr.in";
+    }
+    struct http_url url = {"wttr.in", 80, WEATHER_PATH};
+    char request[256];
+    const size_t length = http_build_request(request, sizeof request, &url);
+    static char data[2048];
+    size_t size = 0;
+    struct http_response response = {0};
+    enum http_head head = HTTP_HEAD_INCOMPLETE;
+    if (tcp_send(connection, request, length, 5000) == TCP_OK) {
+        for (long n;
+             size < sizeof data - 1 &&
+             (n = tcp_receive(connection, data + size, sizeof data - 1 - size, 8000)) > 0;) {
+            size += (size_t)n;
+        }
+        head = http_parse_head(data, size, &response);
+    }
+    tcp_close(connection);
+    if (head != HTTP_HEAD_DONE || response.status != 200 || response.chunked) {
+        return "no answer from wttr.in";
+    }
+    size_t body = size - response.head_size;
+    if (response.content_length >= 0 && (size_t)response.content_length < body) {
+        body = (size_t)response.content_length;
+    }
+    return weather_parse(data + response.head_size, body, out) ? NULL : "wttr.in: no weather";
+}
+
+static void redraw(void);
+
+/* W, or a click on the widget: fetch the weather (a few seconds at most). */
+static void update_weather(void)
+{
+    set_status("Weather  -  ", "asking wttr.in");
+    redraw();
+    struct weather fresh;
+    const char *why = fetch_weather(&fresh);
+    char clock[48] = "";
+    host->clock(clock, sizeof clock);
+    size_t n = 0;
+    const char *note = why != NULL ? why : "updated ";
+    for (; note[n] != '\0' && n + 1 < sizeof weather_note; n++) {
+        weather_note[n] = note[n];
+    }
+    for (size_t i = 0; why == NULL && strlen(clock) >= 16 && i < 5; i++) {
+        weather_note[n++] = clock[11 + i];
+    }
+    weather_note[n] = '\0';
+    if (why == NULL) {
+        weather = fresh;
+        weather_known = true;
+    }
+    console_write(why == NULL ? "[desktop] weather updated\n" : "[desktop] weather: ");
+    if (why != NULL) {
+        console_write(why);
+        console_putc('\n');
+    }
+    select_icon(selected);
+}
+
 static void draw_window_frame(const char *title, int32_t *body_x, int32_t *body_y, int32_t *body_w)
 {
     int32_t x, y, w, h;
@@ -837,6 +1024,9 @@ static void redraw(void)
 {
     memcpy(back, wallpaper, (size_t)width * height * sizeof *back);
     draw_icons();
+    char clock[48] = "";
+    host->clock(clock, sizeof clock);
+    draw_widgets(clock);
     if (shown == FILES) {
         draw_files();
     } else if (shown == SYSTEM) {
@@ -1361,6 +1551,8 @@ static bool handle_key(char key)
         return open_icon();
     } else if (key == ESC) {
         return false;
+    } else if (key == 'w' || key == 'W') {
+        update_weather();
     }
     return true;
 }
@@ -1429,6 +1621,11 @@ static bool click(bool twice)
         }
         shown = LEAVE; /* a click outside closes the window */
         select_icon(selected);
+    }
+    if (on_weather_widget(pointer_x, pointer_y)) {
+        last_target = -1;
+        update_weather();
+        return true;
     }
     for (size_t i = 0; i < ICON_COUNT; i++) {
         int32_t x, y;
