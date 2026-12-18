@@ -540,6 +540,57 @@ static void test_check(void)
     CHECK_EQ(r.bad_chains + r.cross_links + r.lost_clusters + r.size_mismatches, 0u);
 }
 
+/* Point a.txt's directory entry at `cluster`, straight on the disk. */
+static void set_start_cluster(const struct fat_fs *fs, uint32_t cluster)
+{
+    uint8_t *root = disk + (size_t)fs->data_start * FAT_SECTOR_SIZE; /* cluster 2 */
+    uint8_t *entry = NULL;
+    for (size_t at = 0; at < fat_cluster_bytes(fs); at += 32) {
+        /* Its short entry: "A" and ".TXT", whatever tail the long name
+         * gave it, and not a long-name entry (attributes 0x0f). */
+        if (root[at] == 'A' && memcmp(root + at + 8, "TXT", 3) == 0 && root[at + 11] != 0x0f) {
+            entry = root + at;
+        }
+    }
+    CHECK_EQ(entry != NULL, true);
+    if (entry == NULL) {
+        return;
+    }
+    entry[20] = (uint8_t)(cluster >> 16);
+    entry[21] = (uint8_t)(cluster >> 24);
+    entry[26] = (uint8_t)cluster;
+    entry[27] = (uint8_t)(cluster >> 8);
+}
+
+/* A file whose entry names a cluster that cannot hold data (1 is
+ * reserved; the others lie past the last cluster): appending must report
+ * the disk as corrupt and write nothing at all, neither the data (which
+ * would land outside the volume's clusters) nor a FAT entry for that
+ * cluster (which would land outside the FAT). */
+static void test_corrupt_start_cluster(void)
+{
+    memset(disk, 0, (size_t)DISK_SECTORS * FAT_SECTOR_SIZE);
+    struct fat_device d = device();
+    CHECK_EQ(fat_format(&d, "CORRUPT"), FAT_OK);
+    struct fat_fs fs;
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    CHECK_EQ(fat_write(&fs, "a.txt", "aaa", 3, false), FAT_OK);
+    const size_t disk_bytes = (size_t)DISK_SECTORS * FAT_SECTOR_SIZE;
+    uint8_t *before = malloc(disk_bytes);
+    const uint32_t bad[] = {1, fs.cluster_count + 2, 0x0ffffff0u};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        set_start_cluster(&fs, bad[i]);
+        CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+        memcpy(before, disk, disk_bytes);
+        CHECK_EQ(fat_write(&fs, "a.txt", "xyz", 3, true), FAT_CORRUPT);
+        CHECK_EQ(memcmp(before, disk, disk_bytes), 0);
+        /* Replacing the file drops the bad chain and works. */
+        CHECK_EQ(fat_write(&fs, "a.txt", "new", 3, false), FAT_OK);
+        CHECK_EQ(file_is(&fs, "a.txt", "new", 3), true);
+    }
+    free(before);
+}
+
 int main(void)
 {
     disk = calloc(DISK_SECTORS, FAT_SECTOR_SIZE);
@@ -552,6 +603,7 @@ int main(void)
         test_small_fat(12);
         test_small_fat(16);
         test_check();
+        test_corrupt_start_cluster();
     }
     free(disk);
     UNIT_TEST_MAIN_END("fat");
