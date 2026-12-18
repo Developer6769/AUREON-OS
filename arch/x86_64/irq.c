@@ -52,6 +52,18 @@ void irq_register(unsigned int irq, irq_handler_fn handler)
     }
 }
 
+void irq_mask(unsigned int irq)
+{
+    if (irq >= PIC_IRQ_COUNT) {
+        return;
+    }
+    if (ioapic_in_use) {
+        ioapic_mask_irq(irq);
+    } else {
+        pic_mask(irq);
+    }
+}
+
 bool irq_use_ioapic(const struct madt_info *madt)
 {
     if (!ioapic_init(madt)) {
