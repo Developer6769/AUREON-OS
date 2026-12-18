@@ -3,6 +3,8 @@
  */
 #include "mm/pmm.h"
 
+#include "arch/x86_64/cpu.h"
+
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
@@ -175,15 +177,25 @@ void pmm_reclaim_bootloader_memory(const struct limine_memmap_response *map)
     }
 }
 
+/*
+ * The bitmap is shared by every thread, and callers such as the desktop
+ * allocate with interrupts on: each change runs with interrupts off, so a
+ * thread preempted in the middle of a search cannot be handed a page that
+ * another thread took meanwhile (one CPU; see docs/MEMORY.md).
+ */
 uint64_t pmm_alloc_page(void)
 {
+    const bool enabled = cpu_interrupts_save();
     const uint64_t page = page_bitmap_alloc(&bitmap);
+    cpu_interrupts_restore(enabled);
     return page == PAGE_BITMAP_NONE ? PMM_NO_PAGE : page * PMM_PAGE_SIZE;
 }
 
 uint64_t pmm_alloc_pages(uint64_t count)
 {
+    const bool enabled = cpu_interrupts_save();
     const uint64_t page = page_bitmap_alloc_range(&bitmap, count);
+    cpu_interrupts_restore(enabled);
     return page == PAGE_BITMAP_NONE ? PMM_NO_PAGE : page * PMM_PAGE_SIZE;
 }
 
@@ -192,8 +204,11 @@ void pmm_free_page(uint64_t physical_address)
     if (physical_address % PMM_PAGE_SIZE != 0) {
         panic("pmm_free_page: address is not page-aligned");
     }
-    if (physical_address == PMM_NO_PAGE ||
-        !page_bitmap_free(&bitmap, physical_address / PMM_PAGE_SIZE)) {
+    const bool enabled = cpu_interrupts_save();
+    const bool freed = physical_address != PMM_NO_PAGE &&
+                       page_bitmap_free(&bitmap, physical_address / PMM_PAGE_SIZE);
+    cpu_interrupts_restore(enabled);
+    if (!freed) {
         panic("pmm_free_page: page is not in use (double free or untracked page)");
     }
 }
