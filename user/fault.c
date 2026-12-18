@@ -2,7 +2,8 @@
  * user/fault.c - Misbehaves on purpose, to show the kernel survives: writes
  * to address 0, or with "kernel", reads kernel memory, or with "code",
  * writes over its own code. With "pointers" it hands the kernel bad
- * pointers instead, each of which the system call must refuse.
+ * pointers instead, each of which the system call must refuse; with
+ * "files", breaks each rule of open files once.
  */
 #include "aureon.h"
 
@@ -46,6 +47,47 @@ static int bad_pointers(void)
     return wrong == 0 ? 0 : 1;
 }
 
+/* Print whether `result` is the error `expected`. */
+static int expect_error(const char *what, long result, long expected)
+{
+    print(what);
+    print(result == expected ? ": refused\n" : ": WRONG\n");
+    return result == expected ? 0 : 1;
+}
+
+/* The rules of open files, each broken once. */
+static int bad_files(void)
+{
+    char small[2];
+    int wrong = 0;
+    wrong += expect_error("read from a closed descriptor", read(5, small, 1), ERR_BAD_FD);
+    wrong += expect_error("descriptor out of range", close(99), ERR_BAD_FD);
+    wrong += expect_error("open a directory", open("/bin", OPEN_READ), ERR_IS_DIR);
+    wrong += expect_error("open a missing file", open("/no/such", OPEN_READ), ERR_NOT_FOUND);
+    wrong += expect_error("open with a bad mode", open("/bin/hello", 7), ERR_ARGUMENTS);
+    const long out = open("/bin/hello", OPEN_APPEND); /* existing: left as it is */
+    wrong += expect_error("read from a file opened to write", read(out, small, 1), ERR_BAD_FD);
+    close(out);
+    wrong += expect_error("chdir to a file", chdir("/bin/hello"), ERR_NOT_DIR);
+    wrong += expect_error("getcwd into 1 byte", getcwd(small, 1), ERR_ARGUMENTS);
+    long last = 0;
+    for (int i = 0; i < 9 && last >= 0; i++) {
+        last = open("/bin/hello", OPEN_READ);
+    }
+    wrong += expect_error("a ninth open file", last, ERR_NO_FD);
+    for (long fd = 0; fd < 8; fd++) {
+        close(fd);
+    }
+    /* chdir is the program's own: a relative open follows it. */
+    char where[64];
+    const long length = chdir("/bin") == 0 ? getcwd(where, sizeof where) : -1;
+    const long hello = open("hello", OPEN_READ);
+    const int moved = length == 4 && hello >= 0;
+    print(moved ? "chdir /bin, then open hello: found\n" : "chdir /bin, then open hello: WRONG\n");
+    wrong += moved ? 0 : 1;
+    print(wrong == 0 ? "fault: every file rule held\n" : "fault: a file rule was broken\n");
+    return wrong == 0 ? 0 : 1;
+}
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "null";
@@ -65,6 +107,9 @@ int main(int argc, char **argv)
     print(")\n");
     if (what[0] == 'p') {
         return bad_pointers();
+    }
+    if (what[0] == 'f') {
+        return bad_files();
     }
     if (what[0] == 'k') {
         volatile const unsigned long *kernel = (const unsigned long *)0xffffffff80000000ul;
