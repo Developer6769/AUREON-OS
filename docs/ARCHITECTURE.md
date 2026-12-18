@@ -54,7 +54,7 @@ the gaps named), **Missing**.
 | Virtual memory | `mm/vmm.c`, `mm/page_table.c`, `mm/va_range.c` | Implemented: kernel W^X, NX, guarded stacks and allocations, MMIO area, per-program address spaces |
 | Kernel heap | `mm/heap.c`, `mm/kheap.c` | Implemented, with header checks and double-free detection |
 | CPU protections | `kernel/main.c` | SMEP and SMAP where the CPU has them |
-| Interrupt controllers | `arch/x86_64/pic.c`, `lapic.c`, `irq.c` | Partial: legacy 8259 PICs, the LAPIC only in virtual wire mode; no I/O APIC, no MSI, no APIC timer |
+| Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; no MSI, no APIC timer |
 | ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its CPUs, I/O APICs and IRQ overrides logged, not yet used |
 | Timer | `drivers/timer/pit.c` | Implemented: PIT at 100 Hz |
 | Scheduler and threads | `kernel/sched.c` | Implemented for one CPU: 16 threads, round robin, 50 ms slices, sleep, mutexes with owners, kill |
