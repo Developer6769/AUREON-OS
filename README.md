@@ -83,7 +83,7 @@ firmware and Limine into its own C kernel, which:
   the CPU's segment registers back, that it is in effect;
 - installs a TSS with dedicated stacks for the double fault, NMI and machine
   check handlers, and confirms that the CPU accepted it;
-- installs an IDT with handlers for all 32 CPU exceptions and 16 hardware
+- installs an IDT with handlers for all 32 CPU exceptions and 17 hardware
   interrupts, then tests the whole exception path with a breakpoint that
   must return with every register intact;
 - reports any other exception with its name, error code and full register
@@ -105,8 +105,10 @@ firmware and Limine into its own C kernel, which:
 - sets up a kernel heap (`kmalloc`/`kfree`) that catches double frees, bad
   pointers and overwritten block headers, and tests it;
 - moves the legacy PICs' interrupts off the exception vectors, puts the local
-  APIC in virtual wire mode, starts a 100 Hz timer and checks, with
-  interrupts enabled, that it ticks;
+  APIC in virtual wire mode, starts a 100 Hz PIT timer and checks, with
+  interrupts enabled, that it ticks; then, from the ACPI MADT, routes the
+  ISA interrupts through the I/O APIC with the PICs masked, and hands the
+  tick to the LAPIC timer, calibrated against the PIT;
 - runs kernel threads, each on a guarded stack, under a preemptive
   round-robin scheduler with a 50 ms time slice, and tests it at boot with
   two threads that sleep, get preempted and exit, and with a thread
@@ -117,8 +119,10 @@ firmware and Limine into its own C kernel, which:
   kernel through `int 0x80` system calls (`exit`, `write`, `read_key`,
   `poll_key`, `sleep`, `time`, `getpid`, `yield`, `read_file`,
   `write_file`, `append_file`, `list`, `clear`, `move_cursor`,
-  `screen_size`) whose pointers are checked; a fault in a program ends only
-  that program, and Ctrl+C or `kill` stops one (on its way back to user
+  `screen_size`, `spawn`, `wait`, and the file descriptor calls `open`,
+  `close`, `read`, `write_fd`, `seek`, plus `chdir`, `getcwd` and `stat`:
+  25 in all, see docs/SYSCALL_ABI.md) whose pointers are checked; a fault
+  in a program ends only that program, and Ctrl+C or `kill` stops one (on its way back to user
   mode, never in the middle of a system call). Type a program's name or path to run
   it, with `&` to run it in the background: the games `starfall` (steer
   your ship, catch the stars, dodge the rocks; the best score is kept) and
@@ -135,7 +139,7 @@ firmware and Limine into its own C kernel, which:
   window to browse and open files, System and Network windows, and a
   mouse pointer (PS/2 mouse on IRQ 12);
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 80 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 81 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
   `touch`, `cat`, `write`, `append`, `cp`, `mv`, `rm` over one tree: a
