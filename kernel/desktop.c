@@ -231,6 +231,78 @@ static const char *const ICON_POWER[16] = {
     ".....rrrrrr.....",
     "................",
 };
+static const char *const ICON_NOTES[16] = {
+    "................",
+    "..yyyyyyyyyyy...",
+    "..yyyyyyyyyyy...",
+    "..yynnnnnnnyy...",
+    "..yyyyyyyyyyy...",
+    "..yynnnnnnnyy...",
+    "..yyyyyyyyyyy...",
+    "..yynnnnnyyyy...",
+    "..yyyyyyyyyyy...",
+    "..yynnnnnnnyy...",
+    "..yyyyyyyyyyy...",
+    "..yyyyyyyyyoo...",
+    "..yyyyyyyyoo....",
+    "..yyyyyyyoo.....",
+    "................",
+    "................",
+};
+static const char *const ICON_TASKS[16] = {
+    "................",
+    ".dddddddddddddd.",
+    ".dkkkkkkkkkkkkd.",
+    ".dkkkkkkkkkklkd.",
+    ".dkkkkkkklkklkd.",
+    ".dkkkklkklkklkd.",
+    ".dkkkklkkGkkGkd.",
+    ".dklkkGkkGkkGkd.",
+    ".dkGkkGkkGkkGkd.",
+    ".dkkkkkkkkkkkkd.",
+    ".dddddddddddddd.",
+    "......dggd......",
+    ".....ddggdd.....",
+    "...gggggggggg...",
+    "...dddddddddd...",
+    "................",
+};
+static const char *const ICON_ABOUT[16] = {
+    "................",
+    ".....bbbbbb.....",
+    "...bbbbbbbbbb...",
+    "..bbbbbwwbbbbb..",
+    "..bbbbbwwbbbbb..",
+    ".bbbbbbbbbbbbbb.",
+    ".bbbbbwwwbbbbbb.",
+    ".bbbbbbwwbbbbbb.",
+    ".bbbbbbwwbbbbbb.",
+    ".bbbbbbwwbbbbbb.",
+    "..bbbbbwwbbbbb..",
+    "..bbbbwwwwbbbb..",
+    "...bbbbbbbbbb...",
+    ".....bbbbbb.....",
+    "................",
+    "................",
+};
+static const char *const ICON_RESTART[16] = {
+    "................",
+    ".....cccccc.....",
+    "...cccccccccc...",
+    "..ccc......ccc..",
+    ".ccc.....ccccccc",
+    ".cc.......ccccc.",
+    ".cc........ccc..",
+    ".cc.........c...",
+    ".cc.............",
+    ".cc..........cc.",
+    ".ccc........ccc.",
+    "..ccc......ccc..",
+    "...cccccccccc...",
+    ".....cccccc.....",
+    "................",
+    "................",
+};
 static const char *const ICON_FILE[16] = {
     "................",
     "...ddddddd......",
@@ -309,6 +381,10 @@ static const struct icon icons[] = {
      false},
     {"Worm", ICON_WORM, "Worm - steer the worm to the food", RUN, "worm", false},
     {"Life", ICON_LIFE, "Life - Conway's Game of Life", RUN, "life", false},
+    {"Notes", ICON_NOTES, "Notes - the notes in /home/notes.txt", RUN, "note", true},
+    {"Tasks", ICON_TASKS, "Tasks - threads and their CPU use, live (Q quits)", RUN, "top", false},
+    {"About", ICON_ABOUT, "About - this system at a glance", RUN, "neofetch", true},
+    {"Restart", ICON_RESTART, "Restart - restart the computer", RUN, "reboot", false},
     {"Shut down", ICON_POWER, "Shut down - turn the computer off", RUN, "shutdown", false},
 };
 #define ICON_COUNT (sizeof icons / sizeof icons[0])
@@ -868,6 +944,13 @@ static void draw_widgets(const char *clock)
     draw_weather_widget(x, BAR_HEIGHT + 24 + CLOCK_H + WIDGET_GAP);
 }
 
+static bool on_clock_widget(int32_t px, int32_t py)
+{
+    int32_t x;
+    const int32_t y = BAR_HEIGHT + 24;
+    return widget_left(&x) && px >= x && px < x + WIDGET_W && py >= y && py < y + CLOCK_H;
+}
+
 static bool on_weather_widget(int32_t px, int32_t py)
 {
     int32_t x;
@@ -944,13 +1027,6 @@ static void update_weather(void)
     }
     weather_note[n] = '\0';
     if (why == NULL) {
-static bool on_clock_widget(int32_t px, int32_t py)
-{
-    int32_t x;
-    const int32_t y = BAR_HEIGHT + 24;
-    return widget_left(&x) && px >= x && px < x + WIDGET_W && py >= y && py < y + CLOCK_H;
-}
-
         weather = fresh;
         weather_known = true;
     }
@@ -1648,6 +1724,11 @@ static bool click(bool twice)
         update_weather();
         return true;
     }
+    if (on_clock_widget(pointer_x, pointer_y)) {
+        last_target = -1;
+        run_command("cal", true); /* this month */
+        return true;
+    }
     for (size_t i = 0; i < ICON_COUNT; i++) {
         int32_t x, y;
         slot_position(i, &x, &y);
@@ -1724,11 +1805,6 @@ bool desktop_run(const struct desktop_host *desktop_host)
             if (m.dx != 0 || m.dy != 0) {
                 move_pointer(m.dx, m.dy);
             }
-    if (on_clock_widget(pointer_x, pointer_y)) {
-        last_target = -1;
-        run_command("cal", true); /* this month */
-        return true;
-    }
             if (m.left_clicks != 0) {
                 /* Both presses of a double click may come at once. */
                 if ((m.left_clicks >= 2 && !click(false)) || !click(m.double_click)) {
