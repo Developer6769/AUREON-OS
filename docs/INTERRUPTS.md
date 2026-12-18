@@ -11,7 +11,7 @@ interrupts. This document covers what is implemented so far.
 | IDT (Interrupt Descriptor Table) | **Implemented and verified** |
 | CPU exception handlers | **Implemented and verified** (report and panic) |
 | Legacy PICs, remapped to vectors 0x20-0x2f | **Implemented and verified** |
-| Local APIC in virtual wire mode | **Implemented and verified** |
+| Local APIC in virtual wire mode (from boot until the I/O APIC takes over) | **Implemented and verified** |
 | IRQ dispatch, spurious IRQs, EOI | **Implemented and verified** |
 | I/O APIC: ISA IRQs routed from the MADT, PICs masked | **Implemented and verified** (boot test) |
 | LAPIC timer on vector 0x30 (IRQ 16), the tick | **Implemented and verified** (boot test) |
