@@ -9,9 +9,11 @@ developed and tested in QEMU.
 ![The AUREON OS desktop: an aurora wallpaper, icons, and the Files window](docs/desktop.png)
 
 Type `desktop` in the shell for the graphical desktop: icons for the
-terminal, files, editor, system and network information, the calendar and
+terminal, files, editor, notes, system and network information, the
+calendar, a live task view, an About screen, restart and shut down, and
 the games, chosen with the arrow keys and Enter or with the mouse (click to
-select, double-click to open). Esc goes back to the shell. In QEMU's
+select, double-click to open), with a clock widget (click it for the
+calendar) and a weather widget. Esc goes back to the shell. In QEMU's
 window, click once to hand it the mouse; Ctrl+Alt+G takes it back.
 
 ## Try it without building
