@@ -273,6 +273,93 @@ static int64_t sys_wait(uint64_t id)
     return process_exit_status((uint32_t)id, &status) ? status & 0xff : SYSCALL_ERROR_NOT_CHILD;
 }
 
+#define OPEN_READ   0
+#define OPEN_WRITE  1 /* made if missing, emptied */
+#define OPEN_APPEND 2 /* made if missing, kept */
+
+static int64_t sys_open(uint64_t path_address, uint64_t mode)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (mode > OPEN_APPEND) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    const int64_t fd = process_file_new();
+    if (fd < 0) {
+        return SYSCALL_ERROR_NO_FD;
+    }
+    struct vfs_stat st;
+    enum vfs_error error = vfs_stat(path, &st);
+    if (error == VFS_OK && st.directory) {
+        return file_error(VFS_IS_DIRECTORY);
+    }
+    if (mode == OPEN_READ && error != VFS_OK) {
+        return file_error(error);
+    }
+    if (mode == OPEN_WRITE || (mode == OPEN_APPEND && error == VFS_NOT_FOUND)) {
+        error = vfs_write(path, "", 0, false);
+        if (error != VFS_OK) {
+            return file_error(error);
+        }
+    }
+    struct process_file *file = process_file_slot(fd);
+    file->mode = mode == OPEN_READ ? PROCESS_FILE_READ : PROCESS_FILE_WRITE;
+    file->offset = 0;
+    memcpy(file->path, path, sizeof file->path);
+    file->open = true;
+    return fd;
+}
+
+static int64_t sys_close(uint64_t fd)
+{
+    struct process_file *file = process_file((int64_t)fd);
+    if (file == NULL) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    file->open = false;
+    return 0;
+}
+
+static int64_t sys_read(uint64_t fd, uint64_t buffer, uint64_t size)
+{
+    struct process_file *file = process_file((int64_t)fd);
+    if (file == NULL || file->mode != PROCESS_FILE_READ) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    if (!user_range(buffer, size, true)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const int64_t got = read_to_user(file->path, file->offset, buffer, size);
+    if (got > 0) {
+        file->offset += (uint64_t)got;
+    }
+    return got;
+}
+
+static int64_t sys_write_fd(uint64_t fd, uint64_t data, uint64_t size)
+{
+    struct process_file *file = process_file((int64_t)fd);
+    if (file == NULL || file->mode != PROCESS_FILE_WRITE) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    if (!user_range(data, size, false)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    return write_from_user(file->path, data, size, true);
+}
+
+static int64_t sys_seek(uint64_t fd, uint64_t offset)
+{
+    struct process_file *file = process_file((int64_t)fd);
+    if (file == NULL || file->mode != PROCESS_FILE_READ || offset > INT64_MAX) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    file->offset = offset;
+    return (int64_t)offset;
+}
+
 static int64_t sys_screen_size(void)
 {
     uint64_t columns = fb_console_columns(), rows = fb_console_rows();
@@ -346,6 +433,21 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_WAIT:
         result = sys_wait(frame->rdi);
+        break;
+    case SYS_OPEN:
+        result = sys_open(frame->rdi, frame->rsi);
+        break;
+    case SYS_CLOSE:
+        result = sys_close(frame->rdi);
+        break;
+    case SYS_READ:
+        result = sys_read(frame->rdi, frame->rsi, frame->rdx);
+        break;
+    case SYS_WRITE_FD:
+        result = sys_write_fd(frame->rdi, frame->rsi, frame->rdx);
+        break;
+    case SYS_SEEK:
+        result = sys_seek(frame->rdi, frame->rsi);
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;

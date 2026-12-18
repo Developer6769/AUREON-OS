@@ -34,12 +34,20 @@
 /* Programs. */
 #define SYS_SPAWN 15 /* spawn(path, argv): start a child program; its id */
 #define SYS_WAIT  16 /* wait(id): wait for a child to end; its exit status & 0xff */
+/* Open files (see docs/SYSCALL_ABI.md). */
+#define SYS_OPEN     17 /* open(path, mode): a descriptor; 0 read, 1 write, 2 append */
+#define SYS_CLOSE    18 /* close(fd) */
+#define SYS_READ     19 /* read(fd, buffer, size): bytes read, 0 at the end */
+#define SYS_WRITE_FD 20 /* write_fd(fd, data, size): added to the file's end */
+#define SYS_SEEK     21 /* seek(fd, offset): where the next read starts */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
 #define SYSCALL_ERROR_ARGUMENTS   (-3) /* spawn: no argv[0], too many or too long */
 #define SYSCALL_ERROR_CANNOT_RUN  (-4) /* spawn: not an ELF file, or no room */
 #define SYSCALL_ERROR_NOT_CHILD   (-5) /* wait: not a child of the caller, or waited */
+#define SYSCALL_ERROR_BAD_FD      (-6) /* not an open descriptor, or the wrong mode */
+#define SYSCALL_ERROR_NO_FD       (-7) /* open: all descriptors in use */
 #define SYSCALL_ERROR_FILE        (-100)
 
 /* Handle the system call in `frame`, called from interrupt_dispatch(). */
