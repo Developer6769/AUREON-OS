@@ -798,13 +798,13 @@ static void widget_panel(int32_t x, int32_t y, int32_t h, const char *title)
     round_rect(x + 6, y + 8, WIDGET_W, h, 12, 0x000000, 90); /* shadow */
     round_rect(x, y, WIDGET_W, h, 12, 0x161a2a, 200);
     round_rect(x, y, WIDGET_W, 2, 1, 0x7ff0c0, 200);
-    draw_text(x + 16, y + 10, title, 0x8088a8, 20);
+    draw_text(x + 16, y + 10, title, 0x8088a8, 24);
 }
 
 /* "2026-12-18 20:30:46" from the host: the time big, the date under it. */
 static void draw_clock_widget(int32_t x, int32_t y, const char *clock)
 {
-    widget_panel(x, y, CLOCK_H, "Time");
+    widget_panel(x, y, CLOCK_H, "Time  -  click: calendar");
     if (strlen(clock) < 19) {
         draw_text(x + 16, y + 52, "the clock is not set", 0xe8ecf4, 24);
         return;
@@ -944,6 +944,13 @@ static void update_weather(void)
     }
     weather_note[n] = '\0';
     if (why == NULL) {
+static bool on_clock_widget(int32_t px, int32_t py)
+{
+    int32_t x;
+    const int32_t y = BAR_HEIGHT + 24;
+    return widget_left(&x) && px >= x && px < x + WIDGET_W && py >= y && py < y + CLOCK_H;
+}
+
         weather = fresh;
         weather_known = true;
     }
@@ -1717,6 +1724,11 @@ bool desktop_run(const struct desktop_host *desktop_host)
             if (m.dx != 0 || m.dy != 0) {
                 move_pointer(m.dx, m.dy);
             }
+    if (on_clock_widget(pointer_x, pointer_y)) {
+        last_target = -1;
+        run_command("cal", true); /* this month */
+        return true;
+    }
             if (m.left_clicks != 0) {
                 /* Both presses of a double click may come at once. */
                 if ((m.left_clicks >= 2 && !click(false)) || !click(m.double_click)) {
