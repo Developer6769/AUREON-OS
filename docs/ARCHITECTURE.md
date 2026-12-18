@@ -1,0 +1,124 @@
+# Architecture
+
+How AUREON OS is put together, as the source stands (checked against the
+code in December 2026, not against older documents). For what is planned,
+see [ROADMAP.md](ROADMAP.md).
+
+## Overview
+
+```
+ UEFI firmware (OVMF in QEMU)
+   └─ Limine bootloader ── loads the kernel ELF, the HHDM, the memory map,
+        │                   the framebuffer, the RSDP, boot modules
+        ▼
+ ┌──────────────────────────────── ring 0: the kernel ────────────────────────────────┐
+ │                                                                                     │
+ │  In-kernel applications   kernel/shell.c (shell, ~80 commands, pipes, scripts)      │
+ │                           kernel/desktop.c (framebuffer desktop)  kernel/edit.c     │
+ │                                                                                     │
+ │  Services   kernel/vfs.c ── lib/ramfs.c, kernel/procfs.c, kernel/devfs.c, lib/fat.c │
+ │             kernel/net.c, kernel/tcp.c ── lib/net.c, dhcp.c, dns.c, http.c         │
+ │             kernel/acpi.c ── lib/aml.c (battery, embedded controller)               │
+ │             kernel/process.c, syscall.c, usercopy.c   kernel/random.c   console.c   │
+ │                                                                                     │
+ │  Core       kernel/sched.c (threads, round robin, mutexes, kill)                    │
+ │             mm/: pmm.c + page_bitmap.c, vmm.c + page_table.c + va_range.c,          │
+ │                  heap.c + kheap.c                                                   │
+ │             arch/x86_64/: gdt, tss, idt, exceptions, pic, lapic, irq,               │
+ │                           context_switch.asm, isr_stubs.asm                         │
+ │                                                                                     │
+ │  Drivers    serial (uart16550), framebuffer + font + text grid, i8042 keyboard and  │
+ │             mouse, PIT, RTC, PCI, AHCI (SATA), e1000/e1000e, virtio-net             │
+ └───────────────────────────────────── int 0x80 ──────────────────────────────────────┘
+ ┌──────────────────────────────── ring 3: programs ───────────────────────────────────┐
+ │  user/*.c: static ELF64, built into the kernel image, installed in /bin at boot     │
+ │  (hello, fault, spin, churn, note, tree, life, worm, starfall); user/aureon.h       │
+ └─────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+`lib/` holds code with no hardware or kernel dependencies (parsers,
+formatters, the FAT driver, packet building, the ELF checker). Each file
+there is also compiled on the build machine and unit-tested under
+AddressSanitizer and UBSan (`tests/unit/`).
+
+## Subsystem inventory
+
+Status: **Implemented** (works and is tested), **Partial** (works, with
+the gaps named), **Missing**.
+
+| Subsystem | Files | Status |
+|---|---|---|
+| UEFI boot via Limine | `boot/`, `kernel/main.c` | Implemented; UEFI only, no BIOS boot |
+| GDT, TSS, IDT, exceptions | `arch/x86_64/` | Implemented; IST stacks for #DF, NMI, #MC with guard pages |
+| Physical memory | `mm/pmm.c`, `mm/page_bitmap.c` | Implemented: bitmap, single pages and contiguous runs, linear search |
+| Virtual memory | `mm/vmm.c`, `mm/page_table.c`, `mm/va_range.c` | Implemented: kernel W^X, NX, guarded stacks and allocations, MMIO area, per-program address spaces |
+| Kernel heap | `mm/heap.c`, `mm/kheap.c` | Implemented, with header checks and double-free detection |
+| CPU protections | `kernel/main.c` | SMEP and SMAP where the CPU has them |
+| Interrupt controllers | `arch/x86_64/pic.c`, `lapic.c`, `irq.c` | Partial: legacy 8259 PICs, the LAPIC only in virtual wire mode; no I/O APIC, no MSI, no APIC timer |
+| ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; MADT not parsed |
+| Timer | `drivers/timer/pit.c` | Implemented: PIT at 100 Hz |
+| Scheduler and threads | `kernel/sched.c` | Implemented for one CPU: 16 threads, round robin, 50 ms slices, sleep, mutexes with owners, kill |
+| SMP | | Missing: one CPU; no spinlocks, per-CPU data or AP start-up |
+| Processes | `kernel/process.c` | Partial: one thread per program, own address space; no process structure apart from the thread, no parent/child, no file descriptors, no own working directory |
+| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 15 calls by `int 0x80`, every pointer checked; path-based file calls, no fork/exec/wait/open/close/mmap/pipe |
+| ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
+| VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
+| FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; no permissions (FAT has none) |
+| Block storage | `drivers/storage/ahci.c` | Partial: one AHCI port, polled, one sector bounce buffer; no request queue |
+| PCI | `drivers/pci/` | Partial: bus scan by port I/O; no driver registration or matching |
+| Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`, polled |
+| Network stack | `kernel/net.c`, `kernel/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |
+| Console and shell | `kernel/console.c`, `kernel/shell.c` | Implemented in the kernel |
+| Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel, fixed windows, PS/2 mouse; no window manager or GUI programs |
+| Driver framework | | Missing: each driver is found and started by name from `kmain()` |
+| IOMMU | | Missing |
+| Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers, mtools interop, QEMU boot tests on two network cards, install, power, 20 fault-injection boots |
+
+## Boot sequence
+
+`kmain()` in `kernel/main.c`, in order: serial, GDT, TSS, IDT, the
+PICs, the memory map, physical memory, the kernel's own page tables (W^X),
+SMEP, SMAP, guarded IST stacks, heap, framebuffer console; then, on the
+guarded kernel stack: reclaim the bootloader's memory, LAPIC, PIT,
+scheduler, random source, keyboard, PCI, AHCI, network card, DHCP, VFS and
+`/disk`, ACPI and the battery, then the shell. See [BOOT_PROCESS.md](BOOT_PROCESS.md).
+
+## Kernel and user space
+
+Today the shell, the desktop, the text editor and every network service
+run in the kernel, as kernel threads. Only the programs in `user/` run in
+ring 3, through 15 system calls. What keeps the rest in the kernel:
+
+| To move to user space | Missing first |
+|---|---|
+| The shell | A process structure with parent/child and its own working directory; spawn (or fork and exec) and wait; file descriptors with open/read/write/close; pipes; a console read and terminal control call; directory listing and stat calls; environment passing |
+| Utilities (`ls`, `cat`, `cp`, ...) | The same file descriptor calls; they are already easy to write against `user/aureon.h` once those exist |
+| Network services (`httpd`, `wget`) | A socket interface (connect, listen, accept, send, receive) over `kernel/tcp.c` and UDP |
+| The desktop | Mapping the framebuffer (or a shared buffer) into a process, and mouse and keyboard events by system call |
+
+The order that keeps everything working: the process model and file
+descriptors first, then a user-space shell next to the kernel one (the
+kernel shell stays as a fallback), then utilities one at a time, then
+sockets and the network services, then the desktop.
+
+## Concurrency
+
+One CPU. Shared data is protected in one of two ways:
+
+- **Interrupts off** for short critical sections: the page and heap
+  allocators, the scheduler's thread table, console output, the exit
+  records.
+- **Mutexes** (`kernel/sched.c`) with an owner for longer ones that may
+  sleep: the VFS tree, the network stack.
+
+Neither is enough with more than one CPU: SMP needs spinlocks in place of
+"interrupts off", and per-CPU data for the scheduler. See
+[ROADMAP.md](ROADMAP.md).
+
+## Further reading
+
+[BOOT_PROCESS.md](BOOT_PROCESS.md), [INTERRUPTS.md](INTERRUPTS.md),
+[MEMORY.md](MEMORY.md), [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md),
+[HEAP.md](HEAP.md), [NETWORKING.md](NETWORKING.md),
+[SECURITY.md](SECURITY.md), [TESTING.md](TESTING.md),
+[SHELL.md](SHELL.md).
