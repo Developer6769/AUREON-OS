@@ -37,6 +37,7 @@
 #define LVT_MASKED          (1u << 16)
 #define LVT_DELIVERY_NMI    (0x4u << 8)
 #define LVT_DELIVERY_EXTINT (0x7u << 8)
+#define LVT_TIMER_PERIODIC  (1u << 17)
 #define LVT_WRITABLE_BITS   0x0001a7ffu /* mask, trigger, polarity, mode, vector */
 
 #define SPURIOUS_APIC_ENABLE (1u << 8)
@@ -137,4 +138,11 @@ uint64_t lapic_timer_calibrate(unsigned int pit_ticks_to_wait)
     const uint64_t counted = 0xffffffffull - left;
     const uint64_t elapsed_ns = pit_ticks_to_wait * pit_tick_length_ns();
     return counted * 1000000000ull / elapsed_ns;
+}
+
+void lapic_timer_start_periodic(uint8_t vector, uint32_t initial_count)
+{
+    write_register(LAPIC_REG_TIMER_DIVIDE, 0x3); /* by 16, as calibrated */
+    write_register(LAPIC_REG_LVT_TIMER, LVT_TIMER_PERIODIC | vector);
+    write_register(LAPIC_REG_TIMER_INITIAL, initial_count); /* starts it */
 }
