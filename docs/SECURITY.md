@@ -1,0 +1,147 @@
+# Security
+
+What AUREON OS protects against, how, and what it does not. It is a
+hobby and teaching system: nothing here has been reviewed by anyone but
+its authors, and it should not be trusted with anything valuable.
+
+## What is trusted
+
+| Source | Trusted? |
+|---|---|
+| The person at the keyboard | Fully. The shell runs in the kernel and every command has full access: there are no users, logins or file permissions. |
+| The kernel and the bootloader | Fully. There is no secure boot or signature check. |
+| User programs (ELF files in `/bin`, on the disk, or downloaded) | No. A program must not be able to read or change the kernel, another program, or anything outside its own memory, except through system calls. |
+| Disk contents (FAT volumes) | No. A crafted or damaged volume must not corrupt kernel memory or write outside itself. |
+| Network traffic | No. Packets from other hosts must not corrupt memory, and must not be able to take over the stack's state cheaply. |
+| Hardware (cards, ACPI tables) | Partly. The network drivers check the frame lengths the cards report before copying; the ACPI tables and the AML interpreter (`kernel/acpi.c`, `lib/aml.c`) have not been audited against crafted firmware. |
+
+## Kernel memory protections
+
+- **W^X kernel image:** code is mapped read-only and executable, data and
+  read-only data non-executable (`mm/vmm.c`; the boot log says
+  `mapped W^X`). The direct map of physical memory (HHDM) is
+  non-executable. The fault tests `vmm-write-text` and `vmm-exec-data`
+  check both.
+- **Guard pages:** every kernel thread stack, the boot stack, the
+  exception (IST) stacks and every `vmm_alloc_pages` allocation sit above
+  an unmapped page, so an overflow faults instead of overwriting a
+  neighbour (`kernel-stack-overflow`, `ist-stack-overflow`,
+  `vmm-alloc-guard`).
+- **Heap checks:** each heap block header carries a check value derived
+  from its address and size. `kfree` panics on a pointer that is not from
+  the heap, a corrupted header (as an overflow from the block before
+  leaves it), or a double free (`heap-bad-free`, `heap-overflow`,
+  `heap-double-free`). The physical page allocator panics on a double
+  free (`pmm-double-free`).
+- **SMEP:** where the processor has it, ring 0 cannot run code in user
+  pages (`smep`).
+- **SMAP:** where the processor has it, ring 0 cannot read or write user
+  pages at all, except inside `kernel/usercopy.c`, which opens access with
+  STAC for its checked copies and closes it with CLAC. A program can set
+  RFLAGS.AC with POPF, so every interrupt entry clears it (`smap`).
+- **Locking:** kernel structures shared between threads (the VFS tree, the
+  network stack) are guarded by mutexes with owners; a thread that unlocks
+  a mutex it does not hold panics (`mutex-not-owner`). The page and heap
+  allocators run with interrupts off. A thread killed while it holds a
+  mutex ends only when it lets go of it.
+
+There is one CPU. Interrupts off is the lock for the allocators; with SMP
+they would need spinlocks.
+
+## Programs
+
+Each program runs in ring 3, in its own address space, with one thread:
+
+- **Address space:** the lower half holds only the program's pages; the
+  kernel half is present in every address space but supervisor-only.
+  Page 0 is never mapped, so a NULL pointer faults.
+- **Loading** (`lib/elf.c`, `kernel/process.c`): only 64-bit x86-64
+  executables are accepted. Every segment must lie within the file, in the
+  user half at or above 0x1000, without overflow; no two segments may share
+  a page; the entry point must be in an executable segment; and a segment
+  that is both writable and executable is refused (W^X for programs).
+  Non-executable segments are mapped NX.
+- **Stack:** 64 KiB, non-executable, with nothing mapped right below it.
+  Arguments go at its top: at most 31 of them and 3072 bytes in all.
+- **Faults:** a CPU exception in ring 3 ends the program with status 139
+  and a line on the console; the kernel carries on.
+- **Ending:** Ctrl+C (status 130) and `kill` (status 137) end a program at
+  its next return to user mode.
+
+## System calls
+
+Programs call the kernel with `int 0x80`, the only interrupt vector ring 3
+may raise (the others are DPL 0, so `int n` on them faults and ends the
+program). `syscall_dispatch` refuses a call that did not come from ring 3.
+See `kernel/syscall.h` for the calls.
+
+Every pointer a program passes is checked by `user_range()` before use:
+the whole range must be in the program's own user pages, and writable for
+a write. The kernel then copies through `copy_from_user`,
+`copy_to_user` and `copy_string_from_user`; it never hands the file
+system or the console a pointer into the program's memory. Paths are
+copied with a length limit and made canonical before use. A program has
+one thread and no way to unmap memory, so nothing can change its pages
+between the check and the copy.
+
+## Disks
+
+`lib/fat.c` treats a volume as untrusted. All sector numbers are checked
+against the device's size, cluster numbers against the volume's cluster
+count (on reads and on writes: a bad number is reported as `corrupt`,
+before anything is written), and cluster chains are walked with a bound
+on their length, so a loop ends. Long names are length-checked.
+`checkfs` (and `fsck-aureon` on the build machine) reports lost clusters,
+cross-links, bad chains and size mismatches.
+
+Writes are not crash-safe: the FAT and directory sectors are written back
+in order of address at the end of each call, with no journal, so losing
+power in the middle can leave a damaged volume.
+
+## Network
+
+See [NETWORKING.md](NETWORKING.md) for the details. In short:
+
+- Every parser (Ethernet, ARP, IPv4, ICMP, UDP, TCP and its options, DHCP,
+  DNS, HTTP) checks each length against the data it has; IP fragments are
+  dropped.
+- TCP initial sequence numbers and local ports, DNS query ids and ports
+  and DHCP transaction ids are random (`kernel/random.c`): RDRAND where the
+  processor has it, otherwise TSC timing, which is hard to predict from
+  the network but not cryptographic.
+- A TCP reset must carry the exact expected sequence number. Half-open
+  connections are dropped after 5 s, and at most half the connection
+  slots may wait to be accepted.
+- The ARP cache adds new entries only from packets addressed to us, and
+  never believes a claim to our own address.
+- Pings to the broadcast address are not answered.
+- `httpd` serves only files inside the directory it was given.
+
+## Known weaknesses
+
+- **No access control:** no users, no file permissions; any program can
+  read and write any file through system calls, including the disk.
+- **No address randomization:** the kernel and programs load at fixed
+  addresses.
+- **No stack protector** in the kernel (`-fno-stack-protector`: there is
+  no `__stack_chk_fail` yet).
+- **No encryption:** no TLS; HTTP, DNS and DHCP are in clear text and DHCP
+  and ARP answers can be forged by a host on the same network.
+- **Randomness without RDRAND** is not cryptographic.
+- **No crash-safe file system writes.**
+- **Hardware is trusted** to do DMA only where the kernel asks: there is no
+  IOMMU.
+
+## How it is tested
+
+- Host unit tests for the parsers and allocators run under AddressSanitizer
+  and UBSan (`make unit-test`), malformed inputs included.
+- `make test` boots the system and runs user programs, including one that
+  faults on purpose.
+- `make test-faults` boots it 20 more times, each with `selftest=<case>`,
+  and checks that the kernel catches the fault: the cases named above.
+  See [TESTING.md](TESTING.md).
+
+## Reporting a problem
+
+There is no private channel yet: open an issue on the repository.
