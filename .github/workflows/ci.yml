@@ -74,6 +74,9 @@ jobs:
       - name: Install on a disk, then boot it alone
         run: make test-install
 
+      - name: Interrupts on the PICs and the PIT, the fallbacks
+        run: make test-fallback
+
       - name: Fault-injection tests in QEMU
         run: make test-faults
 
