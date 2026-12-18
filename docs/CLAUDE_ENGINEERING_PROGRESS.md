@@ -27,6 +27,8 @@ make test                                        # one long boot session, 10-20 
 | 4 | MADT parser (`lib/madt.c`), unit test with a fuzz loop; boot log of CPUs and I/O APICs; `0x0x` in ACPI's hex output fixed | `c9bd5d5` | unit-test (madt: 20074 checks), `make test` | pass |
 | 5 | Ended threads freed whenever a thread sleeps (F7) | `8d8bde6` | `make test` | pass (no dedicated test) |
 | 6 | IDT gate for the LAPIC spurious vector; LAPIC id/EOI/LINT0 helpers; I/O APIC driver; ISA IRQs moved to the I/O APIC, PICs as fallback (`ioapic=off`) | `e062195`, `bba550f`, `9e55267`, `ce34963`, `9456520`, `79b7aca` | build each; `make test`, `make test-faults` on the switch | pass, 773 lines, 21 fault cases |
+| 7 | i8042 read once at the I/O APIC switch; LAPIC timer calibrated against the PIT and reported | `b2f335f`, `be9eb1d`, `4c8103f`, `a826cff` | `make test` | pass, 774 lines; 62.9 MHz under QEMU |
+| 8 | Open files: a table per program; `open`, `close`, `read`, `write_fd`, `seek`, `chdir`, `getcwd`; `copy` program; `fault files` | `bb489a2` to `e4518e7` | build each; `make test` | pass, 795 lines |
 
 Milestones 3-5 were tested together in one `make test` run (772 lines)
 and committed separately. Every commit is pushed; since milestone 6, straight to `origin/main`.
@@ -39,9 +41,8 @@ installer; run them before merging).
 
 From [ROADMAP.md](ROADMAP.md), P1:
 
-1. APIC timer, calibrated against the PIT (P1.4).
-2. File descriptors: `open`, `read`, `write`, `close`, `dup`, `chdir`,
-   `getcwd` (P1.2).
+1. APIC timer as the scheduler's tick (calibration done) (P1.4).
+2. `stat`, `dup`, `readdir`, writing at an offset (rest of P1.2).
 3. Interrupt-driven network cards and disk (P1.5, F3).
 4. Spinlocks, atomics and per-CPU data on one CPU (P1.6); only then SMP.
 
