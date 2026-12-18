@@ -16,12 +16,13 @@
 
 #include <stdbool.h>
 
-#define IDT_VECTOR_COUNT    256
-#define IDT_EXCEPTION_COUNT 32
-#define IDT_IRQ_BASE        32 /* the first IRQ vector, PIC_MASTER_VECTOR */
-#define IDT_IRQ_COUNT       16
-#define IDT_STUB_COUNT      (IDT_IRQ_BASE + IDT_IRQ_COUNT)
-#define IDT_SYSCALL_VECTOR  0x80
+#define IDT_VECTOR_COUNT          256
+#define IDT_EXCEPTION_COUNT       32
+#define IDT_IRQ_BASE              32 /* the first IRQ vector, PIC_MASTER_VECTOR */
+#define IDT_IRQ_COUNT             16
+#define IDT_STUB_COUNT            (IDT_IRQ_BASE + IDT_IRQ_COUNT)
+#define IDT_SYSCALL_VECTOR        0x80
+#define IDT_LAPIC_SPURIOUS_VECTOR 0xff /* SPURIOUS_VECTOR in lapic.c */
 
 /*
  * Fill in the exception and IRQ gates and load the IDT with LIDT. Requires

@@ -31,7 +31,7 @@
 #define LVT_WRITABLE_BITS   0x0001a7ffu /* mask, trigger, polarity, mode, vector */
 
 #define SPURIOUS_APIC_ENABLE (1u << 8)
-#define SPURIOUS_VECTOR      0xffu
+#define SPURIOUS_VECTOR      0xffu /* IDT_LAPIC_SPURIOUS_VECTOR: a bare IRETQ */
 
 static uint64_t physical_base;
 static volatile uint32_t *registers;

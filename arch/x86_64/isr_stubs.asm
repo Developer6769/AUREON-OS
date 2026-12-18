@@ -86,6 +86,12 @@ ISR_NO_ERROR_CODE    vector
 global isr_stub_128
 ISR_NO_ERROR_CODE    128
 
+; The local APIC's spurious-interrupt vector (0xff, see lapic.c): it needs
+; no end of interrupt and no handler, only a return.
+global lapic_spurious_stub
+lapic_spurious_stub:
+    iretq
+
 isr_common:
     push rax
     push rbx
