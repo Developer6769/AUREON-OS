@@ -148,6 +148,15 @@ not followed. `httpd [dir] [port]` serves files from a directory: only GET
 and HEAD, request heads up to 2048 bytes (413 beyond it), and paths are
 resolved and refused (403) if they lead outside the served directory.
 
+The desktop's weather widget fetches `http://wttr.in/?format=...` (see
+`WEATHER_PATH` in `lib/weather.h`) only when asked (W, or a click on the
+widget): one line, place|conditions|temperature|humidity, read by
+`lib/weather.c` (unit-tested). The request names no place: wttr.in
+guesses one from the address it comes from, so it learns roughly where
+the machine is. Plain HTTP: anyone on the path can read or change the
+answer. The boot test does not press W, so the tests never reach outside
+QEMU for it.
+
 ## Shell commands
 
 | Command | Does |

@@ -136,8 +136,10 @@ firmware and Limine into its own C kernel, which:
   `wget` (into memory or onto the disk), serve files with `httpd`, and
   send and receive raw UDP and TCP with `udp-send`, `udp-listen` and `nc`;
 - draws a graphical desktop (`desktop`) with pixel-art icons, a Files
-  window to browse and open files, System and Network windows, and a
-  mouse pointer (PS/2 mouse on IRQ 12);
+  window to browse and open files, System and Network windows, a clock
+  widget and a weather widget (W or a click fetches the weather from
+  wttr.in, over plain HTTP, for the place the network address is in), and
+  a mouse pointer (PS/2 mouse on IRQ 12);
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
   done starts a shell of 81 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
