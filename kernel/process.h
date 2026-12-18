@@ -21,6 +21,7 @@
 #define PROCESS_STACK_PAGES 16
 #define PROCESS_ARGS_MAX    3072 /* bytes of argument strings and pointers */
 #define PROCESS_ARGC_MAX    31   /* arguments, argv[0] included */
+#define PROCESS_MAX         64   /* programs running, or ended and not yet waited for */
 
 /*
  * Load the ELF executable in `data` (`size` bytes) into a new address space
@@ -35,17 +36,28 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
 #define PROCESS_STATUS_INTERRUPT 130 /* stopped with Ctrl+C */
 #define PROCESS_STATUS_KILLED    137 /* ended by kill */
 
-/* Note how thread `id` ended (the last few are kept). */
+/* Note how program `id` ended. The status is kept until collected by
+ * process_exit_status(), or, once PROCESS_MAX programs are running or
+ * ended unwaited, until the oldest unwaited exit is given up for a new
+ * program. */
 void process_record_exit(uint32_t id, int status);
 
-/* How thread `id` ended; false if it was not a program, is still
- * running, was killed, or ended too long ago to remember. */
+/* How program `id` ended, which also forgets it; false if it was not a
+ * program, is still running, or its status was collected or given up. */
 bool process_exit_status(uint32_t id, int *status);
 
 /* End the running process, which was asked to (by Ctrl+C or kill), with
  * the matching status. Called where it holds nothing: on its way back to
  * user mode. */
 __attribute__((noreturn)) void process_end_requested(void);
+
+/* The working directory of the running program, from its spawner at
+ * spawn; the shell's for a thread that is not a program. */
+const char *process_cwd(void);
+
+/* Whether program `id` was spawned by the running thread, and its exit
+ * status is not yet collected. */
+bool process_is_child(uint32_t id);
 
 /* Called for an exception in ring 3: report it and end the process. */
 __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint64_t address);

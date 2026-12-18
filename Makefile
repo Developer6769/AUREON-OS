@@ -314,7 +314,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # User programs (user/*.c): static ELF executables for ring 3, built into
 # the kernel image by kernel/programs.asm. No SSE: the kernel does not save
 # FPU state when it switches threads.
-USER_PROGRAMS := hello fault spin churn tree worm note life starfall
+USER_PROGRAMS := hello fault spin churn tree worm note life starfall spawn
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \

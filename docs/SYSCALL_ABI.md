@@ -1,0 +1,71 @@
+# System call ABI
+
+How a ring 3 program calls the kernel. The numbers are stable: a number is
+never reused for another call, and new calls take the next free number.
+The source of truth is `kernel/syscall.h`; `user/aureon.h` mirrors it for
+programs.
+
+## Calling convention
+
+`int 0x80` with the call number in RAX and up to three arguments in RDI,
+RSI and RDX. The result comes back in RAX; every other register is kept.
+A call from ring 0 is refused with `-1`.
+
+Pointers are checked before use: every byte must lie in the calling
+program's user pages (writable ones for a buffer the kernel fills), or the
+call fails with `-2` and touches nothing. Paths are NUL-terminated, at most
+255 bytes, absolute or relative to the program's own working directory,
+which is its spawner's at the time it was started.
+
+## Calls
+
+| # | Call | Arguments | Result |
+|---|---|---|---|
+| 0 | `exit` | status | does not return |
+| 1 | `write` | buffer, length | prints to the console; `length` |
+| 2 | `read_key` | | waits for a key; the key |
+| 3 | `sleep` | milliseconds | 0 |
+| 4 | `time` | | milliseconds since boot |
+| 5 | `getpid` | | the program's id |
+| 6 | `yield` | | 0 |
+| 7 | `read_file` | path, buffer, size | bytes read from the file's start (at most `size`) |
+| 8 | `write_file` | path, data, size | replaces the file (made if missing); `size` |
+| 9 | `append_file` | path, data, size | adds to the file's end; `size` |
+| 10 | `list` | path, buffer, size | a directory as `name\n` and `dir/\n` lines; bytes written |
+| 11 | `poll_key` | | a key, or -1 if none is waiting |
+| 12 | `clear` | | clears the screen |
+| 13 | `move_cursor` | x, y | 0 |
+| 14 | `screen_size` | | `columns << 16 \| rows` |
+| 15 | `spawn` | path, argv | starts the program file as a child; its id |
+| 16 | `wait` | id | waits for a child to end; its exit status, 0 to 255 |
+
+`spawn`: `argv` is a NULL-ended array of string pointers, `argv[0]`
+included, at most 31 strings and 3072 bytes in all. The child gets its own
+address space and the caller's working directory.
+
+`wait`: only the program that spawned a child can wait for it, and only
+once: the status is collected and forgotten. A status is otherwise kept
+until 64 programs are running or ended unwaited; then the oldest unwaited
+one is given up for a new program. A program that faults ends with 139,
+one stopped with Ctrl+C with 130, one killed with 137.
+
+## Errors
+
+| Value | Meaning |
+|---|---|
+| -1 | no such call, or called from ring 0 |
+| -2 | a pointer outside the program's pages |
+| -3 | `spawn`: no `argv[0]`, or too many or too long arguments |
+| -4 | `spawn`: not an ELF file, or no memory or program slot |
+| -5 | `wait`: not a child of the caller, or already waited for |
+| -101 | no such file or directory |
+| -102 | already exists |
+| -103 | not a directory |
+| -104 | is a directory |
+| -100 - n | another file error: `enum vfs_error` value `n` in `kernel/vfs.h` |
+
+## Not there yet
+
+File descriptors (`open`, `read`, `write`, `close`, `lseek`, `dup`), pipes,
+`chdir`/`getcwd`, `stat`, `mmap`, sockets and environment variables; see
+[ROADMAP.md](ROADMAP.md), P1.2.

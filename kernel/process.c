@@ -7,8 +7,10 @@
 #include "arch/x86_64/paging.h"
 #include "kernel/console.h"
 #include "kernel/sched.h"
+#include "kernel/shell.h"
 #include "lib/elf.h"
 #include "lib/format.h"
+#include "lib/path.h"
 #include "mm/kheap.h"
 #include "mm/vmm.h"
 
@@ -117,39 +119,87 @@ static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], uin
     return at;
 }
 
-/* The last few exits, oldest overwritten first. */
-#define EXIT_RECORDS 32
-static struct {
-    uint32_t id; /* 0: unused */
+/* One per program, from its spawn until its exit status is collected.
+ * Changed only with interrupts off. */
+static struct process {
+    uint32_t id;     /* its thread's id; 0: a free slot */
+    uint32_t parent; /* the thread that spawned it */
+    bool exited;
     int status;
-} exits[EXIT_RECORDS];
-static size_t next_exit;
+    uint64_t exit_order; /* to give up the oldest unwaited exit first */
+    char cwd[PATH_MAX_LENGTH + 1];
+} processes[PROCESS_MAX];
+static uint64_t exits_so_far;
+
+static struct process *find(uint32_t id)
+{
+    for (size_t i = 0; id != 0 && i < PROCESS_MAX; i++) {
+        if (processes[i].id == id) {
+            return &processes[i];
+        }
+    }
+    return NULL;
+}
+
+/* A free slot; else the one whose program ended longest ago unwaited (or
+ * whose thread is gone without an exit, which should not happen). NULL if
+ * every slot's program is running. Called with interrupts off. */
+static struct process *claim(void)
+{
+    struct process *oldest = NULL;
+    for (size_t i = 0; i < PROCESS_MAX; i++) {
+        struct process *p = &processes[i];
+        if (p->id == 0) {
+            return p;
+        }
+        if (!p->exited && !sched_alive(p->id)) {
+            return p;
+        }
+        if (p->exited && (oldest == NULL || p->exit_order < oldest->exit_order)) {
+            oldest = p;
+        }
+    }
+    return oldest;
+}
 
 void process_record_exit(uint32_t id, int status)
 {
     const bool enabled = cpu_interrupts_save();
-    for (size_t i = 0; i < EXIT_RECORDS; i++) {
-        if (exits[i].id == id) {
-            exits[i].status = status;
-            cpu_interrupts_restore(enabled);
-            return;
-        }
+    struct process *p = find(id);
+    if (p != NULL && !p->exited) {
+        p->exited = true;
+        p->status = status;
+        p->exit_order = ++exits_so_far;
     }
-    exits[next_exit].id = id;
-    exits[next_exit].status = status;
-    next_exit = (next_exit + 1) % EXIT_RECORDS;
     cpu_interrupts_restore(enabled);
 }
 
 bool process_exit_status(uint32_t id, int *status)
 {
-    for (size_t i = 0; i < EXIT_RECORDS; i++) {
-        if (exits[i].id == id && id != 0) {
-            *status = exits[i].status;
-            return true;
-        }
+    const bool enabled = cpu_interrupts_save();
+    struct process *p = find(id);
+    const bool found = p != NULL && p->exited;
+    if (found) {
+        *status = p->status;
+        p->id = 0; /* collected: the slot is free */
     }
-    return false;
+    cpu_interrupts_restore(enabled);
+    return found;
+}
+
+bool process_is_child(uint32_t id)
+{
+    const bool enabled = cpu_interrupts_save();
+    const struct process *p = find(id);
+    const bool child = p != NULL && p->parent == sched_current_id();
+    cpu_interrupts_restore(enabled);
+    return child;
+}
+
+const char *process_cwd(void)
+{
+    const struct process *p = find(sched_current_id());
+    return p != NULL ? p->cwd : shell_cwd();
 }
 
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
@@ -187,10 +237,29 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
     }
     uint32_t id = 0;
     if (ok) {
-        id = sched_spawn_in(space, name, run, start);
-        if (id == 0) {
-            *error = "too many threads";
+        /* Interrupts off: the program cannot run, and exit, before its
+         * slot carries its id. */
+        const bool enabled = cpu_interrupts_save();
+        struct process *p = claim();
+        if (p == NULL) {
+            *error = "too many programs";
+        } else {
+            const char *cwd = process_cwd(); /* the spawner's */
+            id = sched_spawn_in(space, name, run, start);
+            if (id == 0) {
+                *error = "too many threads";
+            } else {
+                size_t n = 0;
+                for (; cwd[n] != '\0' && n < PATH_MAX_LENGTH; n++) {
+                    p->cwd[n] = cwd[n];
+                }
+                p->cwd[n] = '\0';
+                p->id = id;
+                p->parent = sched_current_id();
+                p->exited = false;
+            }
         }
+        cpu_interrupts_restore(enabled);
     }
     if (id == 0) {
         kfree(start);

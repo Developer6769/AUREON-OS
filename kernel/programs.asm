@@ -23,5 +23,6 @@ PROGRAM starfall
 PROGRAM fault
 PROGRAM spin
 PROGRAM churn
+PROGRAM spawn
 
 section .note.GNU-stack noalloc noexec nowrite progbits

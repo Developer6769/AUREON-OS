@@ -11,7 +11,6 @@
 #include "kernel/console.h"
 #include "kernel/process.h"
 #include "kernel/sched.h"
-#include "kernel/shell.h"
 #include "kernel/usercopy.h"
 #include "kernel/vfs.h"
 #include "lib/path.h"
@@ -64,12 +63,12 @@ static int64_t sys_read_key(void)
 }
 
 /* A NUL-terminated path from user memory, made canonical against the
- * shell's directory. False if unreadable or too long. */
+ * program's own directory. False if unreadable or too long. */
 static bool user_path(uint64_t address, char out[PATH_MAX_LENGTH + 1])
 {
     char typed[PATH_MAX_LENGTH + 1];
     return copy_string_from_user(typed, address, sizeof typed) &&
-           path_resolve(shell_cwd(), typed, out, PATH_MAX_LENGTH + 1);
+           path_resolve(process_cwd(), typed, out, PATH_MAX_LENGTH + 1);
 }
 
 static int64_t file_error(enum vfs_error error)
@@ -177,6 +176,90 @@ static int64_t sys_poll_key(void)
     return got ? (uint8_t)c : -1;
 }
 
+/* Copy a NULL-ended argv from user memory: strings into `strings`
+ * (PROCESS_ARGS_MAX bytes), pointers to them into `argv`. Returns argc, or
+ * a negative error. */
+static int64_t user_argv(uint64_t address, char *strings, char *argv[PROCESS_ARGC_MAX])
+{
+    size_t argc = 0, used = 0;
+    for (;; argc++) {
+        uint64_t pointer;
+        if (!copy_from_user(&pointer, address + argc * sizeof pointer, sizeof pointer)) {
+            return SYSCALL_ERROR_BAD_ADDRESS;
+        }
+        if (pointer == 0) {
+            return argc == 0 ? SYSCALL_ERROR_ARGUMENTS : (int64_t)argc;
+        }
+        if (argc == PROCESS_ARGC_MAX || used == PROCESS_ARGS_MAX) {
+            return SYSCALL_ERROR_ARGUMENTS;
+        }
+        if (!copy_string_from_user(strings + used, pointer, PROCESS_ARGS_MAX - used)) {
+            /* Unreadable, or longer than what is left: tell which. */
+            return user_range(pointer, 1, false) ? SYSCALL_ERROR_ARGUMENTS
+                                                 : SYSCALL_ERROR_BAD_ADDRESS;
+        }
+        argv[argc] = strings + used;
+        used += strlen(strings + used) + 1;
+    }
+}
+
+static int64_t sys_spawn(uint64_t path_address, uint64_t argv_address)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    char *strings = kmalloc(PROCESS_ARGS_MAX);
+    if (strings == NULL) {
+        return SYSCALL_ERROR_CANNOT_RUN;
+    }
+    char *argv[PROCESS_ARGC_MAX];
+    int64_t result = user_argv(argv_address, strings, argv);
+    struct vfs_stat st;
+    if (result > 0) {
+        const enum vfs_error error = vfs_stat(path, &st);
+        if (error != VFS_OK || st.directory) {
+            result = file_error(error != VFS_OK ? error : VFS_IS_DIRECTORY);
+        }
+    }
+    if (result > 0) {
+        void *data;
+        size_t size;
+        const enum vfs_error error = vfs_read_all(path, &data, &size);
+        if (error != VFS_OK) {
+            result = file_error(error);
+        } else {
+            const char *name = path; /* the thread is named after the file */
+            for (const char *c = path; *c != '\0'; c++) {
+                if (*c == '/' && c[1] != '\0') {
+                    name = c + 1;
+                }
+            }
+            const char *why;
+            const uint32_t id = process_spawn(name, data, size, (size_t)result, argv, &why);
+            kfree(data);
+            result = id != 0 ? (int64_t)id : SYSCALL_ERROR_CANNOT_RUN;
+        }
+    }
+    kfree(strings);
+    return result;
+}
+
+static int64_t sys_wait(uint64_t id)
+{
+    if (id == 0 || id > UINT32_MAX || !process_is_child((uint32_t)id)) {
+        return SYSCALL_ERROR_NOT_CHILD;
+    }
+    while (sched_alive((uint32_t)id)) {
+        if (sched_exit_requested()) {
+            return -1; /* the dispatcher ends the program */
+        }
+        sched_sleep(1);
+    }
+    int status;
+    return process_exit_status((uint32_t)id, &status) ? status & 0xff : SYSCALL_ERROR_NOT_CHILD;
+}
+
 static int64_t sys_screen_size(void)
 {
     uint64_t columns = fb_console_columns(), rows = fb_console_rows();
@@ -244,6 +327,12 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_SCREEN_SIZE:
         result = sys_screen_size();
+        break;
+    case SYS_SPAWN:
+        result = sys_spawn(frame->rdi, frame->rsi);
+        break;
+    case SYS_WAIT:
+        result = sys_wait(frame->rdi);
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;

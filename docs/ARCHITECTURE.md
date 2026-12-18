@@ -59,8 +59,8 @@ the gaps named), **Missing**.
 | Timer | `drivers/timer/pit.c` | Implemented: PIT at 100 Hz |
 | Scheduler and threads | `kernel/sched.c` | Implemented for one CPU: 16 threads, round robin, 50 ms slices, sleep, mutexes with owners, kill |
 | SMP | | Missing: one CPU; no spinlocks, per-CPU data or AP start-up |
-| Processes | `kernel/process.c` | Partial: one thread per program, own address space; no process structure apart from the thread, no parent/child, no file descriptors, no own working directory |
-| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 15 calls by `int 0x80`, every pointer checked; path-based file calls, no fork/exec/wait/open/close/mmap/pipe |
+| Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); no file descriptors |
+| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 17 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; path-based file calls, `spawn` and `wait`; no open/close/mmap/pipe |
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; no permissions (FAT has none) |
@@ -87,11 +87,11 @@ scheduler, random source, keyboard, PCI, AHCI, network card, DHCP, VFS and
 
 Today the shell, the desktop, the text editor and every network service
 run in the kernel, as kernel threads. Only the programs in `user/` run in
-ring 3, through 15 system calls. What keeps the rest in the kernel:
+ring 3, through 17 system calls. What keeps the rest in the kernel:
 
 | To move to user space | Missing first |
 |---|---|
-| The shell | A process structure with parent/child and its own working directory; spawn (or fork and exec) and wait; file descriptors with open/read/write/close; pipes; a console read and terminal control call; directory listing and stat calls; environment passing |
+| The shell | File descriptors with open/read/write/close; pipes; a console read and terminal control call; directory listing and stat calls; environment passing |
 | Utilities (`ls`, `cat`, `cp`, ...) | The same file descriptor calls; they are already easy to write against `user/aureon.h` once those exist |
 | Network services (`httpd`, `wget`) | A socket interface (connect, listen, accept, send, receive) over `kernel/tcp.c` and UDP |
 | The desktop | Mapping the framebuffer (or a shared buffer) into a process, and mouse and keyboard events by system call |
