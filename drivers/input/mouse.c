@@ -36,7 +36,8 @@ static volatile int32_t moved_x, moved_y;
 static volatile uint8_t held;
 static volatile uint32_t clicks;
 static volatile bool double_click;
-static uint64_t last_press; /* in PIT ticks */
+static volatile int32_t wheel; /* notches, positive toward the user */
+static uint64_t last_press;    /* in PIT ticks */
 static bool ready;
 
 /* ---- The vmmouse --------------------------------------------------------- */
@@ -118,6 +119,7 @@ static void vmmouse_drain(void)
             return;
         }
         const struct vmport data = vmport_call(VMMOUSE_DATA, 4);
+        wheel = wheel + (int8_t)(uint8_t)data.d; /* QEMU: -1 a notch up */
         absolute_x = data.b;
         absolute_y = data.c;
         set_buttons((uint8_t)(((data.a & VMMOUSE_LEFT) ? MOUSE_LEFT : 0) |
@@ -191,4 +193,16 @@ void mouse_take(struct mouse_state *state)
     moved_x = moved_y = 0;
     clicks = 0;
     cpu_interrupts_restore(enabled);
+}
+
+int32_t mouse_take_wheel(void)
+{
+    const bool enabled = cpu_interrupts_save();
+    if (absolute) {
+        vmmouse_drain();
+    }
+    const int32_t notches = wheel;
+    wheel = 0;
+    cpu_interrupts_restore(enabled);
+    return notches;
 }
