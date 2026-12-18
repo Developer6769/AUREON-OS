@@ -28,6 +28,13 @@
 #define SYS_SCREEN_SIZE 14
 #define SYS_SPAWN       15
 #define SYS_WAIT        16
+#define SYS_OPEN        17
+#define SYS_CLOSE       18
+#define SYS_READ        19
+#define SYS_WRITE_FD    20
+#define SYS_SEEK        21
+#define SYS_CHDIR       22
+#define SYS_GETCWD      23
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
@@ -36,6 +43,8 @@
 #define ERR_ARGUMENTS   (-3)
 #define ERR_CANNOT_RUN  (-4)
 #define ERR_NOT_CHILD   (-5)
+#define ERR_BAD_FD      (-6)
+#define ERR_NO_FD       (-7)
 #define ERR_NOT_FOUND   (-101)
 #define ERR_EXISTS      (-102)
 #define ERR_NOT_DIR     (-103)
@@ -179,6 +188,48 @@ static inline long wait_program(long id)
     return syscall3(SYS_WAIT, id, 0, 0);
 }
 
+/* Open files: a descriptor, or a negative error. */
+#define OPEN_READ   0
+#define OPEN_WRITE  1 /* made if missing, emptied */
+#define OPEN_APPEND 2 /* made if missing, kept */
+
+static inline long open(const char *path, int mode)
+{
+    return syscall3(SYS_OPEN, (long)path, mode, 0);
+}
+
+static inline long close(long fd)
+{
+    return syscall3(SYS_CLOSE, fd, 0, 0);
+}
+
+/* Bytes read from where the last read ended; 0 at the end of the file. */
+static inline long read(long fd, void *buffer, size_t size)
+{
+    return syscall3(SYS_READ, fd, (long)buffer, (long)size);
+}
+
+/* Add to the end of a file opened for writing or appending. */
+static inline long write_fd(long fd, const void *data, size_t size)
+{
+    return syscall3(SYS_WRITE_FD, fd, (long)data, (long)size);
+}
+
+static inline long seek(long fd, unsigned long offset)
+{
+    return syscall3(SYS_SEEK, fd, (long)offset, 0);
+}
+
+static inline long chdir(const char *path)
+{
+    return syscall3(SYS_CHDIR, (long)path, 0, 0);
+}
+
+static inline long getcwd(char *buffer, size_t size)
+{
+    return syscall3(SYS_GETCWD, (long)buffer, (long)size, 0);
+}
+
 static inline const char *error_name(long error)
 {
     switch (error) {
@@ -186,6 +237,10 @@ static inline const char *error_name(long error)
         return "bad arguments";
     case ERR_CANNOT_RUN:
         return "cannot run";
+    case ERR_BAD_FD:
+        return "bad file descriptor";
+    case ERR_NO_FD:
+        return "too many open files";
     case ERR_NOT_CHILD:
         return "not a child";
     case ERR_BAD_ADDRESS:
