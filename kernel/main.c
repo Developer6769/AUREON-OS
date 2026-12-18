@@ -656,8 +656,7 @@ static const char *kernel_cmdline = "";
  * The rest of boot, on the kernel's own stack. Nothing below may use the
  * bootloader's stack, which is in bootloader-reclaimable memory.
  */
-/* The LAPIC timer's rate: not used yet, the PIT still drives the
- * scheduler. */
+/* The LAPIC timer's rate, as measured against the PIT. */
 static void report_lapic_timer(uint64_t counts_per_second)
 {
     if (counts_per_second == 0) {
@@ -669,6 +668,41 @@ static void report_lapic_timer(uint64_t counts_per_second)
     console_write("[lapic] timer: ");
     console_write(number);
     console_write(" kHz (bus clock / 16), measured over 100 ms of PIT ticks\n");
+}
+
+static void lapic_timer_irq(struct interrupt_frame *frame)
+{
+    (void)frame;
+    pit_count_tick();
+}
+
+/* The LAPIC timer takes over the system's tick from the PIT, at the same
+ * period, unless lapictimer=off is on the command line. */
+static void use_lapic_timer(uint64_t counts_per_second)
+{
+    if (counts_per_second == 0) {
+        return; /* not calibrated: reported already */
+    }
+    if (cmdline_value_equals(kernel_cmdline, "lapictimer", "off")) {
+        console_write("[lapic] lapictimer=off: the PIT keeps the tick\n");
+        return;
+    }
+    const uint64_t count = counts_per_second * pit_tick_length_ns() / 1000000000ull;
+    if (count == 0 || count > UINT32_MAX) {
+        console_write("[lapic] timer rate out of range: the PIT keeps the tick\n");
+        return;
+    }
+    irq_register(IDT_IRQ_LAPIC_TIMER, lapic_timer_irq);
+    /* Interrupts off: no tick is counted twice, or lost, in between. */
+    const bool enabled = cpu_interrupts_save();
+    pit_stop_interrupts();
+    lapic_timer_start_periodic(IDT_IRQ_BASE + IDT_IRQ_LAPIC_TIMER, (uint32_t)count);
+    cpu_interrupts_restore(enabled);
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, count);
+    console_write("[lapic] timer drives the clock and the scheduler: ");
+    console_write(number);
+    console_write(" counts a tick; PIT IRQ masked\n");
 }
 
 __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
@@ -717,7 +751,9 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     } else {
         console_write("[irq] no usable I/O APIC: interrupts stay on the PICs\n");
     }
-    report_lapic_timer(lapic_timer_calibrate(10));
+    const uint64_t lapic_rate = lapic_timer_calibrate(10);
+    report_lapic_timer(lapic_rate);
+    use_lapic_timer(lapic_rate);
     battery_init();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
