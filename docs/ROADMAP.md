@@ -56,8 +56,8 @@ Dependencies are in brackets.
    later file descriptors. [none]
 2. **File descriptors and a stable system call ABI** (done: `open`, `read`,
    `write_fd`, `close`, `seek`, `chdir`, `getcwd`, in `docs/SYSCALL_ABI.md`;
-   the path-based calls kept). Left: `dup`, `stat`, `readdir`, writing at an
-   offset, descriptors for the console. [1]
+   the path-based calls kept). Left: `dup`, `readdir`, writing at an
+   offset, descriptors for the console (`stat` done). [1]
 3. **Spawn and wait:** `spawn(path, argv, envp)` (or `fork` + `exec`) and
    `waitpid`, with exit statuses. [1]
 4. **ACPI MADT and I/O APIC (done, PICs as fallback), the APIC timer** (F4), with the PICs kept as a
