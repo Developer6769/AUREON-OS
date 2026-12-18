@@ -4,8 +4,8 @@ A running log of the engineering mission: what was done, how it was
 tested, and what comes next. The audit and the plan are in
 [ROADMAP.md](ROADMAP.md); what exists is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Branch: `engineering-mission` on `origin`
-(https://github.com/Developer6769/AUREON-OS/tree/engineering-mission).
+Branch: `main` (merged from `engineering-mission`, which is kept)
+(https://github.com/Developer6769/AUREON-OS).
 
 ## How to test
 
@@ -26,10 +26,10 @@ make test                                        # one long boot session, 10-20 
 | 3 | Process table: exit status until collected (F5), per-program working directory (F2); `spawn` and `wait` system calls; `docs/SYSCALL_ABI.md` | `87923c0` | check-format, build, `make test` | pass, 772 lines |
 | 4 | MADT parser (`lib/madt.c`), unit test with a fuzz loop; boot log of CPUs and I/O APICs; `0x0x` in ACPI's hex output fixed | `c9bd5d5` | unit-test (madt: 20074 checks), `make test` | pass |
 | 5 | Ended threads freed whenever a thread sleeps (F7) | `8d8bde6` | `make test` | pass (no dedicated test) |
+| 6 | IDT gate for the LAPIC spurious vector; LAPIC id/EOI/LINT0 helpers; I/O APIC driver; ISA IRQs moved to the I/O APIC, PICs as fallback (`ioapic=off`) | `e062195`, `bba550f`, `9e55267`, `ce34963`, `9456520`, `79b7aca` | build each; `make test`, `make test-faults` on the switch | pass, 773 lines, 21 fault cases |
 
 Milestones 3-5 were tested together in one `make test` run (772 lines)
-and committed separately. Every commit is pushed to
-`origin/engineering-mission`.
+and committed separately. Every commit is pushed; since milestone 6, straight to `origin/main`.
 
 Not run this session: `make test-power`, `make test-virtio`,
 `make test-install` (none of the changes touch power, virtio or the
@@ -39,13 +39,11 @@ installer; run them before merging).
 
 From [ROADMAP.md](ROADMAP.md), P1:
 
-1. I/O APIC driver using `acpi_madt()`: route the timer and keyboard
-   through it with the PICs masked, PICs kept as fallback (P1.4, F4).
-2. APIC timer, calibrated against the PIT (P1.4).
-3. File descriptors: `open`, `read`, `write`, `close`, `dup`, `chdir`,
+1. APIC timer, calibrated against the PIT (P1.4).
+2. File descriptors: `open`, `read`, `write`, `close`, `dup`, `chdir`,
    `getcwd` (P1.2).
-4. Interrupt-driven network cards and disk (P1.5, F3).
-5. Spinlocks, atomics and per-CPU data on one CPU (P1.6); only then SMP.
+3. Interrupt-driven network cards and disk (P1.5, F3).
+4. Spinlocks, atomics and per-CPU data on one CPU (P1.6); only then SMP.
 
 Known limits of what was added:
 
