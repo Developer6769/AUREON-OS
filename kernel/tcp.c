@@ -22,6 +22,11 @@
 #define RETRANSMIT_MS  500
 #define CONNECT_RESEND 1000
 #define FIRST_PORT     40000
+/* A half-open connection (SYN answered, no ACK yet) is dropped after this,
+ * and at most BACKLOG_MAX incoming connections wait for tcp_accept(), so
+ * other hosts can never take every slot and stop outgoing connections. */
+#define SYN_TIMEOUT_MS 5000
+#define BACKLOG_MAX    (TCP_CONNECTIONS / 2)
 #define LAST_PORT      60999
 
 enum state {
@@ -45,8 +50,9 @@ struct connection {
     uint8_t *buffer; /* received data: a ring of BUFFER_SIZE bytes */
     size_t head, count;
     bool fin_received, reset;
-    int listener;  /* for an incoming connection, the listener's number; else -1 */
-    bool accepted; /* handed out by tcp_accept() */
+    int listener;         /* for an incoming connection, the listener's number; else -1 */
+    bool accepted;        /* handed out by tcp_accept() */
+    uint64_t syn_time_ms; /* when a SYN_RECEIVED connection was made */
 };
 
 static struct connection connections[TCP_CONNECTIONS];
@@ -122,15 +128,38 @@ static uint32_t initial_sequence(uint16_t port)
     return (uint32_t)(pit_ticks() * 2654435761u) ^ ((uint32_t)port << 16) ^ next_port;
 }
 
+static void release(struct connection *c);
+
+/* Free the half-open connections whose ACK never came. */
+static void expire_half_open(void)
+{
+    const uint64_t now = net_now_ms();
+    for (int i = 0; i < TCP_CONNECTIONS; i++) {
+        struct connection *k = &connections[i];
+        if (k->state == SYN_RECEIVED && now - k->syn_time_ms >= SYN_TIMEOUT_MS) {
+            release(k);
+        }
+    }
+}
+
 /* A SYN for a listener's port: a new connection, answered with SYN-ACK. */
 static void accept_syn(int listener, const uint8_t mac[6], const struct net_ip_packet *ip,
                        const struct net_tcp *in)
 {
+    expire_half_open();
     struct connection *c = NULL;
-    for (int i = 0; i < TCP_CONNECTIONS && c == NULL; i++) {
-        if (connections[i].state == FREE) {
+    int waiting = 0; /* incoming connections not yet accepted */
+    for (int i = 0; i < TCP_CONNECTIONS; i++) {
+        const struct connection *k = &connections[i];
+        if (k->state != FREE && k->state != LISTEN && k->listener >= 0 && !k->accepted) {
+            waiting++;
+        }
+        if (k->state == FREE && c == NULL) {
             c = &connections[i];
         }
+    }
+    if (waiting >= BACKLOG_MAX) {
+        c = NULL;
     }
     uint8_t *buffer = c != NULL ? kmalloc(BUFFER_SIZE) : NULL;
     if (buffer == NULL) {
@@ -149,14 +178,13 @@ static void accept_syn(int listener, const uint8_t mac[6], const struct net_ip_p
         .peer_mss = in->mss != 0 ? in->mss : 536,
         .buffer = buffer,
         .listener = listener,
+        .syn_time_ms = net_now_ms(),
     };
     for (int i = 0; i < 6; i++) {
         c->remote_mac[i] = mac[i];
     }
     send_segment(net_frame_reply(), c, NET_TCP_SYN | NET_TCP_ACK, initial, 0);
 }
-
-static void release(struct connection *c);
 
 void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
 {
@@ -336,6 +364,7 @@ int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms)
         return TCP_NO_NETWORK;
     }
     net_lock();
+    expire_half_open();
     int slot = -1;
     for (int i = 0; i < TCP_CONNECTIONS && slot < 0; i++) {
         if (connections[i].state == FREE) {
