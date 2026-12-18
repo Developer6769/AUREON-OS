@@ -39,6 +39,7 @@
 #include "kernel/sched.h"
 #include "kernel/selftest.h"
 #include "kernel/shell.h"
+#include "kernel/usercopy.h"
 #include "kernel/version.h"
 #include "kernel/vfs.h"
 #include "lib/format.h"
@@ -427,6 +428,28 @@ static void init_smep(void)
     console_write("[cpu] SMEP on: ring 0 cannot run code in user pages\n");
 }
 
+/*
+ * SMAP: the processor refuses ring 0 reads and writes of user pages unless
+ * RFLAGS.AC is set, which only kernel/usercopy.c does, around its checked
+ * copies. A kernel bug cannot then be made to use a program's memory as
+ * kernel data. CPUID leaf 7 says whether the processor has it (EBX bit 20).
+ */
+static void init_smap(void)
+{
+    const bool has_leaf_7 = cpuid(0).eax >= 7;
+    if (!has_leaf_7 || (cpuid(7).ebx & (1u << 20)) == 0) {
+        console_write("[cpu] SMAP: not supported by this processor\n");
+        return;
+    }
+    cpu_write_cr4(cpu_read_cr4() | CPU_CR4_SMAP);
+    if ((cpu_read_cr4() & CPU_CR4_SMAP) == 0) {
+        panic("SMAP was not enabled");
+    }
+    cpu_clac();
+    usercopy_enable_smap();
+    console_write("[cpu] SMAP on: ring 0 reaches user pages only through usercopy\n");
+}
+
 /* Replace Limine's page tables with the kernel's own. */
 static void init_virtual_memory(void)
 {
@@ -438,6 +461,7 @@ static void init_virtual_memory(void)
     vmm_init(memmap_request.response, kernel->physical_base, kernel->virtual_base);
     vmm_self_test();
     init_smep();
+    init_smap();
     init_guarded_ist_stacks();
     kheap_init();
     kheap_self_test();

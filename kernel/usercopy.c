@@ -4,6 +4,7 @@
  */
 #include "kernel/usercopy.h"
 
+#include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
 #include "kernel/sched.h"
 #include "mm/vmm.h"
@@ -13,6 +14,27 @@
 #include <stdint.h>
 
 #define PAGE_MASK (~(uint64_t)(PAGING_PAGE_SIZE - 1))
+
+bool usercopy_smap;
+
+void usercopy_enable_smap(void)
+{
+    usercopy_smap = true;
+}
+
+static void open_user_access(void)
+{
+    if (usercopy_smap) {
+        cpu_stac();
+    }
+}
+
+static void close_user_access(void)
+{
+    if (usercopy_smap) {
+        cpu_clac();
+    }
+}
 
 bool user_range(uint64_t address, uint64_t length, bool write)
 {
@@ -42,9 +64,11 @@ bool copy_from_user(void *to, uint64_t from, size_t length)
     /* The program's address space is the one loaded. */
     const volatile uint8_t *in = (const volatile uint8_t *)(uintptr_t)from;
     uint8_t *out = to;
+    open_user_access();
     for (size_t i = 0; i < length; i++) {
         out[i] = in[i];
     }
+    close_user_access();
     return true;
 }
 
@@ -55,9 +79,11 @@ bool copy_to_user(uint64_t to, const void *from, size_t length)
     }
     volatile uint8_t *out = (volatile uint8_t *)(uintptr_t)to;
     const uint8_t *in = from;
+    open_user_access();
     for (size_t i = 0; i < length; i++) {
         out[i] = in[i];
     }
+    close_user_access();
     return true;
 }
 
@@ -69,7 +95,9 @@ bool copy_string_from_user(char *to, uint64_t from, size_t size)
         if ((i == 0 || (at & ~PAGE_MASK) == 0) && !user_range(at, 1, false)) {
             return false;
         }
+        open_user_access();
         to[i] = *(const volatile char *)(uintptr_t)at;
+        close_user_access();
         if (to[i] == '\0') {
             return true;
         }

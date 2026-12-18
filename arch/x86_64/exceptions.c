@@ -11,6 +11,7 @@
 #include "kernel/panic.h"
 #include "kernel/process.h"
 #include "kernel/syscall.h"
+#include "kernel/usercopy.h"
 #include "lib/format.h"
 
 #include <stdint.h>
@@ -137,6 +138,7 @@ static void report_exception(const struct interrupt_frame *frame)
 
 void interrupt_dispatch(struct interrupt_frame *frame)
 {
+    usercopy_interrupt_entry(); /* before anything can touch memory */
     if (frame->vector >= IDT_IRQ_BASE && frame->vector < IDT_IRQ_BASE + IDT_IRQ_COUNT) {
         irq_dispatch(frame);
         return;
