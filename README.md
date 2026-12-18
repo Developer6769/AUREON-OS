@@ -285,6 +285,7 @@ make run      # boot in QEMU; serial output appears in the terminal (Ctrl-A X qu
 make run-gui  # the same, with a window: type there to use the shell
 make test     # boot in QEMU and verify the expected serial output
 make test-power   # boot, type shutdown or reboot, verify QEMU exits
+make test-fallback # boot on the PICs and the PIT, the fallbacks of the APICs
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 make test-virtio  # the network on a virtio-net card
 make test-install # install on a blank disk, then boot that disk alone
