@@ -71,6 +71,7 @@ KERNEL_SRCS := \
 	kernel/usercopy.c \
 	kernel/programs.c \
 	kernel/power.c \
+	kernel/random.c \
 	kernel/battery.c \
 	kernel/acpi.c \
 	kernel/console.c \
