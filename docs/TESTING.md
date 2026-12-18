@@ -12,8 +12,11 @@ Test categories that do not exist yet are listed as planned.
 | QEMU boot test | `make test` | Yes | Implemented |
 | QEMU shutdown and reboot tests | `make test-power` | Yes | Implemented |
 | QEMU fault-injection tests | `make test-faults` | Yes | Implemented |
-| Host-side unit tests | `make unit-test` | Yes | Implemented |
-| Regression tests | — | — | Planned (added with the first fixed bug) |
+| QEMU boot test on a virtio-net card | `make test-virtio` | Yes | Implemented |
+| QEMU install test: install on a blank disk, then boot that disk alone | `make test-install` | Yes | Implemented |
+| Host-side unit tests (with AddressSanitizer and UBSan) | `make unit-test` | Yes | Implemented |
+| FAT interoperability with mtools, both ways | `make test-fat` | Yes | Implemented |
+| Regression tests | part of the above | Yes | Implemented: fixed bugs get a check where the fault can be produced (see [ROADMAP.md](ROADMAP.md); F7 has none): fault cases such as `stack-smash`, shell steps such as `fault pointers`, `fault files` and `fault dir &`, unit tests such as `test_fat` and `test_madt` |
 
 ## Formatting
 
