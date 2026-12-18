@@ -41,4 +41,8 @@ uint64_t irq_spurious_count(void);
  * is no I/O APIC or one of the registered IRQs has no pin. */
 bool irq_use_ioapic(const struct madt_info *madt);
 
+/* Stop ISA IRQ `irq` from arriving, wherever it comes from; its handler
+ * stays registered. */
+void irq_mask(unsigned int irq);
+
 #endif /* AUREON_ARCH_X86_64_IRQ_H */
