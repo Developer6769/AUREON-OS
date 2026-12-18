@@ -287,6 +287,54 @@ static enum fat_result set_entry(struct fat_fs *fs, uint32_t cluster, uint32_t v
     return FAT_OK;
 }
 
+/*
+ * The "cleanly unmounted" bit in entry 1 of the FAT (FAT16: bit 15, FAT32:
+ * bit 27; FAT12 has none). It is turned off before a change and back on
+ * once the change is wholly on the disk, so a volume found with it off
+ * was cut short in the middle of one.
+ */
+static uint32_t clean_bit(const struct fat_fs *fs)
+{
+    return fs->type == 32 ? 0x08000000u : fs->type == 16 ? 0x8000u : 0;
+}
+
+static enum fat_result read_clean(struct fat_fs *fs, bool *clean)
+{
+    *clean = true;
+    if (clean_bit(fs) == 0) {
+        return FAT_OK;
+    }
+    uint8_t *p;
+    const enum fat_result r = fat_byte(fs, 0, fs->type == 32 ? 4 : 2, &p);
+    if (r == FAT_OK) {
+        *clean = ((fs->type == 32 ? get32(p) : get16(p)) & clean_bit(fs)) != 0;
+    }
+    return r;
+}
+
+/* Set the bit in every copy of the FAT, and write it at once. */
+static enum fat_result write_clean(struct fat_fs *fs, bool clean)
+{
+    const uint32_t bit = clean_bit(fs);
+    if (bit == 0) {
+        return FAT_OK;
+    }
+    for (uint32_t i = 0; i < fs->fat_count; i++) {
+        uint8_t *p;
+        const enum fat_result r = fat_byte(fs, i, fs->type == 32 ? 4 : 2, &p);
+        if (r != FAT_OK) {
+            return r;
+        }
+        if (fs->type == 32) {
+            put32(p, clean ? get32(p) | bit : get32(p) & ~bit);
+        } else {
+            put16(p, clean ? get16(p) | bit : get16(p) & ~bit);
+        }
+        store(fs);
+    }
+    return flush(fs);
+}
+
 /* The cluster after `cluster` in its chain; 0 at the end. */
 static enum fat_result next_cluster(struct fat_fs *fs, uint32_t cluster, uint32_t *next)
 {
@@ -339,12 +387,21 @@ static enum fat_result alloc_cluster(struct fat_fs *fs, uint32_t previous, bool 
         if (value != 0) {
             continue;
         }
+        /* A directory's new cluster is zeroed on the disk before anything
+         * links to it: a crash must never show its old bytes as entries.
+         * (Writing to a free cluster changes nothing anyone can see.) */
+        if (zero) {
+            r = zero_cluster(fs, c);
+            if (r == FAT_OK) {
+                r = flush(fs);
+            }
+            if (r != FAT_OK) {
+                return r;
+            }
+        }
         r = set_entry(fs, c, FAT_EOC);
         if (r == FAT_OK && previous != 0) {
             r = set_entry(fs, previous, c);
-        }
-        if (r == FAT_OK && zero) {
-            r = zero_cluster(fs, c);
         }
         *cluster = c;
         return r;
@@ -1184,6 +1241,12 @@ enum fat_result fat_mount(struct fat_fs *fs, const struct fat_device *device)
     }
     fs->label[end] = '\0';
     fs->next_free = 2;
+    bool clean;
+    const enum fat_result c = read_clean(fs, &clean);
+    if (c != FAT_OK) {
+        return c;
+    }
+    fs->mounted_dirty = !clean;
     return FAT_OK;
 }
 
@@ -1357,7 +1420,15 @@ static enum fat_result append_data(struct fat_fs *fs, struct found *entry, const
         written += n;
         entry->size += n;
     }
-    /* Record what was written, even after an error. */
+    /* The data and the chain reach the disk before the entry whose size
+     * and first cluster point at them: a crash in between leaves the file
+     * as it was, and at worst clusters that nothing uses (lost, which
+     * fat_check() frees). Then record what was written, even after an
+     * error. */
+    const enum fat_result f = flush(fs);
+    if (f != FAT_OK) {
+        return r != FAT_OK ? r : f;
+    }
     const enum fat_result u = update_entry(fs, entry);
     return r != FAT_OK ? r : u;
 }
@@ -1389,11 +1460,18 @@ static enum fat_result write_file(struct fat_fs *fs, const char *path, const voi
             return FAT_IS_DIRECTORY;
         }
         if (!append) {
-            r = free_chain(fs, entry.cluster);
+            /* Empty the entry on the disk first, and only then free its
+             * clusters: never may an entry point at freed clusters, which
+             * the new data (or another file) could take. */
+            const uint32_t old = entry.cluster;
             entry.cluster = 0;
             entry.size = 0;
+            r = update_entry(fs, &entry);
             if (r == FAT_OK) {
-                r = update_entry(fs, &entry);
+                r = flush(fs);
+            }
+            if (r == FAT_OK) {
+                r = free_chain(fs, old);
             }
         }
     }
@@ -1448,6 +1526,11 @@ static enum fat_result make_directory(struct fat_fs *fs, const char *path)
     if (r == FAT_OK) {
         r = write_slot(fs, (struct slot){cluster_lba(fs, cluster), ENTRY_SIZE}, entry);
     }
+    /* The new directory (its chain, zeroed cluster, "." and "..") is on
+     * the disk before its parent names it. */
+    if (r == FAT_OK) {
+        r = flush(fs);
+    }
     struct found made;
     if (r == FAT_OK) {
         r = add_entry(fs, directory, name, name_length, ATTR_DIRECTORY, cluster, &made);
@@ -1496,7 +1579,9 @@ static enum fat_result remove_path(struct fat_fs *fs, const char *path)
             return r;
         }
     }
-    return free_chain(fs, t.entry.cluster);
+    /* The entry is gone from the disk before its clusters are freed. */
+    r = flush(fs);
+    return r != FAT_OK ? r : free_chain(fs, t.entry.cluster);
 }
 
 enum fat_result fat_free_clusters(struct fat_fs *fs, uint32_t *free_clusters)
@@ -1666,7 +1751,24 @@ enum fat_result fat_check(struct fat_fs *fs, void *memory, bool fix_lost, struct
     if (report->lost_clusters != 0) {
         tell(&k, fix_lost ? "lost clusters freed" : "lost clusters (in use, but in no file)", "");
     }
-    return flush(fs);
+    if (fs->mounted_dirty) {
+        tell(&k, "the volume was not cleanly unmounted (a change was cut short)", "");
+    }
+    const enum fat_result f = flush(fs);
+    if (f != FAT_OK) {
+        return f;
+    }
+    /* Repaired, with nothing left that a repair cannot mend: clean again.
+     * (A file whose chain is longer than its size only wastes space.) */
+    if (fix_lost && fs->mounted_dirty && report->cross_links == 0 && report->bad_chains == 0 &&
+        !report->incomplete) {
+        const enum fat_result w = write_clean(fs, true);
+        if (w != FAT_OK) {
+            return w;
+        }
+        fs->mounted_dirty = false;
+    }
+    return FAT_OK;
 }
 
 const char *fat_result_name(enum fat_result result)
@@ -1700,27 +1802,44 @@ const char *fat_result_name(enum fat_result result)
     return "unknown error";
 }
 
-/* The calls that change the disk: each writes everything back before it
- * returns, even after an error, so that the disk stays consistent. */
+/*
+ * The calls that change the disk. Each marks the volume in use first,
+ * writes in an order that keeps the volume sound wherever it is cut short
+ * (see append_data(), write_file(), make_directory(), remove_path() and
+ * alloc_cluster()), writes everything back before it returns, even after
+ * an error, and then marks the volume clean again, unless it was already
+ * dirty when mounted: that stays for fat_check() to see.
+ */
 
-static enum fat_result flushed(struct fat_fs *fs, enum fat_result r)
+static enum fat_result begin_change(struct fat_fs *fs)
 {
-    const enum fat_result f = flush(fs);
+    return write_clean(fs, false);
+}
+
+static enum fat_result end_change(struct fat_fs *fs, enum fat_result r)
+{
+    enum fat_result f = flush(fs);
+    if (f == FAT_OK && !fs->mounted_dirty) {
+        f = write_clean(fs, true);
+    }
     return r != FAT_OK ? r : f;
 }
 
 enum fat_result fat_write(struct fat_fs *fs, const char *path, const void *data, uint32_t size,
                           bool append)
 {
-    return flushed(fs, write_file(fs, path, data, size, append));
+    const enum fat_result r = begin_change(fs);
+    return end_change(fs, r != FAT_OK ? r : write_file(fs, path, data, size, append));
 }
 
 enum fat_result fat_mkdir(struct fat_fs *fs, const char *path)
 {
-    return flushed(fs, make_directory(fs, path));
+    const enum fat_result r = begin_change(fs);
+    return end_change(fs, r != FAT_OK ? r : make_directory(fs, path));
 }
 
 enum fat_result fat_remove(struct fat_fs *fs, const char *path)
 {
-    return flushed(fs, remove_path(fs, path));
+    const enum fat_result r = begin_change(fs);
+    return end_change(fs, r != FAT_OK ? r : remove_path(fs, path));
 }

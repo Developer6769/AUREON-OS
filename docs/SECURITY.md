@@ -94,9 +94,36 @@ on their length, so a loop ends. Long names are length-checked.
 `checkfs` (and `fsck-aureon` on the build machine) reports lost clusters,
 cross-links, bad chains and size mismatches.
 
-Writes are not crash-safe: the FAT and directory sectors are written back
-in order of address at the end of each call, with no journal, so losing
-power in the middle can leave a damaged volume.
+### Losing power while writing
+
+FAT has no journal, so a change cut short cannot be undone or finished
+at the next mount. Instead, each change is written in an order that keeps
+the volume sound wherever it stops, with the cache written out at each
+step that matters:
+
+| Change | Order on the disk |
+|---|---|
+| Write or append | data and cluster chain, then the directory entry's size and first cluster |
+| Replace a file | the entry emptied, then the old clusters freed, then as above |
+| Remove | the entry marked free, then its clusters freed |
+| Make a directory, or grow one | the new cluster zeroed, then linked into a chain, then named in its parent |
+
+So after a crash no entry points at freed or unwritten clusters, no two
+files share a cluster, and a file holds either its old content or its new.
+The worst left behind is clusters that nothing uses ("lost"), and a file
+whose chain is longer than its size; `checkfs -f` frees the lost clusters.
+This assumes a single sector write is atomic, as it is on disks.
+
+On FAT16 and FAT32, a change also turns off the volume's "cleanly
+unmounted" bit (in entry 1 of the FAT) before it starts, and turns it back
+on after the last write. A volume mounted with the bit off says so at boot
+(`[fs] /disk: not cleanly unmounted ... run checkfs -f`) and stays marked
+until `checkfs -f` has repaired it. FAT12 has no such bit.
+
+`tests/unit/test_fat.c` checks this by cutting each kind of change (append,
+replace, replace below its directory, create, make a directory, remove,
+grow a directory) after every possible number of writes, on FAT32, FAT16
+and FAT12 images, and checking the volume after each cut.
 
 ## Network
 
@@ -128,7 +155,8 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 - **No encryption:** no TLS; HTTP, DNS and DHCP are in clear text and DHCP
   and ARP answers can be forged by a host on the same network.
 - **Randomness without RDRAND** is not cryptographic.
-- **No crash-safe file system writes.**
+- **No journal:** a write cut short leaves the volume sound, but the
+  change is lost, and lost clusters remain until `checkfs -f`.
 - **Hardware is trusted** to do DMA only where the kernel asks: there is no
   IOMMU.
 
