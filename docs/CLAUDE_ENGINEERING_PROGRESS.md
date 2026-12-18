@@ -30,22 +30,24 @@ make test                                        # one long boot session, 10-20 
 | 7 | i8042 read once at the I/O APIC switch; LAPIC timer calibrated against the PIT and reported | `b2f335f`, `be9eb1d`, `4c8103f`, `a826cff` | `make test` | pass, 774 lines; 62.9 MHz under QEMU |
 | 8 | Open files: a table per program; `open`, `close`, `read`, `write_fd`, `seek`, `chdir`, `getcwd`; `copy` program; `fault files` | `bb489a2` to `e4518e7` | build each; `make test` | pass, 795 lines |
 | 9 | `stat` system call, wrapper, checks in `fault files` | `1f5327c` to `4cc3084` | build each; `make test` | pass, 797 lines |
+| 10 | LAPIC timer as the tick: vector 0x30 (IRQ 16), periodic at the PIT tick's period, PIT IRQ masked; `lapictimer=off` keeps the PIT | `d7dae5c` to `7b48eb7` | build each; `make test`, `make test-faults`, `make test-power`, `make test-install`, `make test-virtio` | pass, 798 lines, 21 fault cases, shutdown, reboot, install, installed, virtio |
+| 11 | Audit of the docs against the code: boot log said 16 IRQ gates (17 since vector 0x30), now tied to `IDT_IRQ_COUNT` by a static assert; stale "Planned" rows in MEMORY, PCI, TIMER, VIRTUAL_MEMORY, ARCHITECTURE, INTERRUPTS; TESTING.md missing three CI targets; README's syscall list (15 of 25) and command count (80 of 81) | `0dde6a4` to `348fa22` | build, check-format, `fault-de` boot; `make test` after | see below |
+| 12 | `make test-fallback` (in CI): boots with `ioapic=off lapictimer=off`, types `sleep 1` and `uptime`, powers off | see git log | `make test-fallback`; mutation (PIT masked with the LAPIC timer off) fails it on `aureon> uptime` | pass, 46 lines |
 
 Milestones 3-5 were tested together in one `make test` run (772 lines)
 and committed separately. Every commit is pushed; since milestone 6, straight to `origin/main`.
 
-Not run this session: `make test-power`, `make test-virtio`,
-`make test-install` (none of the changes touch power, virtio or the
-installer; run them before merging).
+`make test-power`, `make test-install` and `make test-virtio` were run
+after milestone 10 and passed. The `ioapic=off` and `lapictimer=off`
+fallbacks are tested since milestone 12.
 
 ## Outstanding, in order
 
 From [ROADMAP.md](ROADMAP.md), P1:
 
-1. APIC timer as the scheduler's tick (calibration done) (P1.4).
-2. `dup`, `readdir`, writing at an offset (rest of P1.2).
-3. Interrupt-driven network cards and disk (P1.5, F3).
-4. Spinlocks, atomics and per-CPU data on one CPU (P1.6); only then SMP.
+1. `dup`, `readdir`, writing at an offset (rest of P1.2).
+2. Interrupt-driven network cards and disk (P1.5, F3).
+3. Spinlocks, atomics and per-CPU data on one CPU (P1.6); only then SMP.
 
 Known limits of what was added:
 
