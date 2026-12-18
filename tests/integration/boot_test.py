@@ -1639,6 +1639,9 @@ def expected_lines(case: str) -> list[str]:
             r"DNS 10\.0\.2\.3, lease [1-9][0-9]* s",
             lit("[fs] /disk: no FAT filesystem on the disk "
                 "(type 'format disk' to make one)"),
+            # QEMU's MADT: one CPU, one I/O APIC at the usual address.
+            r"\[acpi\] MADT: 1 CPU, 1 I/O APIC \(first at 0xfec00000\), [0-9]+ IRQ "
+            r"overrides; local APIC at 0xfee00000",
             # QEMU's DSDT and the test's SSDT, with its battery.
             r"\[acpi\] DSDT and 1 SSDT: [1-9][0-9]* objects",
             lit("[battery] \\_SB_.BAT0"),

@@ -10,6 +10,7 @@
 #include "kernel/console.h"
 #include "lib/aml.h"
 #include "lib/format.h"
+#include "lib/madt.h"
 #include "lib/string.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
@@ -372,11 +373,45 @@ static void write_dec(uint64_t n)
 static void write_hex(uint64_t n)
 {
     char text[24];
-    format_hex_u64(text, sizeof text, n, 1);
-    console_write("0x");
+    format_hex_u64(text, sizeof text, n, 1); /* "0x" included */
     console_write(text);
 }
 
+/* The MADT: processors and interrupt controllers. */
+static struct madt_info madt;
+static bool madt_found;
+
+static void report_madt(bool ok)
+{
+    if (!ok) {
+        console_write("[acpi] MADT malformed or bad checksum: ignored\n");
+        return;
+    }
+    size_t enabled = 0;
+    for (size_t i = 0; i < madt.cpu_count; i++) {
+        enabled += madt.cpus[i].enabled;
+    }
+    console_write("[acpi] MADT: ");
+    write_dec(enabled);
+    console_write(enabled == 1 ? " CPU, " : " CPUs, ");
+    write_dec(madt.ioapic_count);
+    console_write(madt.ioapic_count == 1 ? " I/O APIC" : " I/O APICs");
+    if (madt.ioapic_count > 0) {
+        console_write(" (first at ");
+        write_hex(madt.ioapics[0].address);
+        console_write(")");
+    }
+    console_write(", ");
+    write_dec(madt.override_count);
+    console_write(" IRQ overrides; local APIC at ");
+    write_hex(madt.lapic_address);
+    console_write("\n");
+}
+
+const struct madt_info *acpi_madt(void)
+{
+    return madt_found ? &madt : NULL;
+}
 bool acpi_ready(void)
 {
     return ready;
@@ -422,6 +457,12 @@ bool acpi_init(uint64_t rsdp_address)
             const uint64_t x_dsdt = length >= 148 ? le(fadt + 140, 8) : 0;
             dsdt = read_table(x_dsdt != 0 ? x_dsdt : le(fadt + 40, 4), &dsdt_length);
             kfree(fadt);
+        } else if (memcmp(header, "APIC", 4) == 0 && !madt_found) {
+            uint32_t length;
+            uint8_t *table = read_table(address, &length);
+            madt_found = table != NULL && madt_parse(table, length, &madt);
+            kfree(table);
+            report_madt(madt_found);
         } else if (memcmp(header, "ECDT", 4) == 0 && ecdt == NULL) {
             ecdt = read_table(address, &ecdt_length);
         }
