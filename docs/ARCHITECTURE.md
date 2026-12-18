@@ -55,7 +55,7 @@ the gaps named), **Missing**.
 | Kernel heap | `mm/heap.c`, `mm/kheap.c` | Implemented, with header checks and double-free detection |
 | CPU protections | `kernel/main.c` | SMEP and SMAP where the CPU has them |
 | Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; the LAPIC timer as the tick; no MSI |
-| ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its CPUs, I/O APICs and IRQ overrides logged, not yet used |
+| ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
 | Scheduler and threads | `kernel/sched.c` | Implemented for one CPU: 16 threads, round robin, 50 ms slices, sleep, mutexes with owners, kill |
 | SMP | | Missing: one CPU; no spinlocks, per-CPU data or AP start-up |
@@ -72,7 +72,7 @@ the gaps named), **Missing**.
 | Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel, fixed windows, PS/2 mouse; no window manager or GUI programs |
 | Driver framework | | Missing: each driver is found and started by name from `kmain()` |
 | IOMMU | | Missing |
-| Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers, mtools interop, QEMU boot tests on two network cards, install, power, 20 fault-injection boots |
+| Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers, mtools interop, QEMU boot tests on two network cards, install, power, 21 fault-injection boots |
 
 ## Boot sequence
 
