@@ -110,9 +110,15 @@ included, each with a 64 KiB receive ring.
   half the slots may hold connections not yet taken by `tcp_accept()`.
   Beyond that, a SYN is answered with RST. Without these limits, any host
   could keep every slot half-open and stop outgoing connections.
-- **Sending:** `tcp_send()` sends one segment at a time (at most the
-  peer's MSS) and waits for it to be acknowledged, resending every
-  500 ms.
+- **Sending:** `tcp_send()` keeps several segments in flight (go-back-N):
+  it sends while the unacknowledged bytes stay within the peer's advertised
+  window and 8 segments (`SEND_SEGMENTS`), each at most the peer's MSS,
+  then waits for acknowledgements. If nothing new is acknowledged for
+  500 ms, it sends again from the oldest unacknowledged byte. A zero window
+  is probed with one byte every 500 ms, and a window update wakes the
+  sender at once. The data stays in the caller's buffer until all of it is
+  acknowledged, so `tcp_send()` returns only then; it gives up with
+  `TCP_TIMEOUT` after its timeout with no progress.
 - **Receiving:** only in-order data is kept; anything else is
   acknowledged with what we expect next, and the peer resends it. The
   advertised window is the free space in the ring.
@@ -158,8 +164,10 @@ resolved and refused (403) if they lead outside the served directory.
 
 ## Known limitations
 
-- **Slow TCP:** one segment in flight at a time, no congestion control, no
-  window scaling, no selective acknowledgement, no out-of-order buffering.
+- **Simple TCP:** at most 8 segments in flight, a fixed limit rather than
+  congestion control (no slow start, no fast retransmit); go-back-N
+  resends everything after a loss; no window scaling, no selective
+  acknowledgement, no out-of-order buffering on receive.
 - **No TIME-WAIT:** a closed connection's slot is reused at once.
 - **No IP fragment reassembly**, and no IP options are interpreted.
 - **No sockets for user programs:** only the kernel and the shell use the
@@ -176,8 +184,9 @@ resolved and refused (403) if they lead outside the served directory.
 build and parse packets on the host, malformed ones included, under
 AddressSanitizer and UBSan. The boot test (`make test`, and
 `make test-virtio` for virtio-net) runs DHCP, `ping`, `host`, `wget`
-(checked by CRC-32), `nc`, a UDP exchange, `netstat` and `httpd` with a
-request from the host through a QEMU port forward. QEMU's user-mode
+(checked by CRC-32), `nc`, a UDP exchange, `netstat` and `httpd`, with
+the host fetching pages through a QEMU port forward, among them a
+200000-byte file compared byte for byte (many segments in flight). QEMU's user-mode
 network completes TCP handshakes itself and cannot deliver forged ARP or
 broadcast pings, so the SYN, ARP and broadcast protections above are not
 exercised by a test.

@@ -39,7 +39,9 @@ int tcp_listen(uint16_t port);
  * or an error (TCP_TIMEOUT). */
 int tcp_accept(int listener, uint64_t timeout_ms);
 
-/* Send all of `data`; TCP_OK or an error. */
+/* Send all of `data`, several segments at a time within the peer's
+ * window, and return once all of it is acknowledged: TCP_OK, or an error.
+ * TCP_TIMEOUT if nothing new is acknowledged for `timeout_ms`. */
 int tcp_send(int connection, const void *data, size_t size, uint64_t timeout_ms);
 
 /*

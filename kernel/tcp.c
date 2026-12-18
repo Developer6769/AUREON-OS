@@ -17,9 +17,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BUFFER_SIZE    65536u
-#define OUR_MSS        (NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_TCP_HEADER)
-#define RETRANSMIT_MS  500
+#define BUFFER_SIZE   65536u
+#define OUR_MSS       (NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_TCP_HEADER)
+#define RETRANSMIT_MS 500
+/* Segments tcp_send() keeps in flight at most, within the peer's window. A
+ * fixed limit, not congestion control: it only keeps one send from
+ * flooding a slow path with a whole 64 KiB window at once. */
+#define SEND_SEGMENTS  8
 #define CONNECT_RESEND 1000
 #define FIRST_PORT     40000
 /* A half-open connection (SYN answered, no ACK yet) is dropped after this,
@@ -47,7 +51,10 @@ struct connection {
     uint32_t send_next;
     uint32_t receive_next;
     uint16_t peer_mss;
-    uint8_t *buffer; /* received data: a ring of BUFFER_SIZE bytes */
+    uint32_t peer_window; /* bytes the peer last said it can take */
+    uint32_t wait_mark;   /* send_unacked when tcp_send() began to wait */
+    uint32_t wait_window; /* and peer_window then */
+    uint8_t *buffer;      /* received data: a ring of BUFFER_SIZE bytes */
     size_t head, count;
     bool fin_received, reset;
     int listener;         /* for an incoming connection, the listener's number; else -1 */
@@ -194,6 +201,7 @@ static void accept_syn(int listener, const uint8_t mac[6], const struct net_ip_p
         .send_next = initial + 1, /* our SYN */
         .receive_next = in->sequence + 1,
         .peer_mss = in->mss != 0 ? in->mss : 536,
+        .peer_window = in->window,
         .buffer = buffer,
         .listener = listener,
         .syn_time_ms = net_now_ms(),
@@ -246,6 +254,7 @@ void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
             return;
         }
         c->send_unacked = in.acknowledgment;
+        c->peer_window = in.window;
         c->state = ESTABLISHED; /* and any data with the ACK is taken below */
     }
     if ((in.flags & NET_TCP_RST) != 0) {
@@ -264,14 +273,17 @@ void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
             c->receive_next = in.sequence + 1;
             c->send_unacked = in.acknowledgment;
             c->peer_mss = in.mss != 0 ? in.mss : 536;
+            c->peer_window = in.window;
             c->state = ESTABLISHED;
             send_ack(c);
         }
         return;
     }
-    if ((in.flags & NET_TCP_ACK) != 0 && seq_before(c->send_unacked, in.acknowledgment) &&
+    if ((in.flags & NET_TCP_ACK) != 0 && seq_after_or_equal(in.acknowledgment, c->send_unacked) &&
         seq_after_or_equal(c->send_next, in.acknowledgment)) {
+        /* No window scaling is offered, so the window is in bytes. */
         c->send_unacked = in.acknowledgment;
+        c->peer_window = in.window;
     }
     bool acknowledge = in.payload_size > 0 || (in.flags & (NET_TCP_FIN | NET_TCP_SYN)) != 0;
     if (in.sequence == c->receive_next && !c->fin_received) {
@@ -319,6 +331,13 @@ static bool connected_or_reset(const struct connection *c)
 static bool all_acknowledged(const struct connection *c)
 {
     return c->send_unacked == c->send_next || c->reset;
+}
+
+/* Since tcp_send() began to wait: something new acknowledged, the window
+ * opened wider, or a reset. */
+static bool progressed(const struct connection *c)
+{
+    return c->send_unacked != c->wait_mark || c->peer_window > c->wait_window || c->reset;
 }
 
 static bool readable(const struct connection *c)
@@ -482,6 +501,81 @@ int tcp_accept(int listener, uint64_t timeout_ms)
     }
 }
 
+/*
+ * Go-back-N: keep sending while the bytes in flight stay within the
+ * peer's window and SEND_SEGMENTS segments, then wait for acknowledgements.
+ * If none comes for RETRANSMIT_MS, send again from the oldest byte not
+ * acknowledged. The data stays in the caller's buffer until every byte is
+ * acknowledged, so it needs no copy. A zero window is probed with one byte
+ * each RETRANSMIT_MS. Gives up after `timeout_ms` with no progress.
+ */
+static int send_locked(struct connection *c, const uint8_t *bytes, size_t size, uint64_t timeout_ms)
+{
+    size_t segment = c->peer_mss < OUR_MSS ? c->peer_mss : OUR_MSS;
+    if (segment == 0) {
+        segment = 1;
+    }
+    const uint32_t first = c->send_next; /* the sequence number of bytes[0] */
+    size_t sent = 0;                     /* bytes sent at least once, or resent up to */
+    size_t acknowledged = 0;
+    uint64_t progress_at = net_now_ms(); /* when something was last acknowledged */
+    int result = TCP_OK;
+    while (acknowledged < size) {
+        /* Fill the window. */
+        const size_t limit_by_count = SEND_SEGMENTS * segment;
+        size_t window = c->peer_window < limit_by_count ? c->peer_window : limit_by_count;
+        if (window == 0 && sent == acknowledged && net_now_ms() - progress_at >= RETRANSMIT_MS) {
+            window = 1; /* a probe, so a reopened window is heard of */
+        }
+        while (sent < size && sent - acknowledged < window) {
+            size_t n = size - sent;
+            if (n > segment) {
+                n = segment;
+            }
+            if (n > window - (sent - acknowledged)) {
+                n = window - (sent - acknowledged);
+            }
+            uint8_t *payload = net_frame_out() + NET_ETH_HEADER + NET_IP_HEADER + NET_TCP_HEADER;
+            for (size_t i = 0; i < n; i++) {
+                payload[i] = bytes[sent + i];
+            }
+            const uint32_t sequence = first + (uint32_t)sent;
+            send_segment(net_frame_out(), c, NET_TCP_ACK | NET_TCP_PSH, sequence, n);
+            sent += n;
+            if (seq_before(c->send_next, first + (uint32_t)sent)) {
+                c->send_next = first + (uint32_t)sent;
+            }
+        }
+        /* Wait for an acknowledgement, at most until a resend is due. */
+        c->wait_mark = c->send_unacked;
+        c->wait_window = c->peer_window;
+        const uint64_t until = net_now_ms() + RETRANSMIT_MS;
+        wait_until(c, progressed, until);
+        if (c->reset || c->state != ESTABLISHED) {
+            result = c->reset ? TCP_RESET : TCP_CLOSED;
+            break;
+        }
+        const size_t now_acknowledged = (size_t)(c->send_unacked - first);
+        if (now_acknowledged > acknowledged && now_acknowledged <= size) {
+            acknowledged = now_acknowledged;
+            progress_at = net_now_ms();
+            if (sent < acknowledged) {
+                sent = acknowledged;
+            }
+        } else if (net_now_ms() >= until || net_now_ms() - progress_at >= RETRANSMIT_MS) {
+            if (net_now_ms() - progress_at >= timeout_ms) {
+                result = TCP_TIMEOUT;
+                break;
+            }
+            sent = acknowledged; /* go back: resend from the oldest byte */
+        }
+    }
+    return result;
+}
+
+/* Offsets within one send_locked() are 32-bit sequence numbers apart. */
+#define SEND_PIECE_MAX (1u << 30)
+
 int tcp_send(int connection, const void *data, size_t size, uint64_t timeout_ms)
 {
     net_lock();
@@ -492,35 +586,11 @@ int tcp_send(int connection, const void *data, size_t size, uint64_t timeout_ms)
         return error;
     }
     const uint8_t *bytes = data;
-    size_t sent = 0;
     int result = TCP_OK;
-    while (sent < size && result == TCP_OK) {
-        size_t n = size - sent;
-        if (n > c->peer_mss) {
-            n = c->peer_mss;
-        }
-        if (n > OUR_MSS) {
-            n = OUR_MSS;
-        }
-        const uint32_t sequence = c->send_next;
-        c->send_next += (uint32_t)n;
-        const uint64_t until = net_now_ms() + timeout_ms;
-        bool acknowledged = false;
-        while (!acknowledged && net_now_ms() < until) {
-            uint8_t *payload = net_frame_out() + NET_ETH_HEADER + NET_IP_HEADER + NET_TCP_HEADER;
-            for (size_t i = 0; i < n; i++) {
-                payload[i] = bytes[sent + i];
-            }
-            send_segment(net_frame_out(), c, NET_TCP_ACK | NET_TCP_PSH, sequence, n);
-            const uint64_t resend = net_now_ms() + RETRANSMIT_MS;
-            acknowledged = wait_until(c, all_acknowledged, resend < until ? resend : until);
-        }
-        if (c->reset) {
-            result = TCP_RESET;
-        } else if (!acknowledged) {
-            result = TCP_TIMEOUT;
-        }
-        sent += n;
+    for (size_t done = 0; done < size && result == TCP_OK;) {
+        const size_t n = size - done < SEND_PIECE_MAX ? size - done : SEND_PIECE_MAX;
+        result = send_locked(c, bytes + done, n, timeout_ms);
+        done += n;
     }
     net_unlock();
     return result;
