@@ -17,6 +17,7 @@
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/gdt_descriptor.h"
 #include "arch/x86_64/idt.h"
+#include "arch/x86_64/irq.h"
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pic.h"
 #include "arch/x86_64/tss.h"
@@ -692,6 +693,15 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     vfs_mount_disk();
     acpi_init(rsdp_request.response != NULL ? (uint64_t)(uintptr_t)rsdp_request.response->address
                                             : 0);
+    /* The I/O APIC takes the IRQs over from the PICs, which stay as the
+     * fallback: without one, or with ioapic=off on the command line. */
+    if (cmdline_value_equals(kernel_cmdline, "ioapic", "off")) {
+        console_write("[irq] ioapic=off: interrupts stay on the PICs\n");
+    } else if (irq_use_ioapic(acpi_madt())) {
+        console_write("[irq] interrupts through the I/O APIC; PICs masked\n");
+    } else {
+        console_write("[irq] no usable I/O APIC: interrupts stay on the PICs\n");
+    }
     battery_init();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
