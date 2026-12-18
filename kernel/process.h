@@ -13,6 +13,8 @@
 #ifndef AUREON_KERNEL_PROCESS_H
 #define AUREON_KERNEL_PROCESS_H
 
+#include "lib/path.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -22,6 +24,7 @@
 #define PROCESS_ARGS_MAX    3072 /* bytes of argument strings and pointers */
 #define PROCESS_ARGC_MAX    31   /* arguments, argv[0] included */
 #define PROCESS_MAX         64   /* programs running, or ended and not yet waited for */
+#define PROCESS_FILES       8    /* open files per program */
 
 /*
  * Load the ELF executable in `data` (`size` bytes) into a new address space
@@ -58,6 +61,26 @@ const char *process_cwd(void);
 /* Whether program `id` was spawned by the running thread, and its exit
  * status is not yet collected. */
 bool process_is_child(uint32_t id);
+
+/* An open file: by path, not by inode (the VFS has none), so a file
+ * renamed or removed while open is no longer found. */
+enum process_file_mode { PROCESS_FILE_READ, PROCESS_FILE_WRITE };
+struct process_file {
+    bool open;
+    enum process_file_mode mode;
+    uint64_t offset; /* where the next read starts */
+    char path[PATH_MAX_LENGTH + 1];
+};
+
+/* The running program's open file `fd`, or NULL. Only the program itself
+ * touches its files, so no lock is needed. */
+struct process_file *process_file(int64_t fd);
+
+/* The lowest free descriptor of the running program, or -1. */
+int64_t process_file_new(void);
+
+/* Descriptor `fd`'s slot, open or not, or NULL if out of range. */
+struct process_file *process_file_slot(int64_t fd);
 
 /* Called for an exception in ring 3: report it and end the process. */
 __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint64_t address);

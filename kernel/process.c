@@ -128,6 +128,7 @@ static struct process {
     int status;
     uint64_t exit_order; /* to give up the oldest unwaited exit first */
     char cwd[PATH_MAX_LENGTH + 1];
+    struct process_file files[PROCESS_FILES];
 } processes[PROCESS_MAX];
 static uint64_t exits_so_far;
 
@@ -254,6 +255,9 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                     p->cwd[n] = cwd[n];
                 }
                 p->cwd[n] = '\0';
+                for (size_t f = 0; f < PROCESS_FILES; f++) {
+                    p->files[f].open = false;
+                }
                 p->id = id;
                 p->parent = sched_current_id();
                 p->exited = false;
@@ -309,4 +313,30 @@ __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint
     console_write("; process ended\n");
     process_record_exit(sched_current_id(), PROCESS_STATUS_FAULT);
     sched_exit();
+}
+
+struct process_file *process_file(int64_t fd)
+{
+    struct process *p = find(sched_current_id());
+    if (p == NULL || fd < 0 || fd >= PROCESS_FILES || !p->files[fd].open) {
+        return NULL;
+    }
+    return &p->files[fd];
+}
+
+int64_t process_file_new(void)
+{
+    struct process *p = find(sched_current_id());
+    for (int64_t fd = 0; p != NULL && fd < PROCESS_FILES; fd++) {
+        if (!p->files[fd].open) {
+            return fd;
+        }
+    }
+    return -1;
+}
+
+struct process_file *process_file_slot(int64_t fd)
+{
+    struct process *p = find(sched_current_id());
+    return p != NULL && fd >= 0 && fd < PROCESS_FILES ? &p->files[fd] : NULL;
 }
