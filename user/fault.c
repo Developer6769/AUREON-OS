@@ -85,6 +85,20 @@ static int bad_files(void)
     const int moved = length == 4 && hello >= 0;
     print(moved ? "chdir /bin, then open hello: found\n" : "chdir /bin, then open hello: WRONG\n");
     wrong += moved ? 0 : 1;
+    /* stat agrees with the directory, and with the bytes a read finds. */
+    struct file_stat dir, file;
+    unsigned long bytes = 0;
+    const long fd = open("/bin/hello", OPEN_READ);
+    for (long got; (got = read(fd, where, sizeof where)) > 0;) {
+        bytes += (unsigned long)got;
+    }
+    close(fd);
+    const int agrees = stat("/bin", &dir) == 0 && dir.directory == 1 && stat("hello", &file) == 0 &&
+                       file.directory == 0 && file.size == bytes;
+    print(agrees ? "stat: /bin a directory, hello's size its bytes\n" : "stat: WRONG\n");
+    wrong += agrees ? 0 : 1;
+    wrong += expect_error("stat into the kernel", stat("hello", (struct file_stat *)KERNEL_ADDRESS),
+                          ERR_BAD_ADDRESS);
     print(wrong == 0 ? "fault: every file rule held\n" : "fault: a file rule was broken\n");
     return wrong == 0 ? 0 : 1;
 }
