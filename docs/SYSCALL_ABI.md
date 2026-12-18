@@ -45,6 +45,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 21 | `seek` | fd, offset | sets where the next read starts; `offset` |
 | 22 | `chdir` | path | makes a directory the program's working directory; 0 |
 | 23 | `getcwd` | buffer, size | the working directory and its NUL; its length |
+| 24 | `stat` | path, out | two 64-bit words into `out`: the size, and 1 for a directory (0 for a file); 0 |
 
 `spawn`: `argv` is a NULL-ended array of string pointers, `argv[0]`
 included, at most 31 strings and 3072 bytes in all. The child gets its own
@@ -80,6 +81,6 @@ one stopped with Ctrl+C with 130, one killed with 137.
 
 ## Not there yet
 
-`dup`, pipes, writing at an offset, descriptors for the console, `stat`,
+`dup`, pipes, writing at an offset, descriptors for the console,
 `mmap`, sockets and environment variables; see [ROADMAP.md](ROADMAP.md).
 
