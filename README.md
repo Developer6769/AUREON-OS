@@ -69,9 +69,9 @@ To build it yourself instead, see [Quick start](#quick-start).
 
 ## Status
 
-**Milestones 0.1 (first boot), 0.2 (CPU foundations), 0.3 (physical
-memory manager), 0.4 (virtual memory) and 0.5 (kernel heap) are complete;
-Milestone 0.6 (devices) is in progress.** AUREON OS boots through UEFI
+**Milestones 0.1 to 0.9 are complete, and networking from 0.11; the
+user-mode shell (0.10) and the rest of hardening are next** (see the
+[roadmap](#roadmap) and [docs/ROADMAP.md](docs/ROADMAP.md)). AUREON OS boots through UEFI
 firmware and Limine into its own C kernel, which:
 
 - initializes the COM1 serial port, with a loopback self-test;
@@ -173,7 +173,8 @@ firmware and Limine into its own C kernel, which:
   serial port: under a title bar with a live clock, message tags in blue,
   the prompt in green, exception reports and panics in red.
 
-Serial output from QEMU:
+Serial output from QEMU (abridged, and from an earlier version: the
+boot test in `tests/integration/boot_test.py` has the current lines):
 
 ```
 AUREON OS 0.1.0-dev
@@ -253,13 +254,20 @@ boot log:
 
 - Tested only in QEMU (q35 + OVMF). Not tested on real hardware.
 - UEFI boot only; legacy BIOS boot is not supported.
-- Every CPU exception except the breakpoint is fatal: it is reported and the
-  kernel panics.
-- Hardware interrupts come only through the legacy PICs (no I/O APIC yet),
-  used by the timer and the keyboard. The keyboard is PS/2 only, US layout.
+- A CPU exception in a program ends that program; any other exception
+  except the breakpoint is reported and the kernel panics.
+- Hardware interrupts come only through the legacy PICs (no I/O APIC, MSI
+  or APIC timer yet), used by the timer, the keyboard and the mouse. The
+  network cards and the disk are polled. The keyboard is PS/2 only, US
+  layout.
+- One CPU: no SMP.
+- The shell, the desktop and the network services run in the kernel; only
+  the programs in `user/` run in user mode, with 15 system calls and no
+  file descriptors, `fork` or `exec`.
+- No users or file permissions; no IOMMU.
 - The exception (IST) stacks get guard pages only once the kernel's page
   tables are in use; during early boot they are unguarded.
-- Serial output only (COM1, polled); no framebuffer output.
+- See [docs/ROADMAP.md](docs/ROADMAP.md) for the open audit findings.
 
 ## Quick start
 
@@ -304,6 +312,8 @@ image the way `checkfs` does, both with the OS's own FAT code.
 
 ## Documentation
 
+- [Architecture](docs/ARCHITECTURE.md)
+- [Audit and roadmap](docs/ROADMAP.md)
 - [Building](docs/BUILDING.md)
 - [Boot process](docs/BOOT_PROCESS.md)
 - [Descriptor tables and interrupts](docs/INTERRUPTS.md)
@@ -325,7 +335,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 |-----------|-------|--------|
 | 0.1 | First boot, serial output | **Done** |
 | 0.2 | GDT, IDT, exception handling | **Done** |
-| 0.3 | Physical memory manager | **Done** (multi-page allocations deferred until needed) |
+| 0.3 | Physical memory manager | **Done** (single pages and contiguous runs) |
 | 0.4 | Virtual memory, paging | **Done** (kernel page tables, W^X, guarded stacks, kernel address allocator, MMIO mappings) |
 | 0.5 | Kernel heap | **Done** (`kmalloc`/`kzalloc`/`kfree` with corruption checks) |
 | 0.6 | Timer, framebuffer, keyboard, PCI | Done (PIC, LAPIC virtual wire, IRQ dispatch, PIT timer, PS/2 keyboard, framebuffer text console, PCI bus scan, kernel shell with line editing and completion) |
@@ -333,7 +343,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | 0.8 | User mode, system calls | **Done** (ELF64 programs in ring 3 with their own address spaces, `int 0x80`) |
 | 0.9 | VFS, filesystems, disk | **Done** (RAM filesystem, AHCI SATA driver, FAT12/16/32 with long names at `/disk`, checkfs, install) |
 | 0.10 | Init, shell, utilities | Planned (a kernel shell exists; this is the user-mode one) |
-| 0.11 | Networking, hardening | Networking **done** (e1000, virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening planned |
+| 0.11 | Networking, hardening | Networking **done** (e1000, virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening **in progress** (SMEP, SMAP, W^X programs, checked user copies, crash-ordered FAT writes done; see [docs/ROADMAP.md](docs/ROADMAP.md)) |
 | 1.0 | Experimental release | Planned |
 
 ## License
