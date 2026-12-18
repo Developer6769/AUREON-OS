@@ -26,11 +26,16 @@
 #define SYS_CLEAR       12
 #define SYS_MOVE_CURSOR 13
 #define SYS_SCREEN_SIZE 14
+#define SYS_SPAWN       15
+#define SYS_WAIT        16
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
 #define ERR_BAD_CALL    (-1)
 #define ERR_BAD_ADDRESS (-2)
+#define ERR_ARGUMENTS   (-3)
+#define ERR_CANNOT_RUN  (-4)
+#define ERR_NOT_CHILD   (-5)
 #define ERR_NOT_FOUND   (-101)
 #define ERR_EXISTS      (-102)
 #define ERR_NOT_DIR     (-103)
@@ -161,9 +166,28 @@ static inline void screen_size(unsigned int *columns, unsigned int *rows)
     *rows = (unsigned int)(size & 0xffff);
 }
 
+/* Start the program file at `path` with the NULL-ended `argv` (argv[0]
+ * included) as a child; its id, or a negative error. */
+static inline long spawn_program(const char *path, char *const argv[])
+{
+    return syscall3(SYS_SPAWN, (long)path, (long)argv, 0);
+}
+
+/* Wait for child `id` to end: its exit status (0 to 255), or an error. */
+static inline long wait_program(long id)
+{
+    return syscall3(SYS_WAIT, id, 0, 0);
+}
+
 static inline const char *error_name(long error)
 {
     switch (error) {
+    case ERR_ARGUMENTS:
+        return "bad arguments";
+    case ERR_CANNOT_RUN:
+        return "cannot run";
+    case ERR_NOT_CHILD:
+        return "not a child";
     case ERR_BAD_ADDRESS:
         return "bad address";
     case ERR_NOT_FOUND:

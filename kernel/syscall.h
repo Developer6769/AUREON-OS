@@ -19,7 +19,8 @@
 #define SYS_TIME     4 /* time(): milliseconds since boot */
 #define SYS_GETPID   5 /* getpid(): the thread id */
 #define SYS_YIELD    6 /* yield(): let other threads run */
-/* Files: paths are absolute, or relative to the shell's current directory.
+/* Files: paths are absolute, or relative to the program's directory (its
+ * spawner's when it started).
  * Errors are SYSCALL_ERROR_FILE - (enum vfs_error). */
 #define SYS_READ_FILE   7  /* read_file(path, buffer, size): bytes read */
 #define SYS_WRITE_FILE  8  /* write_file(path, data, size): replace a file */
@@ -30,9 +31,15 @@
 #define SYS_CLEAR       12 /* clear(): clear the screen */
 #define SYS_MOVE_CURSOR 13 /* move_cursor(x, y): from 0, 0 at the top left */
 #define SYS_SCREEN_SIZE 14 /* screen_size(): columns << 16 | rows */
+/* Programs. */
+#define SYS_SPAWN 15 /* spawn(path, argv): start a child program; its id */
+#define SYS_WAIT  16 /* wait(id): wait for a child to end; its exit status & 0xff */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
+#define SYSCALL_ERROR_ARGUMENTS   (-3) /* spawn: no argv[0], too many or too long */
+#define SYSCALL_ERROR_CANNOT_RUN  (-4) /* spawn: not an ELF file, or no room */
+#define SYSCALL_ERROR_NOT_CHILD   (-5) /* wait: not a child of the caller, or waited */
 #define SYSCALL_ERROR_FILE        (-100)
 
 /* Handle the system call in `frame`, called from interrupt_dispatch(). */

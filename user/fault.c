@@ -49,6 +49,17 @@ static int bad_pointers(void)
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "null";
+    if (what[0] == 'd') {
+        /* Its own directory, from the shell at start: a later cd in the
+         * shell must not move where "mark" is looked for. Silent until
+         * then: it runs in the background, beside the shell's prompt. */
+        sleep_ms(2000);
+        char text[32] = {0};
+        const long got = read_file("mark", text, sizeof text - 1);
+        print(got > 0 ? "fault: mark in my directory: " : "fault: no mark in my directory\n");
+        print(got > 0 ? text : "");
+        return got > 0 ? 0 : 1;
+    }
     print("fault: about to break the rules (");
     print(what);
     print(")\n");

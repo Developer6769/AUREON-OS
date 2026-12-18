@@ -836,6 +836,31 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("fault: every bad pointer was refused"),
     ]),
     (keys_for("echo status $?") + ("ret",), [lit(f"{PROMPT}echo status $?"), lit("status 0")]),
+    # A program keeps the directory it started in: the shell's cd after
+    # it starts does not move its relative paths.
+    (keys_for("echo here > /tmp/mark") + ("ret",), [lit(f"{PROMPT}echo here > /tmp/mark")]),
+    (keys_for("cd /tmp") + ("ret",), [lit(f"{PROMPT}cd /tmp")]),
+    (keys_for("fault dir &") + ("ret",), [
+        lit(f"{PROMPT}fault dir &"), r"\[[0-9]+\] fault started in the background"]),
+    (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
+    (keys_for("sleep 4") + ("ret",), [
+        lit(f"{PROMPT}sleep 4"), lit("fault: mark in my directory: here")]),
+    (keys_for("rm /tmp/mark") + ("ret",), [lit(f"{PROMPT}rm /tmp/mark")]),
+    # A program starts a child and waits for it: spawn and wait.
+    (keys_for("spawn hello x") + ("ret",), [
+        lit(f"{PROMPT}spawn hello x"),
+        r"Hello from user mode! I am process [1-9][0-9]*\.",
+        lit("  argument 1: x"),
+        lit("spawn: hello exited with status 0"),
+    ]),
+    (keys_for("spawn fault") + ("ret",), [
+        lit(f"{PROMPT}spawn fault"),
+        rf"\[process\] fault: page fault at rip={HEX64}, address 0x0000000000000000; "
+        r"process ended",
+        lit("spawn: fault exited with status 139"),
+    ]),
+    (keys_for("spawn nothing") + ("ret",), [
+        lit(f"{PROMPT}spawn nothing"), lit("spawn: nothing: no such file or directory")]),
     (keys_for("spin") + ("ret",), [lit(f"{PROMPT}spin"), lit("***** spin done")]),
     # Ctrl+C stops a program that would spin for 200 s.
     (keys_for("spin 1000") + ("ret", "ctrl-c"), [lit(f"{PROMPT}spin 1000"), r"\**\^C"]),
