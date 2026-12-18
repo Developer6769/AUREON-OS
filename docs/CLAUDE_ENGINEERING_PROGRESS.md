@@ -41,6 +41,11 @@ and committed separately. Every commit is pushed; since milestone 6, straight to
 after milestone 10 and passed. The `ioapic=off` and `lapictimer=off`
 fallbacks are tested since milestone 12.
 
+On `d1ea719` every target was run and passed: check-format, unit-test
+(42 suites), `make test` (798 lines), `make test-faults` (21 cases),
+`make test-power`, `make test-install`, `make test-virtio`,
+`make test-fallback`.
+
 ## Outstanding, in order
 
 From [ROADMAP.md](ROADMAP.md), P1:
