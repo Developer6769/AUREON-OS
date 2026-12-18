@@ -54,10 +54,10 @@ Dependencies are in brackets.
 1. **Process structure** apart from the thread: parent, children, (done:
    exit status kept until waited for, working directory), address space,
    later file descriptors. [none]
-2. **File descriptors and a stable system call ABI:** `open`, `read`,
-   `write`, `close`, `lseek`, `dup`, `stat`, `readdir`, `chdir`, `getcwd`,
-   numbered and documented in a `docs/SYSCALL_ABI.md`; the path-based calls
-   kept for the existing programs. [1]
+2. **File descriptors and a stable system call ABI** (done: `open`, `read`,
+   `write_fd`, `close`, `seek`, `chdir`, `getcwd`, in `docs/SYSCALL_ABI.md`;
+   the path-based calls kept). Left: `dup`, `stat`, `readdir`, writing at an
+   offset, descriptors for the console. [1]
 3. **Spawn and wait:** `spawn(path, argv, envp)` (or `fork` + `exec`) and
    `waitpid`, with exit statuses. [1]
 4. **ACPI MADT and I/O APIC (done, PICs as fallback), the APIC timer** (F4), with the PICs kept as a
