@@ -31,7 +31,7 @@ Each is its own commit, with a test where the fault can be produced.
 | # | Severity | Finding | Where |
 |---|---|---|---|
 | F3 | Medium | The network cards are polled: while nothing in the kernel waits on the network (and the desktop's Network window is closed), pings and connections go unanswered and frames pile up in the card's ring | `drivers/net/`, `kernel/net.c` |
-| F4 | Medium | The I/O APIC routes only the ISA IRQs; no MSI or APIC timer, and SMP cannot start | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
+| F4 | Medium | The I/O APIC routes only the ISA IRQs; no MSI, and SMP cannot start | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
 | F6 | Low | A kernel thread killed while it holds heap memory (but no mutex) leaks it: it is marked dead at once | `kernel/sched.c`: `sched_kill()` |
 | F9 | Low | The AML interpreter and the FADT/DSDT reads have not been checked against crafted firmware (the MADT parser has: `tests/unit/test_madt.c`) | `kernel/acpi.c`, `lib/aml.c` |
 | F10 | Info | No access control at all: no users, no file permissions | design |
@@ -60,8 +60,8 @@ Dependencies are in brackets.
    offset, descriptors for the console (`stat` done). [1]
 3. **Spawn and wait:** `spawn(path, argv, envp)` (or `fork` + `exec`) and
    `waitpid`, with exit statuses. [1]
-4. **ACPI MADT and I/O APIC (done, PICs as fallback), the APIC timer** (F4), with the PICs kept as a
-   fallback until the I/O APIC path passes the boot tests. [none]
+4. **ACPI MADT, I/O APIC and the APIC timer** (F4; done, with the PICs and
+   the PIT kept as fallbacks: `ioapic=off`, `lapictimer=off`). [none]
 5. **Interrupt-driven network cards and disk** (F3), on I/O APIC lines and
    then MSI. [4]
 6. **Spinlocks, atomics and per-CPU data**, replacing "interrupts off" in
