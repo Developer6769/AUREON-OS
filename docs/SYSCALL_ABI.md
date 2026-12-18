@@ -14,8 +14,8 @@ A call from ring 0 is refused with `-1`.
 Pointers are checked before use: every byte must lie in the calling
 program's user pages (writable ones for a buffer the kernel fills), or the
 call fails with `-2` and touches nothing. Paths are NUL-terminated, at most
-255 bytes, absolute or relative to the program's own working directory,
-which is its spawner's at the time it was started.
+255 bytes, absolute or relative to the program's own working directory: its
+spawner's when it started, then wherever its own `chdir` moves it.
 
 ## Calls
 
@@ -38,10 +38,22 @@ which is its spawner's at the time it was started.
 | 14 | `screen_size` | | `columns << 16 \| rows` |
 | 15 | `spawn` | path, argv | starts the program file as a child; its id |
 | 16 | `wait` | id | waits for a child to end; its exit status, 0 to 255 |
+| 17 | `open` | path, mode | a descriptor: mode 0 read, 1 write (made if missing, emptied), 2 append (made if missing) |
+| 18 | `close` | fd | 0 |
+| 19 | `read` | fd, buffer, size | bytes read from where the last read ended; 0 at the end |
+| 20 | `write_fd` | fd, data, size | adds to the file's end; `size` |
+| 21 | `seek` | fd, offset | sets where the next read starts; `offset` |
+| 22 | `chdir` | path | makes a directory the program's working directory; 0 |
+| 23 | `getcwd` | buffer, size | the working directory and its NUL; its length |
 
 `spawn`: `argv` is a NULL-ended array of string pointers, `argv[0]`
 included, at most 31 strings and 3072 bytes in all. The child gets its own
 address space and the caller's working directory.
+
+Open files: each program has 8 descriptors, all closed at its start (none
+is inherited). A descriptor names its file by path, since the VFS has no
+inodes: a file renamed or removed while open is no longer found through
+it. Writes always add to the end; reads keep their own offset.
 
 `wait`: only the program that spawned a child can wait for it, and only
 once: the status is collected and forgotten. A status is otherwise kept
@@ -55,9 +67,11 @@ one stopped with Ctrl+C with 130, one killed with 137.
 |---|---|
 | -1 | no such call, or called from ring 0 |
 | -2 | a pointer outside the program's pages |
-| -3 | `spawn`: no `argv[0]`, or too many or too long arguments |
+| -3 | `spawn`: no `argv[0]`, or too many or too long arguments; `open`: a bad mode; `getcwd`: the buffer too small |
 | -4 | `spawn`: not an ELF file, or no memory or program slot |
 | -5 | `wait`: not a child of the caller, or already waited for |
+| -6 | not an open descriptor, or one opened the other way (`read` on a file opened to write) |
+| -7 | `open`: all 8 descriptors in use |
 | -101 | no such file or directory |
 | -102 | already exists |
 | -103 | not a directory |
@@ -66,6 +80,6 @@ one stopped with Ctrl+C with 130, one killed with 137.
 
 ## Not there yet
 
-File descriptors (`open`, `read`, `write`, `close`, `lseek`, `dup`), pipes,
-`chdir`/`getcwd`, `stat`, `mmap`, sockets and environment variables; see
-[ROADMAP.md](ROADMAP.md), P1.2.
+`dup`, pipes, writing at an offset, descriptors for the console, `stat`,
+`mmap`, sockets and environment variables; see [ROADMAP.md](ROADMAP.md).
+
