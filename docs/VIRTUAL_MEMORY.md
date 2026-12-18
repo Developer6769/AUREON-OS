@@ -15,8 +15,9 @@ all the memory the bootloader used.
 | Kernel address range allocator, guarded page allocations | **Implemented, unit-tested and verified at boot** |
 | Reclaiming bootloader memory | **Implemented** |
 | Freeing empty page tables after unmap | Planned |
-| User address spaces | Planned (Milestone 0.8) |
-| Framebuffer mapping (write-combining via PAT) | Planned (Milestone 0.6) |
+| User address spaces (`vmm_space_create`, one per program) | **Implemented and verified** (boot test) |
+| Framebuffer mapping | **Implemented**, uncached (through `vmm_map_mmio`) |
+| Write-combining framebuffer (PAT) | Planned |
 
 ## Paging on x86_64
 
