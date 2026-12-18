@@ -257,9 +257,9 @@ boot log:
 - A CPU exception in a program ends that program; any other exception
   except the breakpoint is reported and the kernel panics.
 - Hardware interrupts reach the CPU through the I/O APIC (the legacy PICs
-  only as a fallback); no MSI or APIC timer yet. Used by the timer, the
-  keyboard and the mouse. The network cards and the disk are polled. The
-  keyboard is PS/2 only, US layout.
+  only as a fallback), and the tick comes from the LAPIC timer; no MSI yet.
+  The network cards and the disk are polled. The keyboard is PS/2 only, US
+  layout.
 - One CPU: no SMP.
 - The shell, the desktop and the network services run in the kernel; only
   the programs in `user/` run in user mode, with 25 system calls (`spawn`,
