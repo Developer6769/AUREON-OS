@@ -1592,7 +1592,7 @@ def expected_lines(case: str) -> list[str]:
         lit(f'[boot] command line: "{cmdline}"'),
         lit("[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10"),
         lit("[tss] loaded: tr=0x28 type=busy"),
-        lit("[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff"),
+        lit("[idt] loaded: 32 exception gates, 17 IRQ gates, limit=0x0fff"),
         lit("[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked"),
         lit("[idt] self-test: int3 handled, execution resumed, registers preserved"),
         rf"\[boot\] HHDM offset {HEX64}",

@@ -182,7 +182,7 @@ AUREON OS 0.1.0-dev
 [boot] command line: ""
 [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
 [tss] loaded: tr=0x28 type=busy
-[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff
+[idt] loaded: 32 exception gates, 17 IRQ gates, limit=0x0fff
 [pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked
 [idt] self-test: int3 handled, execution resumed, registers preserved
 [boot] HHDM offset 0xffff800000000000
