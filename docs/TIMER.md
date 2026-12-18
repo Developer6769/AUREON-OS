@@ -7,7 +7,7 @@ that later drives preemptive scheduling and timeouts.
 |-----------|--------|
 | PIT rate arithmetic (`drivers/timer/pit_divisor.h`) | **Implemented and unit-tested** |
 | PIT channel 0 at 100 Hz on IRQ 0 (`drivers/timer/pit.c`) | **Implemented and verified at boot** |
-| Sleeping, timeouts | Planned |
+| Sleeping (`sched_sleep`) and timeouts in ticks (TCP, DHCP, DNS) | **Implemented** |
 | LAPIC timer, calibrated against the PIT, as the tick (`arch/x86_64/lapic.c`, `kernel/main.c`) | **Implemented and verified at boot** |
 | TSC calibration | Planned |
 
@@ -84,8 +84,8 @@ fault somewhere else than the case expects.
 
 ## Known limitations
 
-- **The tick counter is all there is.** No sleeping, timeouts or wall-clock
-  time yet.
+- **Time is counted in ticks** (10 ms); wall-clock time comes from the RTC
+  (`drivers/rtc/`), read when asked, not kept in step with the tick.
 - **The PIT starts the clock, the LAPIC timer keeps it.** After ACPI, the
   LAPIC timer is measured over 10 PIT ticks (divide by 16) and set,
   periodic, to the same period as the PIT's tick (10000151 ns), on vector
