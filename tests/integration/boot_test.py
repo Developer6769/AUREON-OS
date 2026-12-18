@@ -384,6 +384,13 @@ def fetch_from_httpd() -> None:
     if status != 200 or b"<h1>Index of /</h1>" not in body or b'href="/readme.txt"' not in body:
         get("/listing-came-back-wrong")
         return
+    # 200000 bytes, saved by wget earlier: many TCP segments from the guest.
+    started = time.monotonic()
+    status, body = get("/disk/big.bin")
+    if status != 200 or body != HTTP_FILES["/big.bin"]:
+        get("/big-came-back-wrong")
+        return
+    print(f"httpd: 200000 bytes to the host in {time.monotonic() - started:.2f} s", flush=True)
     get("/nope")
 
 
@@ -1135,14 +1142,15 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("sort -x /tmp/fruit") + ("ret",), [
         lit(f"{PROMPT}sort -x /tmp/fruit"), lit("sort: unknown option -x")]),
     (keys_for("ls |") + ("ret",), [lit(f"{PROMPT}ls |"), lit("error: | needs a command on each side")]),
-    # The web server: the host fetches three pages (see fetch_from_httpd),
+    # The web server: the host fetches four pages (see fetch_from_httpd),
     # then Ctrl+C stops it.
     (keys_for("httpd / 8080") + ("ret",), [
         lit(f"{PROMPT}httpd / 8080"), lit("httpd: serving / on port 8080 (Ctrl+C stops)"),
         lit(f"httpd: 200 GET /readme.txt ({len(chr(10).join(README)) + 1} bytes)"),
         r"httpd: 200 GET / \([0-9]+ bytes\)",
+        lit("httpd: 200 GET /disk/big.bin (200000 bytes)"),
         lit("httpd: 404 GET /nope (0 bytes)")]),
-    (("ctrl-c",), [lit("httpd: stopped after 3 requests")]),
+    (("ctrl-c",), [lit("httpd: stopped after 4 requests")]),
     # User programs with the file and screen system calls.
     (keys_for("tree /disk") + ("ret",), [
         lit(f"{PROMPT}tree /disk"), lit("/disk"), lit("  readme.txt"), lit("  My Projects/"),
