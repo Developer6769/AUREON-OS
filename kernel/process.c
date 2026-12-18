@@ -92,9 +92,9 @@ static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], uin
     /* Everything fits in the top page (PROCESS_ARGS_MAX < 4096). */
     const uint64_t page_base = PROCESS_STACK_TOP - PAGING_PAGE_SIZE;
     uint64_t at = PROCESS_STACK_TOP;
-    uint64_t pointers[32];
-    if (argc > 31) {
-        argc = 31;
+    uint64_t pointers[PROCESS_ARGC_MAX + 1];
+    if (argc > PROCESS_ARGC_MAX) {
+        return 0; /* process_spawn() refuses these first */
     }
     for (size_t i = argc; i > 0; i--) {
         const char *text = argv[i - 1];
@@ -155,6 +155,11 @@ bool process_exit_status(uint32_t id, int *status)
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
                        char *const argv[], const char **error)
 {
+    if (argc > PROCESS_ARGC_MAX) {
+        /* The program is told argc: never a count larger than argv. */
+        *error = "too many arguments";
+        return 0;
+    }
     struct elf_image image;
     const enum elf_result result = elf_parse(data, size, &image);
     if (result != ELF_OK) {

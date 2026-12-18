@@ -20,6 +20,7 @@
 #define PROCESS_STACK_TOP   0x00007ffffffff000ull
 #define PROCESS_STACK_PAGES 16
 #define PROCESS_ARGS_MAX    3072 /* bytes of argument strings and pointers */
+#define PROCESS_ARGC_MAX    31   /* arguments, argv[0] included */
 
 /*
  * Load the ELF executable in `data` (`size` bytes) into a new address space
