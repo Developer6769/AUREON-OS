@@ -656,6 +656,21 @@ static const char *kernel_cmdline = "";
  * The rest of boot, on the kernel's own stack. Nothing below may use the
  * bootloader's stack, which is in bootloader-reclaimable memory.
  */
+/* The LAPIC timer's rate: not used yet, the PIT still drives the
+ * scheduler. */
+static void report_lapic_timer(uint64_t counts_per_second)
+{
+    if (counts_per_second == 0) {
+        console_write("[lapic] timer: not calibrated, the PIT did not tick\n");
+        return;
+    }
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, counts_per_second / 1000);
+    console_write("[lapic] timer: ");
+    console_write(number);
+    console_write(" kHz (bus clock / 16), measured over 100 ms of PIT ticks\n");
+}
+
 __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
 {
     const uint64_t rsp = cpu_read_rsp();
@@ -702,6 +717,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     } else {
         console_write("[irq] no usable I/O APIC: interrupts stay on the PICs\n");
     }
+    report_lapic_timer(lapic_timer_calibrate(10));
     battery_init();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
