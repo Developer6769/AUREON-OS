@@ -884,6 +884,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("getcwd into 1 byte: refused"),
         lit("a ninth open file: refused"),
         lit("chdir /bin, then open hello: found"),
+        lit("stat: /bin a directory, hello's size its bytes"),
+        lit("stat into the kernel: refused"),
         lit("fault: every file rule held"),
     ]),
     (keys_for("spin") + ("ret",), [lit(f"{PROMPT}spin"), lit("***** spin done")]),
