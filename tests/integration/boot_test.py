@@ -1674,6 +1674,8 @@ def expected_lines(case: str) -> list[str]:
             lit("[irq] interrupts through the I/O APIC; PICs masked"),
             r"\[lapic\] timer: [1-9][0-9]* kHz \(bus clock / 16\), measured over 100 ms "
             r"of PIT ticks",
+            r"\[lapic\] timer drives the clock and the scheduler: [1-9][0-9]* counts a tick; "
+            r"PIT IRQ masked",
             lit("[battery] \\_SB_.BAT0"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
