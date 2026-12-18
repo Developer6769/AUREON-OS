@@ -42,6 +42,7 @@
 #define SYS_SEEK     21 /* seek(fd, offset): where the next read starts */
 #define SYS_CHDIR    22 /* chdir(path): the program's own working directory */
 #define SYS_GETCWD   23 /* getcwd(buffer, size): its length */
+#define SYS_STAT     24 /* stat(path, out): out[0] size, out[1] 1 if a directory */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)

@@ -388,6 +388,23 @@ static int64_t sys_getcwd(uint64_t buffer, uint64_t size)
     return (int64_t)length;
 }
 
+/* Two 64-bit words into the program's `out`: the size, and 1 for a
+ * directory (0 for a file). */
+static int64_t sys_stat(uint64_t path_address, uint64_t out)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path) || !user_range(out, 16, true)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    struct vfs_stat st;
+    const enum vfs_error error = vfs_stat(path, &st);
+    if (error != VFS_OK) {
+        return file_error(error);
+    }
+    const uint64_t words[2] = {st.size, st.directory ? 1 : 0};
+    return copy_to_user(out, words, sizeof words) ? 0 : SYSCALL_ERROR_BAD_ADDRESS;
+}
+
 static int64_t sys_screen_size(void)
 {
     uint64_t columns = fb_console_columns(), rows = fb_console_rows();
@@ -482,6 +499,9 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_GETCWD:
         result = sys_getcwd(frame->rdi, frame->rsi);
+        break;
+    case SYS_STAT:
+        result = sys_stat(frame->rdi, frame->rsi);
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;
