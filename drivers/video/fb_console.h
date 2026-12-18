@@ -92,4 +92,11 @@ uint32_t fb_console_rows(void);
 uint32_t fb_console_cell_width(void);
 uint32_t fb_console_cell_height(void);
 
+/* Draw the text at `scale` times the font's size (FB_CONSOLE_SCALE at first):
+ * the grid is made anew for the cells that now fit, empty, the title bar
+ * left as it is. False, and nothing changed, if too few cells would fit or
+ * there is not the memory. */
+bool fb_console_set_scale(uint32_t scale);
+uint32_t fb_console_scale(void);
+
 #endif /* AUREON_DRIVERS_VIDEO_FB_CONSOLE_H */
