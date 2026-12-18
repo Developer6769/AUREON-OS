@@ -1645,6 +1645,8 @@ def expected_lines(case: str) -> list[str]:
             # QEMU's DSDT and the test's SSDT, with its battery.
             r"\[acpi\] DSDT and 1 SSDT: [1-9][0-9]* objects",
             lit("[irq] interrupts through the I/O APIC; PICs masked"),
+            r"\[lapic\] timer: [1-9][0-9]* kHz \(bus clock / 16\), measured over 100 ms "
+            r"of PIT ticks",
             lit("[battery] \\_SB_.BAT0"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
