@@ -84,6 +84,12 @@ enum vfs_error vfs_list(const char *path, vfs_list_fn callback, void *context);
  * NULL for an empty file). */
 enum vfs_error vfs_read_all(const char *path, void **data, size_t *size);
 
+/* Read up to `size` bytes of the file at `path`, from byte `offset`, into
+ * `buffer`; *done is how many (0 at or past the end). Unlike
+ * vfs_read_all(), it allocates nothing for a file on the disk or in
+ * memory, and works on files of any size. */
+enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t size, size_t *done);
+
 /* Replace a file's contents, or add to its end; made if missing. */
 enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append);
 
