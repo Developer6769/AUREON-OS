@@ -262,7 +262,7 @@ boot log:
   keyboard is PS/2 only, US layout.
 - One CPU: no SMP.
 - The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 24 system calls (`spawn`,
+  the programs in `user/` run in user mode, with 25 system calls (`spawn`,
   `wait` and open files, but no `fork`, `exec`, pipes or `dup`; see
   docs/SYSCALL_ABI.md).
 - No users or file permissions; no IOMMU.
