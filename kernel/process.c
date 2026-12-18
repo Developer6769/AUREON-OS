@@ -11,6 +11,7 @@
 #include "lib/elf.h"
 #include "lib/format.h"
 #include "lib/path.h"
+#include "lib/string.h"
 #include "mm/kheap.h"
 #include "mm/vmm.h"
 
@@ -339,4 +340,20 @@ struct process_file *process_file_slot(int64_t fd)
 {
     struct process *p = find(sched_current_id());
     return p != NULL && fd >= 0 && fd < PROCESS_FILES ? &p->files[fd] : NULL;
+}
+
+bool process_set_cwd(const char *path)
+{
+    struct process *p = find(sched_current_id());
+    size_t n = 0;
+    while (path[n] != '\0') {
+        if (++n > PATH_MAX_LENGTH) {
+            return false;
+        }
+    }
+    if (p == NULL) {
+        return false;
+    }
+    memcpy(p->cwd, path, n + 1);
+    return true;
 }

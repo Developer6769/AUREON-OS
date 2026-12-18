@@ -58,6 +58,10 @@ __attribute__((noreturn)) void process_end_requested(void);
  * spawn; the shell's for a thread that is not a program. */
 const char *process_cwd(void);
 
+/* Make canonical `path` the running program's working directory. False if
+ * it is too long, or the thread is not a program. */
+bool process_set_cwd(const char *path);
+
 /* Whether program `id` was spawned by the running thread, and its exit
  * status is not yet collected. */
 bool process_is_child(uint32_t id);
