@@ -13,7 +13,8 @@ interrupts. This document covers what is implemented so far.
 | Legacy PICs, remapped to vectors 0x20-0x2f | **Implemented and verified** |
 | Local APIC in virtual wire mode | **Implemented and verified** |
 | IRQ dispatch, spurious IRQs, EOI | **Implemented and verified** |
-| I/O APIC, LAPIC timer, MSI | Planned |
+| I/O APIC: ISA IRQs routed from the MADT, PICs masked | **Implemented and verified** (boot test) |
+| LAPIC timer, MSI | Planned |
 
 ## The GDT
 
@@ -415,11 +416,12 @@ Every other line stays masked.
 
 ### Known limitations
 
-- **Legacy PICs only.** Devices beyond the 16 ISA IRQs (PCI devices, MSI)
-  need the I/O APIC, which is not used yet; with it, the PICs will be
-  masked for good.
-- **No gate for the LAPIC's spurious vector `0xff`.** The LAPIC raises it
-  only when an interrupt is withdrawn while the task priority is being
-  raised, which the kernel never does; it would arrive as a `#GP`.
+- **ISA IRQs only.** After `acpi_init()`, `irq_use_ioapic()` routes the
+  16 ISA IRQs through the I/O APIC (with the MADT's overrides: the PIT's
+  IRQ 0 is on GSI 2 under QEMU), masks the PICs and LINT0, and ends
+  interrupts at the LAPIC. The PICs stay the fallback: with no usable I/O
+  APIC, or `ioapic=off` on the command line. PCI interrupt lines and MSI
+  are not routed yet.
+- The LAPIC's spurious vector `0xff` has a gate that only returns.
 - **Nesting is not possible.** Interrupt gates keep `IF` clear for the
   whole handler.
