@@ -1644,6 +1644,7 @@ def expected_lines(case: str) -> list[str]:
             r"overrides; local APIC at 0xfee00000",
             # QEMU's DSDT and the test's SSDT, with its battery.
             r"\[acpi\] DSDT and 1 SSDT: [1-9][0-9]* objects",
+            lit("[irq] interrupts through the I/O APIC; PICs masked"),
             lit("[battery] \\_SB_.BAT0"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
