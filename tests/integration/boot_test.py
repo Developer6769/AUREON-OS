@@ -861,6 +861,31 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     ]),
     (keys_for("spawn nothing") + ("ret",), [
         lit(f"{PROMPT}spawn nothing"), lit("spawn: nothing: no such file or directory")]),
+    # Open files: copy reads and writes through descriptors; fault files
+    # breaks each rule of open files once.
+    (keys_for("echo one two three > /tmp/src") + ("ret",), [
+        lit(f"{PROMPT}echo one two three > /tmp/src")]),
+    (keys_for("copy /tmp/src /tmp/dst") + ("ret",), [
+        lit(f"{PROMPT}copy /tmp/src /tmp/dst"), lit("copy: 14 bytes")]),
+    (keys_for("cat /tmp/dst") + ("ret",), [lit(f"{PROMPT}cat /tmp/dst"), lit("one two three")]),
+    (keys_for("copy /nothing /tmp/x") + ("ret",), [
+        lit(f"{PROMPT}copy /nothing /tmp/x"), lit("copy: /nothing: no such file or directory")]),
+    (keys_for("rm /tmp/src") + ("ret",), [lit(f"{PROMPT}rm /tmp/src")]),
+    (keys_for("rm /tmp/dst") + ("ret",), [lit(f"{PROMPT}rm /tmp/dst")]),
+    (keys_for("fault files") + ("ret",), [
+        lit(f"{PROMPT}fault files"),
+        lit("read from a closed descriptor: refused"),
+        lit("descriptor out of range: refused"),
+        lit("open a directory: refused"),
+        lit("open a missing file: refused"),
+        lit("open with a bad mode: refused"),
+        lit("read from a file opened to write: refused"),
+        lit("chdir to a file: refused"),
+        lit("getcwd into 1 byte: refused"),
+        lit("a ninth open file: refused"),
+        lit("chdir /bin, then open hello: found"),
+        lit("fault: every file rule held"),
+    ]),
     (keys_for("spin") + ("ret",), [lit(f"{PROMPT}spin"), lit("***** spin done")]),
     # Ctrl+C stops a program that would spin for 200 s.
     (keys_for("spin 1000") + ("ret", "ctrl-c"), [lit(f"{PROMPT}spin 1000"), r"\**\^C"]),
