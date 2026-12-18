@@ -24,5 +24,6 @@ PROGRAM fault
 PROGRAM spin
 PROGRAM churn
 PROGRAM spawn
+PROGRAM copy
 
 section .note.GNU-stack noalloc noexec nowrite progbits
