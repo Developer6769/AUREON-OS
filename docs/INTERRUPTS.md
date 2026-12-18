@@ -279,7 +279,7 @@ At boot, `kmain()` checks with `SIDT` that the CPU's IDTR holds the kernel
 IDT's base and limit, then runs a self-test of the whole path:
 
 ```
-[idt] loaded: 32 exception gates, 16 IRQ gates, limit=0x0fff
+[idt] loaded: 32 exception gates, 17 IRQ gates, limit=0x0fff
 [idt] self-test: int3 handled, execution resumed, registers preserved
 ```
 
