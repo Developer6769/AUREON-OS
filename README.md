@@ -256,10 +256,10 @@ boot log:
 - UEFI boot only; legacy BIOS boot is not supported.
 - A CPU exception in a program ends that program; any other exception
   except the breakpoint is reported and the kernel panics.
-- Hardware interrupts come only through the legacy PICs (no I/O APIC, MSI
-  or APIC timer yet), used by the timer, the keyboard and the mouse. The
-  network cards and the disk are polled. The keyboard is PS/2 only, US
-  layout.
+- Hardware interrupts reach the CPU through the I/O APIC (the legacy PICs
+  only as a fallback); no MSI or APIC timer yet. Used by the timer, the
+  keyboard and the mouse. The network cards and the disk are polled. The
+  keyboard is PS/2 only, US layout.
 - One CPU: no SMP.
 - The shell, the desktop and the network services run in the kernel; only
   the programs in `user/` run in user mode, with 17 system calls (`spawn` and `wait`, but no
