@@ -8,6 +8,7 @@
 #include "arch/x86_64/cpuid_decode.h"
 #include "arch/x86_64/irq.h"
 #include "drivers/input/keyboard.h"
+#include "drivers/input/mouse.h"
 #include "drivers/net/nic.h"
 #include "drivers/pci/pci.h"
 #include "drivers/rtc/rtc.h"
@@ -3316,6 +3317,7 @@ static void command_help(size_t argc, char **argv)
         console_write(commands[i].summary);
         console_putc('\n');
     }
+    console_write("\n  PageUp and PageDown, or the mouse wheel, scroll back through this list\n");
 }
 
 static const struct command *find_command(const char *name)
@@ -4012,10 +4014,21 @@ static void command_desktop(size_t argc, char **argv)
     }
 }
 
+/* At the prompt, the mouse wheel scrolls the screen. */
+static bool wheel_scrolls;
+#define WHEEL_LINES 3 /* a notch */
+
 static char wait_for_char(void)
 {
     for (;;) {
         update_clock();
+        if (wheel_scrolls) {
+            const int32_t notches = mouse_take_wheel();
+            if (notches != 0) {
+                console_scroll_view(-notches * WHEEL_LINES);
+                continue;
+            }
+        }
         char c;
         if (serial_key(&c)) {
             return c;
@@ -4139,6 +4152,7 @@ void shell_run(void)
     line_editor_set_words(&editor, command_names, COMMAND_COUNT);
     line_editor_set_completer(&editor, complete_path);
     line_editor_set_prompt_hook(&editor, color_prompt);
+    (void)mouse_init(); /* for the wheel; no mouse, no wheel */
     console_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
     console_write("\n  \x1b[96m*\x1b[94m*\x1b[95m*" COLOR_RESET "  Welcome to \x1b[97m" AUREON_NAME
                   " " AUREON_VERSION_STRING COLOR_RESET "  \x1b[95m*\x1b[94m*\x1b[96m*" COLOR_RESET
@@ -4153,6 +4167,7 @@ void shell_run(void)
         console_set_prompt(false);
         line_editor_start(&editor, PROMPT);
         enum line_editor_result result;
+        wheel_scrolls = true;
         do {
             const uint8_t key = (uint8_t)wait_for_char();
             if (key == KEY_CODE_PAGE_UP || key == KEY_CODE_PAGE_DOWN) {
@@ -4164,6 +4179,7 @@ void shell_run(void)
             }
             result = line_editor_key(&editor, key);
         } while (result == LINE_EDITOR_EDITING);
+        wheel_scrolls = false;
         if (result == LINE_EDITOR_DONE) {
             /* shell_execute() splits the line in place: give it a copy. */
             const char *typed = line_editor_line(&editor);

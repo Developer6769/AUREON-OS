@@ -531,7 +531,8 @@ def help_line(name: str, usage: str, summary: str) -> str:
     return lit(left + " " * max(1, HELP_COLUMN - len(left)) + summary)
 
 
-HELP_LINES = [help_line(*command) for command in COMMANDS]
+HELP_LINES = [*(help_line(*command) for command in COMMANDS), "",
+              lit("  PageUp and PageDown, or the mouse wheel, scroll back through this list")]
 
 # The file /readme.txt the shell starts with, and a file listing's line.
 README = ["Welcome to AUREON OS.",
