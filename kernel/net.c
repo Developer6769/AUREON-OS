@@ -8,6 +8,7 @@
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
 #include "kernel/net_internal.h"
+#include "kernel/random.h"
 #include "kernel/sched.h"
 #include "lib/dhcp.h"
 #include "lib/dns.h"
@@ -550,8 +551,7 @@ bool net_dhcp(void)
     config.address = 0;
     static uint8_t message[DHCP_BUILD_SIZE];
     for (int attempt = 0; attempt < 3; attempt++) {
-        const uint32_t xid = (uint32_t)our_mac[5] << 24 ^ (uint32_t)our_mac[4] << 16 ^
-                             (uint32_t)pit_ticks() ^ (uint32_t)attempt << 8;
+        const uint32_t xid = random_u32(); /* a forged offer must not match */
         struct dhcp_reply offer, ack;
         size_t n = dhcp_build(message, sizeof message, DHCP_DISCOVER, xid, our_mac, 0, 0, "aureon");
         if (!net_udp_send(0xffffffffu, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, message, n) ||
@@ -612,8 +612,10 @@ enum net_lookup net_lookup(const char *name, net_ip server, uint16_t port, net_i
     }
     static uint8_t message[DNS_MESSAGE_MAX];
     for (int attempt = 0; attempt < 2; attempt++) {
-        const uint16_t id = (uint16_t)(pit_ticks() * 2654435761u >> 7) ^ (uint16_t)attempt;
-        const uint16_t local_port = (uint16_t)(49152 + id % 16000);
+        /* Id and port each at random, and apart: a forged answer has to
+         * guess both (32 bits, not the 16 of one number). */
+        const uint16_t id = (uint16_t)random_u32();
+        const uint16_t local_port = (uint16_t)(49152 + random_below(16384));
         const size_t n = dns_build_query(message, sizeof message, id, name);
         if (n == 0) {
             return NET_LOOKUP_BAD_NAME;

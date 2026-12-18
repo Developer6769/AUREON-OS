@@ -7,9 +7,9 @@
 #include "kernel/tcp.h"
 
 #include "drivers/net/nic.h"
-#include "drivers/timer/pit.h"
 #include "kernel/net.h"
 #include "kernel/net_internal.h"
+#include "kernel/random.h"
 #include "lib/net.h"
 #include "mm/kheap.h"
 
@@ -56,7 +56,6 @@ struct connection {
 };
 
 static struct connection connections[TCP_CONNECTIONS];
-static uint16_t next_port = FIRST_PORT;
 
 /* Sequence number comparisons, modulo 2^32. */
 static bool seq_before(uint32_t a, uint32_t b)
@@ -123,9 +122,28 @@ static void send_reset(const uint8_t mac[6], const struct net_ip_packet *ip,
     }
 }
 
-static uint32_t initial_sequence(uint16_t port)
+/* Another host must not guess it, or it could inject into or reset the
+ * connection without seeing its traffic. */
+static uint32_t initial_sequence(void)
 {
-    return (uint32_t)(pit_ticks() * 2654435761u) ^ ((uint32_t)port << 16) ^ next_port;
+    return random_u32();
+}
+
+/* A local port for a new connection: at random, and none in use, so the
+ * next one cannot be guessed either. 0 if every try was taken. */
+static uint16_t pick_local_port(void)
+{
+    for (int attempt = 0; attempt < 64; attempt++) {
+        const uint16_t port = (uint16_t)(FIRST_PORT + random_below(LAST_PORT - FIRST_PORT + 1));
+        bool used = false;
+        for (int i = 0; i < TCP_CONNECTIONS; i++) {
+            used |= connections[i].state != FREE && connections[i].local_port == port;
+        }
+        if (!used) {
+            return port;
+        }
+    }
+    return 0;
 }
 
 static void release(struct connection *c);
@@ -166,7 +184,7 @@ static void accept_syn(int listener, const uint8_t mac[6], const struct net_ip_p
         send_reset(mac, ip, in); /* full: refuse */
         return;
     }
-    const uint32_t initial = initial_sequence(in->source_port);
+    const uint32_t initial = initial_sequence();
     *c = (struct connection){
         .state = SYN_RECEIVED,
         .remote = ip->source,
@@ -379,14 +397,18 @@ int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms)
     struct connection *c = &connections[slot];
     *c = (struct connection){
         .state = SYN_SENT, .remote = ip, .remote_port = port, .buffer = buffer, .listener = -1};
-    c->local_port = next_port;
-    next_port = next_port == LAST_PORT ? FIRST_PORT : (uint16_t)(next_port + 1);
+    c->local_port = pick_local_port();
+    if (c->local_port == 0) {
+        release(c);
+        net_unlock();
+        return TCP_NO_RESOURCES;
+    }
     if (!net_next_hop_locked(ip, c->remote_mac)) {
         release(c);
         net_unlock();
         return TCP_NO_ROUTE;
     }
-    const uint32_t initial = initial_sequence(c->local_port);
+    const uint32_t initial = initial_sequence();
     c->send_unacked = initial;
     c->send_next = initial + 1; /* the SYN */
     const uint64_t until = net_now_ms() + timeout_ms;

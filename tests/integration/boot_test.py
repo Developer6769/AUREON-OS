@@ -1575,6 +1575,7 @@ def expected_lines(case: str) -> list[str]:
         lit("[pit] self-test: 10 ticks received with interrupts enabled"),
         r"\[sched\] self-test: 2 threads ran, slept, were preempted and exited; [0-9]+ "
         r"switches; a thread killed holding a mutex ended when it let go",
+        lit("[random] RDRAND in use for network identifiers"),
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
         # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,
         # SATA and SMBus controllers, the standard VGA and the e1000e NIC.
@@ -1657,8 +1658,8 @@ def build_command(args: argparse.Namespace) -> list[str]:
         *shlex.split(args.qemu),
         "-machine", "q35",
         # QEMU's default processor, plus SMEP and SMAP, which the kernel
-        # turns on.
-        "-cpu", "qemu64,+smep,+smap",
+        # turns on, and RDRAND, for network identifiers.
+        "-cpu", "qemu64,+smep,+smap,+rdrand",
         "-m", "256M",
         "-no-reboot",
         "-display", "none",
