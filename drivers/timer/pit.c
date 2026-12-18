@@ -28,11 +28,16 @@
 static volatile uint64_t ticks = 0;
 static uint32_t divisor_in_use = 0;
 
+void pit_count_tick(void)
+{
+    ticks++;
+    sched_tick();
+}
+
 static void pit_irq_handler(struct interrupt_frame *frame)
 {
     (void)frame;
-    ticks++;
-    sched_tick();
+    pit_count_tick();
 }
 
 void pit_init(uint32_t hz)
@@ -68,4 +73,9 @@ uint32_t pit_divisor(void)
 uint64_t pit_tick_length_ns(void)
 {
     return divisor_in_use == 0 ? 0 : pit_tick_nanoseconds(divisor_in_use);
+}
+
+void pit_stop_interrupts(void)
+{
+    irq_mask(PIT_IRQ);
 }

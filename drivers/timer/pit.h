@@ -22,8 +22,15 @@
  */
 void pit_init(uint32_t hz);
 
-/* Ticks since interrupts were enabled after pit_init(). */
+/* Ticks since interrupts were enabled after pit_init(): the system's
+ * clock, whichever timer drives it. */
 uint64_t pit_ticks(void);
+
+/* Count one tick, and tell the scheduler: from the PIT's own IRQ, or from
+ * another timer (the LAPIC's) set to the same period, which then calls
+ * pit_stop_interrupts() so that ticks are not counted twice. */
+void pit_count_tick(void);
+void pit_stop_interrupts(void);
 
 /* The divisor in use, and the length of one tick in nanoseconds. */
 uint32_t pit_divisor(void);
