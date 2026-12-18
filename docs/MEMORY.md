@@ -137,8 +137,11 @@ expects the panic.
 - **No owner tracking.** The bitmap records only used or free, not why.
   Freeing a page that was reserved (firmware memory, the bitmap itself)
   instead of allocated is not detected.
-- **One page at a time.** Contiguous multi-page allocations (for DMA or
-  large buffers) are not supported yet.
+- **Contiguous runs by linear search.** `pmm_alloc_pages` finds a run of
+  free pages (for DMA rings and the desktop's buffers) by scanning; there is
+  no buddy allocator, so a long run can fail in fragmented memory.
 - **Linear search.** The hint keeps allocation fast while memory fills from
   the bottom, but a free page far above many full words still costs a scan.
-- **Not thread-safe.** One CPU, interrupts disabled.
+- **One CPU only.** Each allocation and free runs with interrupts off, so
+  threads cannot race on the bitmap; with more than one CPU it would need a
+  spinlock.

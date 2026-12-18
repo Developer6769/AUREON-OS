@@ -8,7 +8,7 @@ size, rather than whole pages.
 | Allocator core: blocks, merging, checks (`mm/heap.c`) | **Implemented and unit-tested** |
 | Kernel heap: `kmalloc`, `kzalloc`, `kfree` (`mm/kheap.c`) | **Implemented and verified at boot** |
 | Detecting double frees, bad pointers, corrupted headers | **Implemented and verified** |
-| Locking | Not needed yet (one CPU, no interrupts enabled) |
+| Locking | `kmalloc` and `kfree` run with interrupts off (one CPU); the pages under the heap come from `vmm_alloc_pages`, also interrupt-safe |
 
 ## Interface
 

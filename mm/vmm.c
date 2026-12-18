@@ -422,7 +422,10 @@ static void unmap_and_free(uint64_t address, unsigned int count)
     }
 }
 
-uint64_t vmm_alloc_pages(unsigned int pages)
+/* The kernel's page tables and the allocation area are shared by every
+ * thread: vmm_alloc_pages(), vmm_free_pages() and vmm_map_mmio() run with
+ * interrupts off, whoever calls them. */
+static uint64_t alloc_pages(unsigned int pages)
 {
     if (pages == 0 || pages >= VMM_ALLOC_AREA_SIZE / PAGING_PAGE_SIZE) {
         return 0;
@@ -454,7 +457,15 @@ uint64_t vmm_alloc_pages(unsigned int pages)
     return address;
 }
 
-void vmm_free_pages(uint64_t address, unsigned int pages)
+uint64_t vmm_alloc_pages(unsigned int pages)
+{
+    const bool enabled = cpu_interrupts_save();
+    const uint64_t address = alloc_pages(pages);
+    cpu_interrupts_restore(enabled);
+    return address;
+}
+
+static void free_pages(uint64_t address, unsigned int pages)
 {
     if (pages == 0 || address % PAGING_PAGE_SIZE != 0 ||
         address < VMM_ALLOC_AREA + PAGING_PAGE_SIZE) {
@@ -485,11 +496,18 @@ void vmm_free_pages(uint64_t address, unsigned int pages)
     }
 }
 
+void vmm_free_pages(uint64_t address, unsigned int pages)
+{
+    const bool enabled = cpu_interrupts_save();
+    free_pages(address, pages);
+    cpu_interrupts_restore(enabled);
+}
+
 /* The next free address in the MMIO area, guard page included. Mappings are
  * never removed, so a bump pointer is all the area needs. */
 static uint64_t mmio_next = VMM_MMIO_AREA;
 
-uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages)
+static uint64_t map_mmio(uint64_t physical_address, unsigned int pages)
 {
     /* The mask test rejects both an unaligned address and one beyond the
      * 52-bit physical address space. */
@@ -511,6 +529,14 @@ uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages)
             panic("vmm_map_mmio: a fresh address was already mapped");
         }
     }
+    return address;
+}
+
+uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages)
+{
+    const bool enabled = cpu_interrupts_save();
+    const uint64_t address = map_mmio(physical_address, pages);
+    cpu_interrupts_restore(enabled);
     return address;
 }
 
