@@ -60,7 +60,7 @@ the gaps named), **Missing**.
 | Scheduler and threads | `kernel/sched.c` | Implemented for one CPU: 16 threads, round robin, 50 ms slices, sleep, mutexes with owners, kill |
 | SMP | | Missing: one CPU; no spinlocks, per-CPU data or AP start-up |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
-| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 24 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; path-based file calls, `spawn`/`wait`, `open`/`read`/`write_fd`/`seek`/`close`, `chdir`/`getcwd`; no `dup`, pipes or `mmap` |
+| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 25 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; path-based file calls, `spawn`/`wait`, `open`/`read`/`write_fd`/`seek`/`close`, `chdir`/`getcwd`, `stat`; no `dup`, pipes or `mmap` |
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; no permissions (FAT has none) |
@@ -87,12 +87,12 @@ scheduler, random source, keyboard, PCI, AHCI, network card, DHCP, VFS and
 
 Today the shell, the desktop, the text editor and every network service
 run in the kernel, as kernel threads. Only the programs in `user/` run in
-ring 3, through 24 system calls. What keeps the rest in the kernel:
+ring 3, through 25 system calls. What keeps the rest in the kernel:
 
 | To move to user space | Missing first |
 |---|---|
-| The shell | Pipes and `dup`; descriptors for the console; a console read and terminal control call; directory listing and stat calls; environment passing |
-| Utilities (`ls`, `cat`, `cp`, ...) | Directory listing by descriptor and `stat`; `copy` (user/copy.c) already shows the file calls are enough for simple ones |
+| The shell | Pipes and `dup`; descriptors for the console; a console read and terminal control call; directory listing by descriptor; environment passing |
+| Utilities (`ls`, `cat`, `cp`, ...) | Directory listing by descriptor; `copy` (user/copy.c) already shows the file calls are enough for simple ones |
 | Network services (`httpd`, `wget`) | A socket interface (connect, listen, accept, send, receive) over `kernel/tcp.c` and UDP |
 | The desktop | Mapping the framebuffer (or a shared buffer) into a process, and mouse and keyboard events by system call |
 
