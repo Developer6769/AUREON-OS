@@ -79,14 +79,11 @@ static int64_t file_error(enum vfs_error error)
 /* Bytes read_file passes through the kernel at a time. */
 #define READ_CHUNK 16384u
 
-/* Only what the program asked for is read, a chunk at a time: never the
- * whole file into the kernel heap. */
-static int64_t sys_read_file(uint64_t path_address, uint64_t buffer, uint64_t size)
+/* Read up to `size` bytes of `path` from `offset` into the program's
+ * `buffer` (already checked): only what was asked, a chunk at a time,
+ * never the whole file into the kernel heap. Bytes read, or an error. */
+static int64_t read_to_user(const char *path, uint64_t offset, uint64_t buffer, uint64_t size)
 {
-    char path[PATH_MAX_LENGTH + 1];
-    if (!user_path(path_address, path) || !user_range(buffer, size, true)) {
-        return SYSCALL_ERROR_BAD_ADDRESS;
-    }
     uint8_t *chunk = kmalloc(READ_CHUNK);
     if (chunk == NULL) {
         return file_error(VFS_NO_MEMORY);
@@ -96,7 +93,7 @@ static int64_t sys_read_file(uint64_t path_address, uint64_t buffer, uint64_t si
     for (;;) {
         const size_t want = size - total < READ_CHUNK ? (size_t)(size - total) : READ_CHUNK;
         size_t got = 0;
-        const enum vfs_error error = vfs_read(path, total, chunk, want, &got);
+        const enum vfs_error error = vfs_read(path, offset + total, chunk, want, &got);
         if (error != VFS_OK) {
             result = file_error(error);
             break;
@@ -115,12 +112,19 @@ static int64_t sys_read_file(uint64_t path_address, uint64_t buffer, uint64_t si
     return result;
 }
 
-static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t size, bool append)
+static int64_t sys_read_file(uint64_t path_address, uint64_t buffer, uint64_t size)
 {
     char path[PATH_MAX_LENGTH + 1];
-    if (!user_path(path_address, path) || !user_range(data, size, false)) {
+    if (!user_path(path_address, path) || !user_range(buffer, size, true)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
+    return read_to_user(path, 0, buffer, size);
+}
+
+/* Replace `path`, or add to it, with `size` bytes of the program's `data`
+ * (already checked). `size`, or an error. */
+static int64_t write_from_user(const char *path, uint64_t data, uint64_t size, bool append)
+{
     /* The file system gets a kernel copy, never the program's memory. */
     void *copy = kmalloc(size == 0 ? 1 : (size_t)size);
     if (copy == NULL) {
@@ -133,6 +137,15 @@ static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t siz
     const enum vfs_error error = vfs_write(path, copy, (size_t)size, append);
     kfree(copy);
     return error == VFS_OK ? (int64_t)size : file_error(error);
+}
+
+static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t size, bool append)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path) || !user_range(data, size, false)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    return write_from_user(path, data, size, append);
 }
 
 struct listing {
