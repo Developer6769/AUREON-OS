@@ -203,6 +203,11 @@ static enum fat_result get_entry(struct fat_fs *fs, uint32_t cluster, uint32_t *
 {
     uint8_t *p;
     enum fat_result r;
+    /* A cluster from the disk may be anything: past the last one, its
+     * entry would be read from outside the FAT. */
+    if (!valid_cluster(fs, cluster)) {
+        return FAT_CORRUPT;
+    }
     if (fs->type == 32) {
         const uint64_t offset = (uint64_t)cluster * 4;
         r = fat_byte(fs, 0, offset, &p);
@@ -242,6 +247,9 @@ static enum fat_result get_entry(struct fat_fs *fs, uint32_t cluster, uint32_t *
 /* Set a cluster's entry in every copy of the FAT. */
 static enum fat_result set_entry(struct fat_fs *fs, uint32_t cluster, uint32_t value)
 {
+    if (!valid_cluster(fs, cluster)) {
+        return FAT_CORRUPT; /* its entry would be written outside the FAT */
+    }
     for (uint32_t i = 0; i < fs->fat_count; i++) {
         uint8_t *p;
         enum fat_result r;
@@ -1297,6 +1305,11 @@ static enum fat_result append_data(struct fat_fs *fs, struct found *entry, const
     }
     const uint32_t cluster_bytes = fat_cluster_bytes(fs);
     uint32_t cluster = entry->cluster;
+    /* The entry comes from the disk: a start that is no cluster would
+     * send the data outside the volume's clusters. */
+    if (cluster != 0 && !valid_cluster(fs, cluster)) {
+        return FAT_CORRUPT;
+    }
     /* The last cluster of the chain. */
     for (uint32_t steps = 0; cluster != 0; steps++) {
         uint32_t next;
