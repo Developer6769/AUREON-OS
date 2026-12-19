@@ -9,6 +9,7 @@
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "kernel/console.h"
+#include "kernel/pipe.h"
 #include "kernel/process.h"
 #include "kernel/sched.h"
 #include "kernel/usercopy.h"
@@ -22,10 +23,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+static int64_t write_to(struct process_file *f, uint64_t data, uint64_t size);
+
 static int64_t sys_write(uint64_t buffer, uint64_t length)
 {
     if (!user_range(buffer, length, false)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    struct process_file *out = process_stdout();
+    if (out != NULL) {
+        return write_to(out, buffer, length);
     }
     char chunk[129];
     for (uint64_t done = 0; done < length;) {
@@ -47,8 +54,33 @@ static int64_t sys_write(uint64_t buffer, uint64_t length)
     return (int64_t)length;
 }
 
+static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size);
+static int64_t file_error(enum vfs_error error);
+
+/* One byte of a redirected standard input, into kernel memory: 1, 0 at
+ * its end, or an error. */
+static int64_t stdin_byte(struct process_file *in, uint8_t *byte)
+{
+    if (in->mode == PROCESS_FILE_PIPE_READ) {
+        const int64_t got = pipe_read(in->pipe, byte, 1);
+        return got == PIPE_STOPPED ? -1 : got;
+    }
+    size_t got = 0;
+    const enum vfs_error error = vfs_read(in->path, in->offset, byte, 1, &got);
+    if (error != VFS_OK) {
+        return file_error(error);
+    }
+    in->offset += got;
+    return (int64_t)got;
+}
+
 static int64_t sys_read_key(void)
 {
+    struct process_file *in = process_stdin();
+    if (in != NULL) {
+        uint8_t byte;
+        return stdin_byte(in, &byte) == 1 ? byte : -1; /* -1 at its end */
+    }
     for (;;) {
         char c;
         cpu_disable_interrupts();
@@ -182,6 +214,16 @@ static int64_t sys_list(uint64_t path_address, uint64_t buffer, uint64_t size)
 
 static int64_t sys_poll_key(void)
 {
+    struct process_file *in = process_stdin();
+    if (in != NULL && in->mode == PROCESS_FILE_PIPE_READ) {
+        uint8_t byte;
+        bool end;
+        return pipe_poll(in->pipe, &byte, &end) ? byte : -1;
+    }
+    if (in != NULL) {
+        uint8_t byte;
+        return stdin_byte(in, &byte) == 1 ? byte : -1;
+    }
     char c;
     cpu_disable_interrupts();
     const bool got = keyboard_read_char(&c);
@@ -189,21 +231,24 @@ static int64_t sys_poll_key(void)
     return got ? (uint8_t)c : -1;
 }
 
-/* Copy a NULL-ended argv from user memory: strings into `strings`
- * (PROCESS_ARGS_MAX bytes), pointers to them into `argv`. Returns argc, or
- * a negative error. */
-static int64_t user_argv(uint64_t address, char *strings, char *argv[PROCESS_ARGC_MAX])
+/* Copy a NULL-ended array of strings from user memory: strings into
+ * `strings` (PROCESS_ARGS_MAX bytes, from *used on), pointers to them into
+ * `argv` (at most `max`). Returns the count, or a negative error; an empty
+ * array only if `empty_ok`. */
+static int64_t user_strings(uint64_t address, char *strings, size_t *used_so_far, char *argv[],
+                            size_t max, bool empty_ok)
 {
-    size_t argc = 0, used = 0;
+    size_t argc = 0, used = *used_so_far;
     for (;; argc++) {
         uint64_t pointer;
         if (!copy_from_user(&pointer, address + argc * sizeof pointer, sizeof pointer)) {
             return SYSCALL_ERROR_BAD_ADDRESS;
         }
         if (pointer == 0) {
-            return argc == 0 ? SYSCALL_ERROR_ARGUMENTS : (int64_t)argc;
+            *used_so_far = used;
+            return argc == 0 && !empty_ok ? SYSCALL_ERROR_ARGUMENTS : (int64_t)argc;
         }
-        if (argc == PROCESS_ARGC_MAX || used == PROCESS_ARGS_MAX) {
+        if (argc == max || used == PROCESS_ARGS_MAX) {
             return SYSCALL_ERROR_ARGUMENTS;
         }
         if (!copy_string_from_user(strings + used, pointer, PROCESS_ARGS_MAX - used)) {
@@ -216,7 +261,55 @@ static int64_t user_argv(uint64_t address, char *strings, char *argv[PROCESS_ARG
     }
 }
 
-static int64_t sys_spawn(uint64_t path_address, uint64_t argv_address)
+/* What spawn_io() is given, in the program's memory. */
+struct spawn_io {
+    uint64_t envp;  /* NULL-ended "NAME=value" strings, or 0: none */
+    int64_t in_fd;  /* the child's standard input: a descriptor of ours, or -1: ours */
+    int64_t out_fd; /* the same for its standard output */
+};
+
+/* The child's standard input or output from descriptor `fd` (-1: the
+ * caller's own; NULL for the console). False if `fd` is not open the
+ * right way. */
+static bool child_stdio(int64_t fd, bool output, const struct process_file **out)
+{
+    if (fd == -1) {
+        *out = output ? process_stdout() : process_stdin();
+        return true;
+    }
+    const struct process_file *f = process_file(fd);
+    if (f == NULL || (output ? !process_file_writable(f) : !process_file_readable(f))) {
+        return false;
+    }
+    *out = f;
+    return true;
+}
+
+static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address,
+                     const struct process_file *in, const struct process_file *out);
+
+static int64_t sys_spawn_io(uint64_t path_address, uint64_t argv_address, uint64_t io_address)
+{
+    struct spawn_io io;
+    if (!user_range(io_address, sizeof io, false) || !copy_from_user(&io, io_address, sizeof io)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const struct process_file *in, *out;
+    if (!child_stdio(io.in_fd, false, &in) || !child_stdio(io.out_fd, true, &out)) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    return spawn(path_address, argv_address, io.envp, in, out);
+}
+
+/* spawn(path, argv, envp): the child gets the caller's standard input and
+ * output. */
+static int64_t sys_spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address)
+{
+    return spawn(path_address, argv_address, envp_address, process_stdin(), process_stdout());
+}
+
+static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address,
+                     const struct process_file *in, const struct process_file *out)
 {
     char path[PATH_MAX_LENGTH + 1];
     if (!user_path(path_address, path)) {
@@ -227,7 +320,14 @@ static int64_t sys_spawn(uint64_t path_address, uint64_t argv_address)
         return SYSCALL_ERROR_CANNOT_RUN;
     }
     char *argv[PROCESS_ARGC_MAX];
-    int64_t result = user_argv(argv_address, strings, argv);
+    char *envp[PROCESS_ENVC_MAX];
+    size_t used = 0;
+    int64_t envc = 0;
+    int64_t result = user_strings(argv_address, strings, &used, argv, PROCESS_ARGC_MAX, false);
+    if (result > 0 && envp_address != 0) { /* 0: an empty environment */
+        envc = user_strings(envp_address, strings, &used, envp, PROCESS_ENVC_MAX, true);
+        result = envc < 0 ? envc : result;
+    }
     struct vfs_stat st;
     if (result > 0) {
         const enum vfs_error error = vfs_stat(path, &st);
@@ -249,7 +349,8 @@ static int64_t sys_spawn(uint64_t path_address, uint64_t argv_address)
                 }
             }
             const char *why;
-            const uint32_t id = process_spawn(name, data, size, (size_t)result, argv, &why);
+            const uint32_t id = process_spawn(name, data, size, (size_t)result, argv, (size_t)envc,
+                                              envp, in, out, &why);
             kfree(data);
             result = id != 0 ? (int64_t)id : SYSCALL_ERROR_CANNOT_RUN;
         }
@@ -300,6 +401,7 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
         struct process_file *dir = process_file_slot(fd);
         dir->mode = PROCESS_FILE_DIRECTORY;
         dir->offset = 0;
+        dir->pipe = NULL;
         memcpy(dir->path, path, sizeof dir->path);
         dir->open = true;
         return fd;
@@ -319,6 +421,7 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
     struct process_file *file = process_file_slot(fd);
     file->mode = mode == OPEN_READ ? PROCESS_FILE_READ : PROCESS_FILE_WRITE;
     file->offset = 0;
+    file->pipe = NULL;
     memcpy(file->path, path, sizeof file->path);
     file->open = true;
     return fd;
@@ -330,36 +433,173 @@ static int64_t sys_close(uint64_t fd)
     if (file == NULL) {
         return SYSCALL_ERROR_BAD_FD;
     }
-    file->open = false;
+    process_file_close(file);
     return 0;
+}
+
+/* Bytes through a pipe, a chunk at a time. */
+#define PIPE_CHUNK 512u
+
+/* Read from a readable file or pipe end into the program's `buffer`
+ * (already checked). */
+static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size)
+{
+    if (f->mode == PROCESS_FILE_PIPE_READ) {
+        uint8_t chunk[PIPE_CHUNK];
+        const int64_t got = pipe_read(f->pipe, chunk, size < sizeof chunk ? size : sizeof chunk);
+        if (got == PIPE_STOPPED) {
+            return -1; /* the dispatcher ends the program */
+        }
+        return copy_to_user(buffer, chunk, (size_t)got) ? got : SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const int64_t got = read_to_user(f->path, f->offset, buffer, size);
+    if (got > 0) {
+        f->offset += (uint64_t)got;
+    }
+    return got;
+}
+
+/* Write the program's `data` (already checked) to a writable file (at its
+ * end) or pipe end. */
+static int64_t write_to(struct process_file *f, uint64_t data, uint64_t size)
+{
+    if (f->mode != PROCESS_FILE_PIPE_WRITE) {
+        return write_from_user(f->path, data, size, true);
+    }
+    uint8_t chunk[PIPE_CHUNK];
+    uint64_t done = 0;
+    while (done < size) {
+        const size_t n = size - done < sizeof chunk ? (size_t)(size - done) : sizeof chunk;
+        if (!copy_from_user(chunk, data + done, n)) {
+            return SYSCALL_ERROR_BAD_ADDRESS;
+        }
+        const int64_t put = pipe_write(f->pipe, chunk, n);
+        if (put < 0) {
+            return done > 0 ? (int64_t)done : put == PIPE_BROKEN ? SYSCALL_ERROR_BROKEN_PIPE : -1;
+        }
+        done += (uint64_t)put;
+        if ((size_t)put < n) {
+            break; /* the last reader left part way */
+        }
+    }
+    return (int64_t)done;
 }
 
 static int64_t sys_read(uint64_t fd, uint64_t buffer, uint64_t size)
 {
     struct process_file *file = process_file((int64_t)fd);
-    if (file == NULL || file->mode != PROCESS_FILE_READ) {
+    if (file == NULL || !process_file_readable(file)) {
         return SYSCALL_ERROR_BAD_FD;
     }
     if (!user_range(buffer, size, true)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    const int64_t got = read_to_user(file->path, file->offset, buffer, size);
-    if (got > 0) {
-        file->offset += (uint64_t)got;
-    }
-    return got;
+    return read_from(file, buffer, size);
 }
 
 static int64_t sys_write_fd(uint64_t fd, uint64_t data, uint64_t size)
 {
     struct process_file *file = process_file((int64_t)fd);
-    if (file == NULL || file->mode != PROCESS_FILE_WRITE) {
+    if (file == NULL || !process_file_writable(file)) {
         return SYSCALL_ERROR_BAD_FD;
     }
     if (!user_range(data, size, false)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    return write_from_user(file->path, data, size, true);
+    return write_to(file, data, size);
+}
+
+/* From standard input: a redirected one, or keys typed (waits for one,
+ * then takes what else is waiting). 0 at its end. */
+static int64_t sys_read_in(uint64_t buffer, uint64_t size)
+{
+    if (!user_range(buffer, size, true)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (size == 0) {
+        return 0;
+    }
+    struct process_file *in = process_stdin();
+    if (in != NULL) {
+        return read_from(in, buffer, size);
+    }
+    char keys[64];
+    size_t n = 0;
+    const int64_t first = sys_read_key();
+    if (first < 0) {
+        return -1; /* asked to end while waiting */
+    }
+    keys[n++] = (char)first;
+    while (n < size && n < sizeof keys) {
+        const int64_t more = sys_poll_key();
+        if (more < 0) {
+            break;
+        }
+        keys[n++] = (char)more;
+    }
+    return copy_to_user(buffer, keys, n) ? (int64_t)n : SYSCALL_ERROR_BAD_ADDRESS;
+}
+
+/* fds[0] reads what fds[1] writes, into the program's two 64-bit words. */
+static int64_t sys_pipe(uint64_t out)
+{
+    if (!user_range(out, 16, true)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const int64_t read_fd = process_file_new();
+    if (read_fd < 0) {
+        return SYSCALL_ERROR_NO_FD;
+    }
+    struct process_file *r = process_file_slot(read_fd);
+    r->open = true; /* held while the second is found */
+    const int64_t write_fd = process_file_new();
+    r->open = false;
+    if (write_fd < 0) {
+        return SYSCALL_ERROR_NO_FD;
+    }
+    struct pipe *p = pipe_create();
+    if (p == NULL) {
+        return file_error(VFS_NO_MEMORY);
+    }
+    const int64_t fds[2] = {read_fd, write_fd};
+    if (!copy_to_user(out, fds, sizeof fds)) {
+        pipe_release(p, false);
+        pipe_release(p, true);
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    struct process_file *w = process_file_slot(write_fd);
+    *r = (struct process_file){.open = true, .mode = PROCESS_FILE_PIPE_READ, .pipe = p};
+    *w = (struct process_file){.open = true, .mode = PROCESS_FILE_PIPE_WRITE, .pipe = p};
+    return 0;
+}
+
+static int64_t sys_remove(uint64_t path_address)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const enum vfs_error error = vfs_remove(path, process_cwd());
+    return error == VFS_OK ? 0 : file_error(error);
+}
+
+static int64_t sys_mkdir(uint64_t path_address)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const enum vfs_error error = vfs_mkdir(path);
+    return error == VFS_OK ? 0 : file_error(error);
+}
+
+/* End child `id` (see sched_kill()): it exits with status 137. */
+static int64_t sys_kill(uint64_t id)
+{
+    if (id == 0 || id > UINT32_MAX || !process_is_child((uint32_t)id)) {
+        return SYSCALL_ERROR_NOT_CHILD;
+    }
+    return sched_kill((uint32_t)id) ? 0 : SYSCALL_ERROR_NOT_CHILD;
 }
 
 /* At the descriptor's offset (see seek), over what is there; the offset
@@ -396,7 +636,8 @@ static int64_t sys_write_at(uint64_t fd, uint64_t data, uint64_t size)
 static int64_t sys_seek(uint64_t fd, uint64_t offset)
 {
     struct process_file *file = process_file((int64_t)fd);
-    if (file == NULL || file->mode == PROCESS_FILE_DIRECTORY || offset > INT64_MAX) {
+    if (file == NULL || (file->mode != PROCESS_FILE_READ && file->mode != PROCESS_FILE_WRITE) ||
+        offset > INT64_MAX) {
         return SYSCALL_ERROR_BAD_FD;
     }
     file->offset = offset;
@@ -415,7 +656,7 @@ static int64_t sys_dup(uint64_t fd)
     if (copy < 0) {
         return SYSCALL_ERROR_NO_FD;
     }
-    *process_file_slot(copy) = *file;
+    process_file_copy(process_file_slot(copy), file);
     return copy;
 }
 
@@ -591,7 +832,7 @@ void syscall_dispatch(struct interrupt_frame *frame)
         result = sys_screen_size();
         break;
     case SYS_SPAWN:
-        result = sys_spawn(frame->rdi, frame->rsi);
+        result = sys_spawn(frame->rdi, frame->rsi, frame->rdx);
         break;
     case SYS_WAIT:
         result = sys_wait(frame->rdi);
@@ -628,6 +869,24 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_WRITE_AT:
         result = sys_write_at(frame->rdi, frame->rsi, frame->rdx);
+        break;
+    case SYS_SPAWN_IO:
+        result = sys_spawn_io(frame->rdi, frame->rsi, frame->rdx);
+        break;
+    case SYS_PIPE:
+        result = sys_pipe(frame->rdi);
+        break;
+    case SYS_KILL:
+        result = sys_kill(frame->rdi);
+        break;
+    case SYS_READ_IN:
+        result = sys_read_in(frame->rdi, frame->rsi);
+        break;
+    case SYS_REMOVE:
+        result = sys_remove(frame->rdi);
+        break;
+    case SYS_MKDIR:
+        result = sys_mkdir(frame->rdi);
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;

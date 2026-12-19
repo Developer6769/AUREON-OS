@@ -39,6 +39,12 @@
 #define SYS_DUP         25
 #define SYS_READDIR     26
 #define SYS_WRITE_AT    27
+#define SYS_SPAWN_IO    28
+#define SYS_PIPE        29
+#define SYS_KILL        30
+#define SYS_READ_IN     31
+#define SYS_REMOVE      32
+#define SYS_MKDIR       33
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
@@ -49,6 +55,7 @@
 #define ERR_NOT_CHILD   (-5)
 #define ERR_BAD_FD      (-6)
 #define ERR_NO_FD       (-7)
+#define ERR_BROKEN_PIPE (-8)
 #define ERR_NOT_FOUND   (-101)
 #define ERR_EXISTS      (-102)
 #define ERR_NOT_DIR     (-103)
@@ -186,6 +193,30 @@ static inline long spawn_program(const char *path, char *const argv[])
     return syscall3(SYS_SPAWN, (long)path, (long)argv, 0);
 }
 
+/* The environment, "NAME=value" strings ending with NULL (see crt0.c). */
+extern char **environ;
+
+/* Like spawn_program(), with an environment (NULL: an empty one). */
+static inline long spawn_env(const char *path, char *const argv[], char *const envp[])
+{
+    return syscall3(SYS_SPAWN, (long)path, (long)argv, (long)envp);
+}
+
+/* The value of environment variable `name`, or NULL. */
+static inline const char *getenv(const char *name)
+{
+    for (char **e = environ; e != NULL && *e != NULL; e++) {
+        size_t i = 0;
+        while (name[i] != '\0' && (*e)[i] == name[i]) {
+            i++;
+        }
+        if (name[i] == '\0' && (*e)[i] == '=') {
+            return *e + i + 1;
+        }
+    }
+    return NULL;
+}
+
 /* Wait for child `id` to end: its exit status (0 to 255), or an error. */
 static inline long wait_program(long id)
 {
@@ -265,6 +296,130 @@ static inline long write_at(long fd, const void *data, size_t size)
     return syscall3(SYS_WRITE_AT, fd, (long)data, (long)size);
 }
 
+/* Spawn with an environment (NULL: none) and the child's standard input
+ * and output taken from descriptors of ours (-1: our own). */
+struct spawn_io {
+    char *const *envp;
+    long in_fd;
+    long out_fd;
+};
+
+static inline long spawn_io(const char *path, char *const argv[], const struct spawn_io *io)
+{
+    return syscall3(SYS_SPAWN_IO, (long)path, (long)argv, (long)io);
+}
+
+/* fds[0] reads what fds[1] writes. */
+static inline long pipe(long fds[2])
+{
+    return syscall3(SYS_PIPE, (long)fds, 0, 0);
+}
+
+/* End a child program: it exits with status 137. */
+static inline long kill(long id)
+{
+    return syscall3(SYS_KILL, id, 0, 0);
+}
+
+/* From standard input (a pipe, a file, or the keyboard): bytes read, 0 at
+ * its end. */
+static inline long read_in(void *buffer, size_t size)
+{
+    return syscall3(SYS_READ_IN, (long)buffer, (long)size, 0);
+}
+
+static inline long remove(const char *path)
+{
+    return syscall3(SYS_REMOVE, (long)path, 0, 0);
+}
+
+static inline long mkdir(const char *path)
+{
+    return syscall3(SYS_MKDIR, (long)path, 0, 0);
+}
+
+/* ---- Strings and memory ------------------------------------------------- */
+
+static inline int strcmp(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return (unsigned char)*a - (unsigned char)*b;
+}
+
+static inline int strncmp(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (a[i] != b[i] || a[i] == '\0') {
+            return (unsigned char)a[i] - (unsigned char)b[i];
+        }
+    }
+    return 0;
+}
+
+static inline char *strchr(const char *s, int c)
+{
+    for (;; s++) {
+        if (*s == (char)c) {
+            return (char *)s;
+        }
+        if (*s == '\0') {
+            return NULL;
+        }
+    }
+}
+
+/* Whether `needle` occurs in `haystack`. */
+static inline int contains(const char *haystack, const char *needle)
+{
+    const size_t n = strlen(needle);
+    for (; *haystack != '\0'; haystack++) {
+        if (strncmp(haystack, needle, n) == 0) {
+            return 1;
+        }
+    }
+    return n == 0;
+}
+
+/* Copy at most size - 1 bytes and a NUL; the length of `from`. */
+static inline size_t copy_string(char *to, const char *from, size_t size)
+{
+    size_t n = 0;
+    for (; from[n] != '\0'; n++) {
+        if (n + 1 < size) {
+            to[n] = from[n];
+        }
+    }
+    if (size > 0) {
+        to[n < size ? n : size - 1] = '\0';
+    }
+    return n;
+}
+
+/* A decimal number, or -1 if `text` is not one. */
+static inline long parse_number(const char *text)
+{
+    long value = 0;
+    if (*text == '\0') {
+        return -1;
+    }
+    for (; *text != '\0'; text++) {
+        if (*text < '0' || *text > '9' || value > 100000000) {
+            return -1;
+        }
+        value = value * 10 + (*text - '0');
+    }
+    return value;
+}
+
+/* Write all of `text` to standard output. */
+static inline void print_all(const char *text, size_t length)
+{
+    write(text, length);
+}
+
 static inline const char *error_name(long error)
 {
     switch (error) {
@@ -276,6 +431,8 @@ static inline const char *error_name(long error)
         return "bad file descriptor";
     case ERR_NO_FD:
         return "too many open files";
+    case ERR_BROKEN_PIPE:
+        return "broken pipe";
     case ERR_NOT_CHILD:
         return "not a child";
     case ERR_BAD_ADDRESS:
@@ -291,6 +448,17 @@ static inline const char *error_name(long error)
     default:
         return "error";
     }
+}
+
+/* "program: what: error" and a newline. */
+static inline void print_error(const char *program, const char *what, long error)
+{
+    print(program);
+    print(": ");
+    print(what);
+    print(": ");
+    print(error_name(error));
+    print("\n");
 }
 
 #endif /* AUREON_USER_AUREON_H */

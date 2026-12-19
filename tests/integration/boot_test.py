@@ -225,7 +225,7 @@ KEY_NAMES = {" ": "spc", ",": "comma", ".": "dot", "-": "minus",
              "=": "equal", "%": "shift-5", "|": "shift-backslash",
              "$": "shift-4", "#": "shift-3", "{": "shift-bracket_left",
              "}": "shift-bracket_right", "[": "bracket_left", "]": "bracket_right",
-             "?": "shift-slash"}
+             "?": "shift-slash", ";": "semicolon", "'": "apostrophe"}
 
 
 def keys_for(text: str) -> tuple[str, ...]:
@@ -249,6 +249,7 @@ def keys_for(text: str) -> tuple[str, ...]:
 # command's output. The next prompt follows on the same line as the next
 # command, so each step starts with "aureon> ".
 PROMPT = "aureon> "
+SH_PROMPT = "sh$ "  # /bin/sh's
 # What the clear command writes to serial: erase the screen, cursor home.
 CLEAR = "\x1b[2J\x1b[H"
 
@@ -716,6 +717,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("home/"),
         lit("proc/"),
         file_entry("readme.txt", sum(len(line) + 1 for line in README)),
+        lit("sbin/"),
         lit("tmp/"),
     ]),
     (keys_for("cat readme.txt") + ("ret",), [
@@ -746,19 +748,19 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("edit poem") + ("ret", "delete") + ("ctrl-q", "ctrl-q"), [lit(f"{PROMPT}edit poem")]),
     (keys_for("cat poem") + ("ret",), [
         lit(f"{PROMPT}cat poem"), lit("roses!"), lit("are red")]),
-    # Threads: the boot self-test's took ids 1 to 5, so a background job
-    # gets 6. ps lists it sleeping; kill ends it.
+    # Threads: the boot self-tests took ids 1 to 6, so a background job
+    # gets 7. ps lists it sleeping; kill ends it.
     (keys_for("primes 1000") + ("ret",), [
         lit(f"{PROMPT}primes 1000"), lit("168 primes below 1000")]),
     (keys_for("sleep 30 &") + ("ret",), [
-        lit(f"{PROMPT}sleep 30 &"), lit("[6] sleep started in the background")]),
+        lit(f"{PROMPT}sleep 30 &"), lit("[7] sleep started in the background")]),
     (keys_for("ps") + ("ret",), [
         lit(f"{PROMPT}ps"),
         lit("  ID  STATE       TICKS  NAME"),
         r"   0  running  +[0-9]+  shell",
-        r"   6  sleeping +[0-9]+  sleep",
+        r"   7  sleeping +[0-9]+  sleep",
     ]),
-    (keys_for("kill 6") + ("ret",), [lit(f"{PROMPT}kill 6")]),
+    (keys_for("kill 7") + ("ret",), [lit(f"{PROMPT}kill 7")]),
     (keys_for("kill 0") + ("ret",), [
         lit(f"{PROMPT}kill 0"), lit("kill: no thread 0 to end (not the shell)")]),
     (keys_for("ls &") + ("ret",), [
@@ -772,11 +774,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # ends on its way back to user mode, never holding the file system,
     # so the files still work afterwards.
     (keys_for("churn &") + ("ret",), [
-        lit(f"{PROMPT}churn &"), lit("[7] churn started in the background")]),
+        lit(f"{PROMPT}churn &"), lit("[8] churn started in the background")]),
     (keys_for("sleep 1") + ("ret",), [lit(f"{PROMPT}sleep 1")]),
-    (keys_for("kill 7") + ("ret",), [lit(f"{PROMPT}kill 7")]),
-    (keys_for("waitpid 7") + ("ret",), [
-        lit(f"{PROMPT}waitpid 7"), lit("process 7 exited with status 137 (killed)")]),
+    (keys_for("kill 8") + ("ret",), [lit(f"{PROMPT}kill 8")]),
+    (keys_for("waitpid 8") + ("ret",), [
+        lit(f"{PROMPT}waitpid 8"), lit("process 8 exited with status 137 (killed)")]),
     (keys_for("wc /tmp/churn") + ("ret",), [
         lit(f"{PROMPT}wc /tmp/churn"), lit("      0       1    4096 /tmp/churn")]),
     (keys_for("rm /tmp/churn") + ("ret",), [lit(f"{PROMPT}rm /tmp/churn")]),
@@ -1048,6 +1050,43 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("echo $GREETING, ${GREETING}!") + ("ret",), [
         lit(f"{PROMPT}echo $GREETING, ${{GREETING}}!"), lit("hello there, hello there!")]),
     (keys_for("calc $N * 2") + ("ret",), [lit(f"{PROMPT}calc $N * 2"), lit("42  0x2a")]),
+    # A program gets the variables as its environment.
+    (keys_for("env GREETING N") + ("ret",), [
+        lit(f"{PROMPT}env GREETING N"), lit("hello there"), lit("21")]),
+    (keys_for("env NOPE") + ("ret",), [lit(f"{PROMPT}env NOPE"), lit("env: NOPE is not set")]),
+    # The shell in user space (/bin/sh) and its programs: pipes, redirection,
+    # variables in the environment, $?, a background job, then exit.
+    (keys_for("sh") + ("ret",), [lit(f"{PROMPT}sh")]),
+    (keys_for("echo hello world | wc") + ("ret",), [
+        lit(f"{SH_PROMPT}echo hello world | wc"), lit("       1       2      12")]),
+    (keys_for("echo abc > /tmp/sh1; cat < /tmp/sh1") + ("ret",), [
+        lit(f"{SH_PROMPT}echo abc > /tmp/sh1; cat < /tmp/sh1"), lit("abc")]),
+    (keys_for("cat /tmp/sh1 /tmp/sh1 | grep b | wc") + ("ret",), [
+        lit(f"{SH_PROMPT}cat /tmp/sh1 /tmp/sh1 | grep b | wc"), lit("       2       2       8")]),
+    (keys_for("X=5; echo 'x is' \"$X\"; env X N") + ("ret",), [
+        lit(f"{SH_PROMPT}X=5; echo 'x is' \"$X\"; env X N"), lit("x is 5"), lit("5"), lit("21")]),
+    (keys_for("nope; echo status $?") + ("ret",), [
+        lit(f"{SH_PROMPT}nope; echo status $?"), lit("sh: nope: not found"), lit("status 127")]),
+    (keys_for("ls /sbin") + ("ret",), [lit(f"{SH_PROMPT}ls /sbin"), lit("init")]),
+    (keys_for("mkdir /tmp/shd; cp /tmp/sh1 /tmp/shd/g; mv /tmp/shd/g /tmp/shd/h; ls /tmp/shd")
+     + ("ret",), [
+        lit(f"{SH_PROMPT}mkdir /tmp/shd; cp /tmp/sh1 /tmp/shd/g; mv /tmp/shd/g /tmp/shd/h; "
+            "ls /tmp/shd"),
+        lit("h")]),
+    (keys_for("echo bg > /tmp/sh2 &") + ("ret",), [
+        lit(f"{SH_PROMPT}echo bg > /tmp/sh2 &"), r"\[[0-9]+\]"]),
+    (keys_for("wait; cat /tmp/sh2") + ("ret",), [lit(f"{SH_PROMPT}wait; cat /tmp/sh2"), lit("bg")]),
+    (keys_for("rm /tmp/shd/h /tmp/shd /tmp/sh1 /tmp/sh2; echo removed $?") + ("ret",), [
+        lit(f"{SH_PROMPT}rm /tmp/shd/h /tmp/shd /tmp/sh1 /tmp/sh2; echo removed $?"),
+        lit("removed 0")]),
+    (keys_for("exit 3") + ("ret",), [lit(f"{SH_PROMPT}exit 3")]),
+    (keys_for("echo back $?") + ("ret",), [lit(f"{PROMPT}echo back $?"), lit("back 3")]),
+    # /sbin/init starts /bin/sh; exit there ends init too.
+    (keys_for("/sbin/init") + ("ret",), [
+        lit(f"{PROMPT}/sbin/init"), lit("init: starting /bin/sh")]),
+    (keys_for("echo under init") + ("ret",), [
+        lit(f"{SH_PROMPT}echo under init"), lit("under init")]),
+    (keys_for("exit") + ("ret",), [lit(f"{SH_PROMPT}exit"), lit("init: sh exited with status 0")]),
     (keys_for("set") + ("ret",), [lit(f"{PROMPT}set"), r"PWD=/.*", lit("GREETING=hello there"),
                                   lit("N=21")]),
     (keys_for("unset GREETING") + ("ret",), [lit(f"{PROMPT}unset GREETING")]),
@@ -1661,6 +1700,8 @@ def expected_lines(case: str) -> list[str]:
         r"\[sched\] self-test: 2 threads ran, slept, were preempted and exited; [0-9]+ "
         r"switches; a thread killed holding a mutex ended when it let go; killed "
         r"threads freed their heap memory",
+        lit("[pipe] self-test: 12288 bytes through a 4096-byte pipe in order; the end "
+            "seen when the writer left; a write with no reader failed"),
         lit("[random] RDRAND in use for network identifiers"),
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
         # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,
@@ -1975,8 +2016,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                              "each run boots with a private copy")
     parser.add_argument("--disk", default="",
                         help="raw disk image to attach as a SATA disk (default: none)")
-    parser.add_argument("--timeout", type=float, default=600.0,
-                        help="seconds to wait for all expected lines (default: 600)")
+    parser.add_argument("--timeout", type=float, default=900.0,
+                        help="seconds to wait for all expected lines (default: 900)")
     parser.add_argument("--log", default=None,
                         help="file to save the captured serial output to "
                              "(default: build/boot_test_<case>.log; '' to disable)")

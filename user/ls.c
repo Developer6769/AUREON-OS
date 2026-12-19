@@ -1,0 +1,42 @@
+/*
+ * user/ls.c - A directory's entries, one a line ("dir/" for directories),
+ * read through readdir.
+ */
+#include "aureon.h"
+
+static int list_dir(const char *path)
+{
+    const long dir = open(path, OPEN_DIRECTORY);
+    if (dir < 0) {
+        print_error("ls", path, dir);
+        return 1;
+    }
+    char name[128];
+    long got;
+    while ((got = readdir(dir, name, sizeof name)) > 0) {
+        print(name);
+        print("\n");
+    }
+    close(dir);
+    if (got < 0) {
+        print_error("ls", path, got);
+        return 1;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 1) {
+        return list_dir(".");
+    }
+    int status = 0;
+    for (int i = 1; i < argc; i++) {
+        if (argc > 2) {
+            print(argv[i]);
+            print(":\n");
+        }
+        status |= list_dir(argv[i]);
+    }
+    return status;
+}

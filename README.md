@@ -271,9 +271,12 @@ boot log:
   layout.
 - One CPU: no SMP.
 - The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 28 system calls (`spawn`,
-  `wait`, open files with `dup`, `readdir` and `write_at`, but no `fork`,
-  `exec` or pipes; see
+  the programs in `user/` run in user mode, with 34 system calls (`spawn` with
+  an environment, `wait`, `kill`, pipes, standard input and output, open
+  files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell
+  in user space, `/bin/sh` (pipes, `<` `>` `>>`, `&`, `$?`, variables), is
+  started by `/sbin/init` or typed as `sh`, with `echo`, `cat`, `ls`, `cp`,
+  `mv`, `rm`, `mkdir`, `grep`, `wc`, `ps` and `top` in `/bin`; see
   docs/SYSCALL_ABI.md).
 - No users or file permissions; no IOMMU.
 - The exception (IST) stacks get guard pages only once the kernel's page

@@ -37,6 +37,7 @@
 #include "kernel/console.h"
 #include "kernel/net.h"
 #include "kernel/panic.h"
+#include "kernel/pipe.h"
 #include "kernel/random.h"
 #include "kernel/sched.h"
 #include "kernel/selftest.h"
@@ -731,6 +732,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     timer_self_test();
     sched_init("shell");
     sched_self_test();
+    pipe_self_test();
     random_init();
     const bool have_keyboard = init_keyboard();
     init_pci();

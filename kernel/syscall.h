@@ -32,7 +32,7 @@
 #define SYS_MOVE_CURSOR 13 /* move_cursor(x, y): from 0, 0 at the top left */
 #define SYS_SCREEN_SIZE 14 /* screen_size(): columns << 16 | rows */
 /* Programs. */
-#define SYS_SPAWN 15 /* spawn(path, argv): start a child program; its id */
+#define SYS_SPAWN 15 /* spawn(path, argv, envp): start a child program; its id */
 #define SYS_WAIT  16 /* wait(id): wait for a child to end; its exit status & 0xff */
 /* Open files (see docs/SYSCALL_ABI.md). */
 #define SYS_OPEN     17 /* open(path, mode): a descriptor; 0 read, 1 write, 2 append */
@@ -46,6 +46,12 @@
 #define SYS_DUP      25 /* dup(fd): a second descriptor for the same open file */
 #define SYS_READDIR  26 /* readdir(fd, buffer, size): next entry's name ("dir/"), 0 at the end */
 #define SYS_WRITE_AT 27 /* write_at(fd, data, size): at the offset seek set, over what is there */
+#define SYS_SPAWN_IO 28 /* spawn_io(path, argv, io): spawn with an environment and stdin/out */
+#define SYS_PIPE     29 /* pipe(fds): fds[0] reads what fds[1] writes */
+#define SYS_KILL     30 /* kill(id): end a child program */
+#define SYS_READ_IN  31 /* read_in(buffer, size): from standard input; 0 at its end */
+#define SYS_REMOVE   32 /* remove(path): a file, or an empty directory */
+#define SYS_MKDIR    33 /* mkdir(path) */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
@@ -54,6 +60,7 @@
 #define SYSCALL_ERROR_NOT_CHILD   (-5) /* wait: not a child of the caller, or waited */
 #define SYSCALL_ERROR_BAD_FD      (-6) /* not an open descriptor, or the wrong mode */
 #define SYSCALL_ERROR_NO_FD       (-7) /* open: all descriptors in use */
+#define SYSCALL_ERROR_BROKEN_PIPE (-8) /* write to a pipe that no one reads */
 #define SYSCALL_ERROR_FILE        (-100)
 
 /* Handle the system call in `frame`, called from interrupt_dispatch(). */

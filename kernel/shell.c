@@ -1659,6 +1659,36 @@ static struct {
     char value[VARIABLE_VALUE + 1];
 } variables[VARIABLES];
 
+/* The variables as "NAME=value" strings for a program's environment, in
+ * kmalloc()ed copies (see free_environment()); how many. */
+static size_t environment(char **envp, size_t max)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < VARIABLES && n < max; i++) {
+        if (variables[i].name[0] == '\0') {
+            continue;
+        }
+        const size_t name_length = strlen(variables[i].name);
+        const size_t value_length = strlen(variables[i].value);
+        char *text = kmalloc(name_length + 1 + value_length + 1);
+        if (text == NULL) {
+            break; /* a shorter environment, not a failed program */
+        }
+        memcpy(text, variables[i].name, name_length);
+        text[name_length] = '=';
+        memcpy(text + name_length + 1, variables[i].value, value_length + 1);
+        envp[n++] = text;
+    }
+    return n;
+}
+
+static void free_environment(char **envp, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        kfree(envp[i]);
+    }
+}
+
 static int find_variable(const char *name, size_t length)
 {
     for (int i = 0; i < VARIABLES; i++) {
@@ -3479,7 +3509,10 @@ static bool run_program(size_t argc, char **argv, bool background)
         }
     }
     const char *error;
-    const uint32_t id = process_spawn(name, data, size, argc, argv, &error);
+    char *envp[PROCESS_ENVC_MAX];
+    const size_t envc = environment(envp, PROCESS_ENVC_MAX);
+    const uint32_t id = process_spawn(name, data, size, argc, argv, envc, envp, NULL, NULL, &error);
+    free_environment(envp, envc);
     kfree(data);
     if (id == 0) {
         console_write(argv[0]);
