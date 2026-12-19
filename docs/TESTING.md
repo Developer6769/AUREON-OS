@@ -195,6 +195,7 @@ Each image is booted with `boot_test.py --case <case>`.
 | `heap-overflow` | write 40 bytes into a 32-byte block, then `kfree` the block after it | No exception; `[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)` |
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
 | `mutex-not-owner` | unlock a mutex that no thread holds | No exception; `[sched] mutex selftest in thread shell`, then `[panic] KERNEL PANIC: mutex_unlock: not held by this thread` |
+| `lock-twice` | take a spinlock this CPU already holds | No exception; `[panic] KERNEL PANIC: selftest: lock taken twice on one CPU` (locks record their holder's CPU) |
 | `smep` | map a user page holding `ret` and call it from the kernel | `#PF Page Fault (vector 0x0e)`, error `0x11` (an instruction fetch from a present page), `cr2=0x400000`: SMEP is on |
 | `smap` | map a user page and read it from the kernel, outside `copy_from_user` | `#PF Page Fault (vector 0x0e)`, error `0x1` (a read of a present page), `cr2=0x400000`: SMAP is on |
 | `stack-smash` | write 32 bytes into a 16-byte local array, then return | `KERNEL PANIC: stack smashing detected (stack protector canary overwritten)`: the kernel's stack protector caught the overwritten canary |

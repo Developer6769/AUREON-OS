@@ -110,19 +110,21 @@ work the kernel hands them (the SMP self-test) and IPIs. Shared data is
 protected in one of three ways:
 
 - **Spinlocks** (`lib/spinlock.h`, ticket locks, taken with interrupts off
-  through `arch/x86_64/spinlock.h`): the page allocator, the heap, the
-  address spaces, each pipe, the TLB shootdown. A lock remembers its
-  holder's CPU, so taking it twice on one CPU panics with its name; a CPU
+  through `arch/x86_64/spinlock.h`): the scheduler's thread table, the
+  process table, console output, the page allocator, the heap, the address
+  spaces, each pipe, the TLB shootdown. A lock remembers its holder's CPU,
+  so taking it twice on one CPU panics with its name (`lock-twice`); a CPU
   waiting for one answers TLB shootdowns meanwhile, because the holder may
-  be waiting for that answer. Order: heap, then vmm, then pmm.
-- **Interrupts off** for what only the boot CPU touches: the scheduler's
-  thread table, console output, the exit records.
+  be waiting for that answer. The scheduler's lock is held across a
+  context switch and let go by the thread switched to. Order: process
+  table, then scheduler, then heap, vmm, pmm; the console's is innermost,
+  and a panic, or an exception on the CPU that holds it, writes without it.
 - **Mutexes** (`kernel/sched.c`) with an owner for longer ones that may
   sleep: the VFS tree, the network stack.
 
-Before threads can run on the other CPUs, the scheduler, the process
-table and the console need spinlocks in place of "interrupts off", and the
-scheduler per-CPU run queues. See [ROADMAP.md](ROADMAP.md).
+Before threads can run on the other CPUs, the scheduler needs a current
+thread per CPU and per-CPU run queues, and user-page TLB shootdowns. See
+[ROADMAP.md](ROADMAP.md).
 
 ## Further reading
 

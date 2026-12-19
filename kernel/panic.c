@@ -36,6 +36,11 @@ __attribute__((noreturn)) void panic(const char *reason)
     cpu_halt_forever();
 }
 
+bool panic_running(void)
+{
+    return panic_in_progress;
+}
+
 /* The stack protector's canary (-mstack-protector-guard=global). Set from
  * random_u64() at the top of kmain(); the low byte is kept zero so a string
  * copy cannot write it back. */

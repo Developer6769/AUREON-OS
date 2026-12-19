@@ -15,23 +15,35 @@
 #include "kernel/panic.h"
 #include "lib/spinlock.h"
 
-/* Take the lock; whether interrupts were on, for spin_unlock_irqrestore. */
-static inline bool spin_lock_irqsave(struct spinlock *lock)
+/* Take the lock with interrupts already off; they stay off. */
+static inline void spin_lock_irqs_off(struct spinlock *lock)
 {
-    const bool enabled = cpu_interrupts_save();
     const uint32_t self = smp_cpu_index() + 1;
     if (atomic_load_u32(&lock->owner) == self) {
         panic(lock->name); /* held by this CPU: it would never come free */
     }
     spinlock_acquire_polling(lock, smp_poll);
     atomic_store_u32(&lock->owner, self);
+}
+
+/* Let go of it; interrupts stay off. */
+static inline void spin_unlock_irqs_off(struct spinlock *lock)
+{
+    atomic_store_u32(&lock->owner, 0);
+    spinlock_release(lock);
+}
+
+/* Take the lock; whether interrupts were on, for spin_unlock_irqrestore. */
+static inline bool spin_lock_irqsave(struct spinlock *lock)
+{
+    const bool enabled = cpu_interrupts_save();
+    spin_lock_irqs_off(lock);
     return enabled;
 }
 
 static inline void spin_unlock_irqrestore(struct spinlock *lock, bool enabled)
 {
-    atomic_store_u32(&lock->owner, 0);
-    spinlock_release(lock);
+    spin_unlock_irqs_off(lock);
     cpu_interrupts_restore(enabled);
 }
 

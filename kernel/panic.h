@@ -10,6 +10,8 @@
 #ifndef AUREON_KERNEL_PANIC_H
 #define AUREON_KERNEL_PANIC_H
 
+#include <stdbool.h>
+
 #include <stdint.h>
 
 /*
@@ -21,6 +23,9 @@
  * again, so a broken reporting path cannot recurse forever.
  */
 __attribute__((noreturn)) void panic(const char *reason);
+
+/* A panic has begun (the console then writes without its lock). */
+bool panic_running(void);
 
 /* The stack protector's canary, defined in panic.c and set by kmain(). */
 extern uintptr_t __stack_chk_guard;

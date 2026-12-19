@@ -5,6 +5,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
+#include "arch/x86_64/spinlock.h"
 #include "kernel/console.h"
 #include "kernel/pipe.h"
 #include "kernel/random.h"
@@ -143,7 +144,7 @@ static uint64_t build_stack(uint64_t space, uint64_t top, size_t argc, char *con
 }
 
 /* One per program, from its spawn until its exit status is collected.
- * Changed only with interrupts off. */
+ * Changed only under process_lock (taken before the scheduler's). */
 static struct process {
     uint32_t id;     /* its thread's id; 0: a free slot */
     uint32_t parent; /* the thread that spawned it */
@@ -158,6 +159,7 @@ static struct process {
     uint64_t mmap_base;                     /* region 0's address (ASLR) */
 } processes[PROCESS_MAX];
 static uint64_t exits_so_far;
+static struct spinlock process_lock = SPINLOCK_INIT("process: lock taken twice on one CPU");
 
 static struct process *find(uint32_t id)
 {
@@ -173,7 +175,7 @@ static void close_all(struct process *p, bool sockets);
 
 /* A free slot; else the one whose program ended longest ago unwaited (or
  * whose thread is gone without an exit, which should not happen). NULL if
- * every slot's program is running. Called with interrupts off. */
+ * every slot's program is running. Called under process_lock. */
 static struct process *claim(void)
 {
     struct process *oldest = NULL;
@@ -184,7 +186,7 @@ static struct process *claim(void)
         }
         if (!p->exited && !sched_alive(p->id)) {
             /* shortcut: its sockets stay open (closing one needs
-             * interrupts, which are off here). Every way a program ends
+             * interrupts, which are off under the lock). Every way a program ends
              * goes through process_record_exit(), so this should not
              * happen; if it does, reap such slots from a thread. */
             close_all(p, false);
@@ -260,14 +262,14 @@ void process_record_exit(uint32_t id, int status)
     if (mine != NULL && !mine->exited) {
         close_all(mine, true);
     }
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&process_lock);
     struct process *p = find(id);
     if (p != NULL && !p->exited) {
         p->exited = true;
         p->status = status;
         p->exit_order = ++exits_so_far;
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&process_lock, enabled);
 }
 
 struct process_file *process_stdin(void)
@@ -284,23 +286,23 @@ struct process_file *process_stdout(void)
 
 bool process_exit_status(uint32_t id, int *status)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&process_lock);
     struct process *p = find(id);
     const bool found = p != NULL && p->exited;
     if (found) {
         *status = p->status;
         p->id = 0; /* collected: the slot is free */
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&process_lock, enabled);
     return found;
 }
 
 bool process_is_child(uint32_t id)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&process_lock);
     const struct process *p = find(id);
     const bool child = p != NULL && p->parent == sched_current_id();
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&process_lock, enabled);
     return child;
 }
 
@@ -354,9 +356,9 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
     }
     uint32_t id = 0;
     if (ok) {
-        /* Interrupts off: the program cannot run, and exit, before its
-         * slot carries its id. */
-        const bool enabled = cpu_interrupts_save();
+        /* Under the lock: the program cannot exit before its slot carries
+         * its id. */
+        const bool enabled = spin_lock_irqsave(&process_lock);
         struct process *p = claim();
         if (p == NULL) {
             *error = "too many programs";
@@ -393,7 +395,7 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 p->exited = false;
             }
         }
-        cpu_interrupts_restore(enabled);
+        spin_unlock_irqrestore(&process_lock, enabled);
     }
     if (id == 0) {
         kfree(start);

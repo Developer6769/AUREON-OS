@@ -13,8 +13,11 @@
 #include "kernel/console.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/smp.h"
+#include "arch/x86_64/spinlock.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/video/fb_console.h"
+#include "kernel/panic.h"
 #include "lib/format.h"
 #include "lib/line_style.h"
 
@@ -145,12 +148,40 @@ static void put(char c)
     fb_console_putc(c);
 }
 
-/* Threads share the console: each call's text goes out whole. */
+/*
+ * Threads and CPUs share the console: each call's text goes out whole.
+ * Two writers go on without the lock: a panic (it stops the other CPUs),
+ * and an exception that struck this CPU inside the console, such as a
+ * fault in the framebuffer, whose report must still get out; the writer
+ * it interrupted cannot go on meanwhile.
+ */
+static struct spinlock console_lock = SPINLOCK_INIT("console: lock taken twice on one CPU");
+
+#define HELD_INTERRUPTS 1u /* interrupts were on */
+#define HELD_LOCK       2u /* this call took the lock */
+
+static unsigned int lock(void)
+{
+    const unsigned int held = cpu_interrupts_save() ? HELD_INTERRUPTS : 0;
+    if (panic_running() || atomic_load_u32(&console_lock.owner) == smp_cpu_index() + 1) {
+        return held;
+    }
+    spin_lock_irqs_off(&console_lock);
+    return held | HELD_LOCK;
+}
+
+static void unlock(unsigned int held)
+{
+    if ((held & HELD_LOCK) != 0) {
+        spin_unlock_irqs_off(&console_lock);
+    }
+    cpu_interrupts_restore((held & HELD_INTERRUPTS) != 0);
+}
 void console_putc(char c)
 {
-    const bool enabled = cpu_interrupts_save();
+    const unsigned int held = lock();
     put(c);
-    cpu_interrupts_restore(enabled);
+    unlock(held);
 }
 
 void console_write(const char *str)
@@ -158,11 +189,11 @@ void console_write(const char *str)
     if (str == NULL) {
         return;
     }
-    const bool enabled = cpu_interrupts_save();
+    const unsigned int held = lock();
     for (const char *p = str; *p != '\0'; p++) {
         put(*p);
     }
-    cpu_interrupts_restore(enabled);
+    unlock(held);
 }
 
 static void set_resting_color(void)
@@ -185,21 +216,21 @@ void console_set_prompt(bool on)
 
 void console_capture_begin(char *buffer, size_t size)
 {
-    const bool enabled = cpu_interrupts_save();
+    const unsigned int held = lock();
     capture_buffer = buffer;
     capture_size = size;
     capture_used = 0;
     capture_overflow = false;
-    cpu_interrupts_restore(enabled);
+    unlock(held);
 }
 
 size_t console_capture_end(bool *overflow)
 {
-    const bool enabled = cpu_interrupts_save();
+    const unsigned int held = lock();
     const size_t used = capture_used;
     *overflow = capture_overflow;
     capture_buffer = NULL;
-    cpu_interrupts_restore(enabled);
+    unlock(held);
     return used;
 }
 
@@ -210,30 +241,30 @@ int console_base_color(void)
 
 void console_reset_color(void)
 {
-    const bool enabled = cpu_interrupts_save();
+    const unsigned int held = lock();
     if (ansi_color != base_color || ansi_bright) {
         uart16550_write("\x1b[0m");
     }
     ansi_color = base_color;
     ansi_bright = false;
-    cpu_interrupts_restore(enabled);
+    unlock(held);
 }
 
 void console_clear(void)
 {
-    const bool enabled = cpu_interrupts_save();
+    const unsigned int held = lock();
     ansi_color = base_color; /* a clean slate, in the chosen color */
     ansi_bright = false;
     uart16550_write("\x1b[2J\x1b[H");
     fb_console_clear();
     line_styler_init(&styler);
-    cpu_interrupts_restore(enabled);
+    unlock(held);
 }
 
 void console_move_cursor(uint32_t x, uint32_t y)
 {
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
-    const bool enabled = cpu_interrupts_save();
+    const unsigned int held = lock();
     uart16550_write("\x1b[");
     format_dec_u64(number, sizeof number, (uint64_t)y + 1);
     uart16550_write(number);
@@ -242,7 +273,7 @@ void console_move_cursor(uint32_t x, uint32_t y)
     uart16550_write(number);
     uart16550_putc('H');
     fb_console_move_cursor(x, y);
-    cpu_interrupts_restore(enabled);
+    unlock(held);
 }
 
 void console_scroll_view(int32_t delta)
