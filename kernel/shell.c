@@ -1579,6 +1579,9 @@ static void command_primes(size_t argc, char **argv)
     }
     uint64_t count = 0;
     for (uint64_t n = 2; n < limit; n++) {
+        if (sched_exit_requested()) {
+            return; /* killed in the background */
+        }
         bool prime = true;
         for (uint64_t d = 2; d * d <= n; d++) {
             if (n % d == 0) {
@@ -2065,6 +2068,9 @@ static void command_run(size_t argc, char **argv)
     }
     void *data;
     size_t size;
+    if (sched_current_id() != 0) {
+        return sched_exit_requested(); /* a background job: only kill stops it */
+    }
     const enum vfs_error error = vfs_read_all(path, &data, &size);
     if (error != VFS_OK) {
         fs_error(argv[0], argv[1], error);
@@ -3366,7 +3372,7 @@ static void start_job(const struct command *command, size_t argc, char **argv)
         }
     }
     job->argv[argc] = NULL;
-    const uint32_t id = sched_spawn(command->name, run_job, job);
+    const uint32_t id = sched_spawn_owned(command->name, run_job, job, release_job);
     if (id == 0) {
         kfree(job);
         console_write("cannot start a thread: too many running\n");
@@ -3376,6 +3382,12 @@ static void start_job(const struct command *command, size_t argc, char **argv)
     format_dec_u64(number, sizeof number, id);
     console_write("[");
     console_write(number);
+/* A job ended by force: free its arguments in its place. */
+static void release_job(void *argument)
+{
+    kfree(argument);
+}
+
     console_write("] ");
     console_write(command->name);
     console_write(" started in the background\n");

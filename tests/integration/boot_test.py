@@ -746,19 +746,19 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("edit poem") + ("ret", "delete") + ("ctrl-q", "ctrl-q"), [lit(f"{PROMPT}edit poem")]),
     (keys_for("cat poem") + ("ret",), [
         lit(f"{PROMPT}cat poem"), lit("roses!"), lit("are red")]),
-    # Threads: the boot self-test's took ids 1 to 3, so a background job
-    # gets 4. ps lists it sleeping; kill ends it.
+    # Threads: the boot self-test's took ids 1 to 5, so a background job
+    # gets 6. ps lists it sleeping; kill ends it.
     (keys_for("primes 1000") + ("ret",), [
         lit(f"{PROMPT}primes 1000"), lit("168 primes below 1000")]),
     (keys_for("sleep 30 &") + ("ret",), [
-        lit(f"{PROMPT}sleep 30 &"), lit("[4] sleep started in the background")]),
+        lit(f"{PROMPT}sleep 30 &"), lit("[6] sleep started in the background")]),
     (keys_for("ps") + ("ret",), [
         lit(f"{PROMPT}ps"),
         lit("  ID  STATE       TICKS  NAME"),
         r"   0  running  +[0-9]+  shell",
-        r"   4  sleeping +[0-9]+  sleep",
+        r"   6  sleeping +[0-9]+  sleep",
     ]),
-    (keys_for("kill 4") + ("ret",), [lit(f"{PROMPT}kill 4")]),
+    (keys_for("kill 6") + ("ret",), [lit(f"{PROMPT}kill 6")]),
     (keys_for("kill 0") + ("ret",), [
         lit(f"{PROMPT}kill 0"), lit("kill: no thread 0 to end (not the shell)")]),
     (keys_for("ls &") + ("ret",), [
@@ -772,11 +772,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # ends on its way back to user mode, never holding the file system,
     # so the files still work afterwards.
     (keys_for("churn &") + ("ret",), [
-        lit(f"{PROMPT}churn &"), lit("[5] churn started in the background")]),
+        lit(f"{PROMPT}churn &"), lit("[7] churn started in the background")]),
     (keys_for("sleep 1") + ("ret",), [lit(f"{PROMPT}sleep 1")]),
-    (keys_for("kill 5") + ("ret",), [lit(f"{PROMPT}kill 5")]),
-    (keys_for("waitpid 5") + ("ret",), [
-        lit(f"{PROMPT}waitpid 5"), lit("process 5 exited with status 137 (killed)")]),
+    (keys_for("kill 7") + ("ret",), [lit(f"{PROMPT}kill 7")]),
+    (keys_for("waitpid 7") + ("ret",), [
+        lit(f"{PROMPT}waitpid 7"), lit("process 7 exited with status 137 (killed)")]),
     (keys_for("wc /tmp/churn") + ("ret",), [
         lit(f"{PROMPT}wc /tmp/churn"), lit("      0       1    4096 /tmp/churn")]),
     (keys_for("rm /tmp/churn") + ("ret",), [lit(f"{PROMPT}rm /tmp/churn")]),
@@ -1650,7 +1650,8 @@ def expected_lines(case: str) -> list[str]:
         lit("[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked"),
         lit("[pit] self-test: 10 ticks received with interrupts enabled"),
         r"\[sched\] self-test: 2 threads ran, slept, were preempted and exited; [0-9]+ "
-        r"switches; a thread killed holding a mutex ended when it let go",
+        r"switches; a thread killed holding a mutex ended when it let go; killed "
+        r"threads freed their heap memory",
         lit("[random] RDRAND in use for network identifiers"),
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
         # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,

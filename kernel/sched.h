@@ -22,6 +22,9 @@
 #define SCHED_MAX_THREADS   16
 #define SCHED_NAME_MAX      15
 #define SCHED_QUANTUM_TICKS 5 /* 50 ms at 100 Hz */
+/* A killed kernel thread that has not ended by itself after this long is
+ * ended by force. */
+#define SCHED_KILL_GRACE_TICKS 100 /* 1 s at 100 Hz */
 
 enum sched_state {
     SCHED_UNUSED,
@@ -49,6 +52,16 @@ void sched_init(const char *name);
 uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argument);
 
 /*
+ * Like sched_spawn(), for a thread that owns `argument` and frees it (and
+ * what hangs off it) before entry() returns. If the thread is killed and
+ * does not end by itself within SCHED_KILL_GRACE_TICKS, it is ended by force
+ * and release(argument) is called in its place, with interrupts disabled
+ * (kfree() may be used). Not called when the thread ends by itself.
+ */
+uint32_t sched_spawn_owned(const char *name, void (*entry)(void *argument), void *argument,
+                           void (*release)(void *argument));
+
+/*
  * Like sched_spawn(), for a thread that runs in user address space `space`
  * (see vmm_space_create()), which it then owns: the space is destroyed
  * when the thread ends. If the thread cannot start, the caller keeps it.
@@ -67,11 +80,14 @@ __attribute__((noreturn)) void sched_exit(void);
 
 /*
  * End thread `id`: false if there is none, or it is thread 0 or the caller.
- * A kernel thread that holds no lock ends at once. Any other is asked to
- * end, never stopped while it holds a lock: a user program ends at its next
- * return to user mode, a kernel thread when it lets go of its last lock.
- * sched_alive() tells when it has. (A kernel thread's heap blocks and
- * connections are not freed: they are not tracked.)
+ * The thread is asked to end, never stopped while it holds a lock: a user
+ * program ends at its next return to user mode; a kernel thread when it
+ * lets go of its last lock, or when it sees sched_exit_requested() and
+ * returns, freeing what it holds. A kernel thread that holds no lock and has
+ * not ended after SCHED_KILL_GRACE_TICKS is ended by force, and the release
+ * hook of sched_spawn_owned() frees what it owns (memory it allocated and
+ * did not hang off that argument is lost). sched_alive() tells when it has
+ * ended.
  */
 bool sched_kill(uint32_t id);
 
