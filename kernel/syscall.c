@@ -9,11 +9,14 @@
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "kernel/console.h"
+#include "kernel/net.h"
 #include "kernel/pipe.h"
 #include "kernel/process.h"
 #include "kernel/sched.h"
+#include "kernel/tcp.h"
 #include "kernel/usercopy.h"
 #include "kernel/vfs.h"
+#include "lib/dns.h"
 #include "lib/path.h"
 #include "lib/string.h"
 #include "mm/kheap.h"
@@ -278,7 +281,8 @@ static bool child_stdio(int64_t fd, bool output, const struct process_file **out
         return true;
     }
     const struct process_file *f = process_file(fd);
-    if (f == NULL || (output ? !process_file_writable(f) : !process_file_readable(f))) {
+    if (f == NULL || process_file_is_socket(f) ||
+        (output ? !process_file_writable(f) : !process_file_readable(f))) {
         return false;
     }
     *out = f;
@@ -437,8 +441,77 @@ static int64_t sys_close(uint64_t fd)
     return 0;
 }
 
-/* Bytes through a pipe, a chunk at a time. */
+/* Bytes through a pipe or a socket, a chunk at a time. */
 #define PIPE_CHUNK 512u
+
+static int64_t network_error(int tcp_error)
+{
+    return tcp_error == TCP_RESET ? SYSCALL_ERROR_REFUSED : SYSCALL_ERROR_NETWORK;
+}
+
+/* A new descriptor on TCP connection or listener `socket`; on no free
+ * descriptor the socket is closed. */
+static int64_t socket_fd(int socket, enum process_file_mode mode)
+{
+    const int64_t fd = process_file_new();
+    if (fd < 0) {
+        tcp_close(socket);
+        return SYSCALL_ERROR_NO_FD;
+    }
+    *process_file_slot(fd) =
+        (struct process_file){.open = true, .mode = mode, .pipe = NULL, .socket = socket};
+    return fd;
+}
+
+static int64_t sys_connect(uint64_t host_address, uint64_t port)
+{
+    char host[PATH_MAX_LENGTH + 1];
+    if (!copy_string_from_user(host, host_address, sizeof host)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (port == 0 || port > 65535) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    if (process_file_new() < 0) {
+        return SYSCALL_ERROR_NO_FD;
+    }
+    net_ip ip;
+    if (net_lookup(host, 0, DNS_PORT, &ip) != NET_LOOKUP_FOUND) {
+        return SYSCALL_ERROR_NETWORK;
+    }
+    const int socket = tcp_connect(ip, (uint16_t)port, 5000);
+    return socket < 0 ? network_error(socket) : socket_fd(socket, PROCESS_FILE_SOCKET);
+}
+
+static int64_t sys_listen(uint64_t port)
+{
+    if (port == 0 || port > 65535) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    if (process_file_new() < 0) {
+        return SYSCALL_ERROR_NO_FD;
+    }
+    const int listener = tcp_listen((uint16_t)port);
+    return listener < 0 ? network_error(listener) : socket_fd(listener, PROCESS_FILE_LISTENER);
+}
+
+static int64_t sys_accept(uint64_t fd)
+{
+    const struct process_file *f = process_file((int64_t)fd);
+    if (f == NULL || f->mode != PROCESS_FILE_LISTENER) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    if (process_file_new() < 0) {
+        return SYSCALL_ERROR_NO_FD;
+    }
+    int socket;
+    while ((socket = tcp_accept(f->socket, 100)) == TCP_TIMEOUT) {
+        if (sched_exit_requested()) {
+            return -1; /* the dispatcher ends the program */
+        }
+    }
+    return socket < 0 ? network_error(socket) : socket_fd(socket, PROCESS_FILE_SOCKET);
+}
 
 /* Read from a readable file or pipe end into the program's `buffer`
  * (already checked). */
@@ -449,6 +522,21 @@ static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size)
         const int64_t got = pipe_read(f->pipe, chunk, size < sizeof chunk ? size : sizeof chunk);
         if (got == PIPE_STOPPED) {
             return -1; /* the dispatcher ends the program */
+        }
+        return copy_to_user(buffer, chunk, (size_t)got) ? got : SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (f->mode == PROCESS_FILE_SOCKET) {
+        uint8_t chunk[PIPE_CHUNK];
+        long got;
+        /* Short waits, so that a program asked to end does. */
+        while ((got = tcp_receive(f->socket, chunk, size < sizeof chunk ? size : sizeof chunk,
+                                  100)) == TCP_TIMEOUT) {
+            if (sched_exit_requested()) {
+                return -1; /* the dispatcher ends the program */
+            }
+        }
+        if (got < 0) {
+            return network_error((int)got);
         }
         return copy_to_user(buffer, chunk, (size_t)got) ? got : SYSCALL_ERROR_BAD_ADDRESS;
     }
@@ -463,6 +551,21 @@ static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size)
  * end) or pipe end. */
 static int64_t write_to(struct process_file *f, uint64_t data, uint64_t size)
 {
+    if (f->mode == PROCESS_FILE_SOCKET) {
+        uint8_t chunk[PIPE_CHUNK];
+        for (uint64_t done = 0; done < size;) {
+            const size_t n = size - done < sizeof chunk ? (size_t)(size - done) : sizeof chunk;
+            if (!copy_from_user(chunk, data + done, n)) {
+                return SYSCALL_ERROR_BAD_ADDRESS;
+            }
+            const int sent = tcp_send(f->socket, chunk, n, 10000);
+            if (sent != TCP_OK) {
+                return done > 0 ? (int64_t)done : network_error(sent);
+            }
+            done += n;
+        }
+        return (int64_t)size;
+    }
     if (f->mode != PROCESS_FILE_PIPE_WRITE) {
         return write_from_user(f->path, data, size, true);
     }
@@ -663,8 +766,8 @@ static int64_t sys_seek(uint64_t fd, uint64_t offset)
 static int64_t sys_dup(uint64_t fd)
 {
     const struct process_file *file = process_file((int64_t)fd);
-    if (file == NULL) {
-        return SYSCALL_ERROR_BAD_FD;
+    if (file == NULL || process_file_is_socket(file)) {
+        return SYSCALL_ERROR_BAD_FD; /* a socket has one descriptor */
     }
     const int64_t copy = process_file_new();
     if (copy < 0) {
@@ -907,6 +1010,15 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_MUNMAP:
         result = sys_munmap(frame->rdi, frame->rsi);
+        break;
+    case SYS_CONNECT:
+        result = sys_connect(frame->rdi, frame->rsi);
+        break;
+    case SYS_LISTEN:
+        result = sys_listen(frame->rdi);
+        break;
+    case SYS_ACCEPT:
+        result = sys_accept(frame->rdi);
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;

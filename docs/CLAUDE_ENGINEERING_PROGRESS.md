@@ -109,6 +109,10 @@ Known issues (ROADMAP.md, open findings):
   stress program (mutation check: a munmap that frees nothing is caught).
 - [x] ASLR (partial): random stack top (16 bits of pages) and mmap base
   (24 bits); `memtest aslr` compares two runs. Code stays fixed (no PIE).
+- [x] P2.4 TCP sockets for programs: `connect` (with DNS), `listen`,
+  `accept` (calls 36-38), errors -10/-11; read/write/close on them;
+  sockets closed at exit with interrupts on. `fetch` HTTP client; boot
+  test fetches a page, a 404, 200000 bytes through a pipe, a refusal.
 - [ ] P1.7 IOMMU.
 - [ ] P2: SMP, sockets for programs, mmap/demand paging/COW, block layer,
   ext2, NVMe, desktop in user space. P3: IPv6, TLS, USB, audio, users and

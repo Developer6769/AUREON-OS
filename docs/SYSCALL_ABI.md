@@ -57,6 +57,9 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 33 | `mkdir` | path | makes a directory; 0 |
 | 34 | `mmap` | length | reserves `length` bytes (up to 64 MiB, rounded up to pages) of zeroed, writable, non-executable memory, each page given on first touch; its address; -3 for a bad length, -9 if the program has 16 regions already |
 | 35 | `munmap` | address, length | gives back a whole region from `mmap` (the same length), freeing its pages; 0, or -3 if that is not one region |
+| 36 | `connect` | host, port | a TCP connection to `host` (a name, looked up with DNS, or a dotted address); a descriptor for `read`, `write_fd` and `close`; -10 or -11 |
+| 37 | `listen` | port | listens on TCP `port`; a descriptor for `accept` and `close`; -10 if the port is taken |
+| 38 | `accept` | fd | waits for the next connection to the listened port; its descriptor |
 
 `spawn`: `argv` is a NULL-ended array of string pointers, `argv[0]`
 included, at most 31 strings; `envp` a NULL-ended array of `NAME=value`
@@ -70,6 +73,11 @@ Standard input and output: each program has one of each, apart from its
 standard output and `read_key`, `poll_key` and `read_in` read standard
 input (`read_key` and `poll_key` return -1 at its end). A child gets the
 caller's, or with `spawn_io` any of the caller's descriptors.
+
+Sockets: `read` waits for data and returns 0 once the peer has closed
+and everything is read; `write_fd` returns once the peer has acknowledged
+the data. A socket has one descriptor: `dup` and passing it to a child
+are refused (-6). `close`, or the program's end, closes the connection.
 
 Pipes: 4096 bytes. A read waits for data and returns 0 once no write end
 is open; a write waits for room and fails with -8 once no read end is
@@ -102,6 +110,8 @@ one stopped with Ctrl+C with 130, one killed with 137.
 | -7 | `open`, `pipe`, `dup`: all 8 descriptors in use |
 | -8 | a write to a pipe that no one reads |
 | -9 | `mmap`: all 16 regions in use |
+| -10 | network: none, no such host, timed out, or the port is in use |
+| -11 | connection refused, or reset by the peer |
 | -101 | no such file or directory |
 | -102 | already exists |
 | -103 | not a directory |
@@ -110,7 +120,7 @@ one stopped with Ctrl+C with 130, one killed with 137.
 
 ## Not there yet
 
-`fork`/`exec`, signals beyond `kill`, file-backed `mmap` and sockets; see
+`fork`/`exec`, signals beyond `kill`, file-backed `mmap` and UDP sockets; see
 [ROADMAP.md](ROADMAP.md). Open files are kept by path,
 so `dup`'s copy does not share its offset with the original, and a file
 renamed while open is no longer found.
