@@ -13,7 +13,7 @@ its authors, and it should not be trusted with anything valuable.
 | User programs (ELF files in `/bin`, on the disk, or downloaded) | No. A program must not be able to read or change the kernel, another program, or anything outside its own memory, except through system calls. |
 | Disk contents (FAT volumes) | No. A crafted or damaged volume must not corrupt kernel memory or write outside itself. |
 | Network traffic | No. Packets from other hosts must not corrupt memory, and must not be able to take over the stack's state cheaply. |
-| Hardware (cards, ACPI tables) | Partly. The network drivers check the frame lengths the cards report before copying; the ACPI tables and the AML interpreter (`kernel/acpi.c`, `lib/aml.c`) have not been audited against crafted firmware. |
+| Hardware (cards, ACPI tables) | Partly. The network drivers check the frame lengths the cards report before copying; the ACPI root table and FADT are checked (signature, checksum); the AML interpreter (`lib/aml.c`) limits nesting to 64 levels and its loops and sleeps to one budget per call, and is fuzzed with mutated tables under ASan/UBSan (`tests/unit/test_aml.c`); AML `SystemMemory` accesses to RAM the kernel uses are refused. AML can still drive I/O ports and PCI configuration space, as firmware must. |
 
 ## Kernel memory protections
 
