@@ -54,7 +54,7 @@ the gaps named), **Missing**.
 | Virtual memory | `mm/vmm.c`, `mm/page_table.c`, `mm/va_range.c` | Implemented: kernel W^X, NX, guarded stacks and allocations, MMIO area, per-program address spaces |
 | Kernel heap | `mm/heap.c`, `mm/kheap.c` | Implemented, with header checks and double-free detection |
 | CPU protections | `kernel/main.c` | SMEP and SMAP where the CPU has them |
-| Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; the LAPIC timer as the tick; MSI for the e1000e; no MSI-X |
+| Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; the LAPIC timer as the tick; MSI for the e1000e and AHCI; no MSI-X |
 | ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
 | Scheduler and threads | `kernel/sched.c` | Implemented for one CPU: 16 threads, round robin, 50 ms slices, sleep, mutexes with owners, kill |
@@ -64,7 +64,7 @@ the gaps named), **Missing**.
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; no permissions (FAT has none) |
-| Block storage | `drivers/storage/ahci.c` | Partial: one AHCI port, polled, one sector bounce buffer; no request queue |
+| Block storage | `drivers/storage/ahci.c` | Partial: one AHCI port, completed by MSI (polled without it), a one-page bounce buffer; no request queue |
 | PCI | `drivers/pci/` | Partial: bus scan by port I/O; no driver registration or matching |
 | Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`, polled |
 | Network stack | `kernel/net.c`, `kernel/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |

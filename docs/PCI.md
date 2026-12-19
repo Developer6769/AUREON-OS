@@ -84,6 +84,7 @@ unknown class `unknown device`.
   configuration space can be read this way. PCI Express's extended space
   needs memory-mapped access (ECAM), found through the ACPI MCFG table.
 - **Little is configured.** Drivers map their own BARs; of the
-  capabilities only MSI is used (`pci_enable_msi()`, one message); MSI-X
+  capabilities only MSI is used (`pci_enable_msi()`, one message: the
+  e1000e and the AHCI controller); MSI-X
   and interrupt lines (INTx) are not.
 - **Found once.** The list is from boot; hot-plugged devices are not seen.

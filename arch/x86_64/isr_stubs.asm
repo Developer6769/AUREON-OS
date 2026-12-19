@@ -72,10 +72,10 @@ ISR_WITH_ERROR_CODE  30  ; #SX security exception
 ISR_NO_ERROR_CODE    31  ; reserved
 
 ; Hardware interrupts IRQ 0-15 (ISA: from the PICs or the I/O APIC) on
-; vectors 0x20-0x2f, the LAPIC timer on 0x30 and the network card's MSI on
-; 0x31. No error code for them.
+; vectors 0x20-0x2f, the LAPIC timer on 0x30, the network card's MSI on
+; 0x31 and the disk controller's on 0x32. No error code for them.
 %assign vector 32
-%rep 18
+%rep 19
 ISR_NO_ERROR_CODE    vector
 %assign vector vector + 1
 %endrep
@@ -139,7 +139,7 @@ align 8
 global isr_stub_table
 isr_stub_table:
 %assign vector 0
-%rep 50
+%rep 51
     dq isr_stub_ %+ vector
 %assign vector vector + 1
 %endrep

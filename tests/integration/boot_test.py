@@ -910,7 +910,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("echo still here") + ("ret",), [lit(f"{PROMPT}echo still here"), lit("still here")]),
     (keys_for("disk") + ("ret",), [
         lit(f"{PROMPT}disk"),
-        lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB')]),
+        lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB'),
+        r"[0-9]+ interrupts"]),
     # The disk: format it, then the same commands work on it.
     (keys_for("format") + ("ret",), [
         lit(f"{PROMPT}format"),
@@ -919,6 +920,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}format disk"),
         lit("formatting the disk as FAT32..."),
         r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free']),
+    # Formatting wrote through the controller's interrupts.
+    (keys_for("disk") + ("ret",), [
+        lit(f"{PROMPT}disk"),
+        lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB'),
+        r"[1-9][0-9]* interrupts"]),
     (keys_for("cp readme.txt /disk") + ("ret",), [lit(f"{PROMPT}cp readme.txt /disk")]),
     (keys_for('mkdir "/disk/My Projects"') + ("ret",), [
         lit(f'{PROMPT}mkdir "/disk/My Projects"')]),
@@ -1681,7 +1687,7 @@ def expected_lines(case: str) -> list[str]:
         lit(f'[boot] command line: "{cmdline}"'),
         lit("[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10"),
         lit("[tss] loaded: tr=0x28 type=busy"),
-        lit("[idt] loaded: 32 exception gates, 18 IRQ gates, limit=0x0fff"),
+        lit("[idt] loaded: 32 exception gates, 19 IRQ gates, limit=0x0fff"),
         lit("[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked"),
         lit("[idt] self-test: int3 handled, execution resumed, registers preserved"),
         rf"\[boot\] HHDM offset {HEX64}",
@@ -1773,6 +1779,7 @@ def expected_lines(case: str) -> list[str]:
             # virtio-net card (MSI-X only) is polled.
             lit("[net] receiver: polling every 10 ms (no MSI)" if case == "virtio" else
                 "[net] receiver: interrupts (MSI, vector 0x31)"),
+            lit("[ahci] commands complete by interrupt (MSI, vector 0x32)"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
         ]

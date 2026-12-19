@@ -10,6 +10,9 @@
 #include "drivers/storage/ahci.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/idt.h"
+#include "arch/x86_64/irq.h"
+#include "arch/x86_64/lapic.h"
 #include "drivers/pci/pci.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
@@ -28,7 +31,8 @@
 #define HBA_IS  0x08
 #define HBA_PI  0x0c
 
-#define GHC_AHCI_ENABLE (1u << 31)
+#define GHC_AHCI_ENABLE      (1u << 31)
+#define GHC_INTERRUPT_ENABLE (1u << 1)
 
 /* Port registers, at 0x100 + 0x80 * port. */
 #define PORT_CLB  0x00
@@ -54,6 +58,9 @@
 #define TFD_BUSY (1u << 7)
 
 #define IS_TASK_FILE_ERROR (1u << 30)
+/* A port's interrupts: a register FIS from the device (a command done),
+ * PIO and DMA setup, set device bits, a task file error. */
+#define IE_COMMANDS ((1u << 0) | (1u << 1) | (1u << 2) | (1u << 3) | IS_TASK_FILE_ERROR)
 
 #define SIG_SATA_DISK 0x00000101u
 
@@ -91,6 +98,13 @@ static uint8_t *bounce;
 static uint64_t bounce_phys;
 static struct ahci_disk_info disk;
 static bool ready;
+static const struct pci_function *controller;
+static unsigned int port_index;
+/* With MSI: a waiting command sleeps until the interrupt wakes it. */
+static bool use_interrupts;
+static volatile uint32_t waiter;      /* the thread a command is waiting in */
+static volatile uint32_t seen_status; /* port IS bits the handler cleared */
+static volatile uint64_t interrupts;
 static volatile bool busy;
 
 static uint32_t read_reg(volatile uint8_t *base, uint32_t offset)
@@ -161,20 +175,31 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t 
         prd->byte_count = bytes - 1;
     }
     write_reg(port, PORT_IS, 0xffffffffu);
+    seen_status = 0;
+    /* Sleep only where interrupts are on (not in a panic or at shutdown). */
+    const bool sleep = use_interrupts && (cpu_read_rflags() & (1u << 9)) != 0;
+    waiter = sleep ? sched_current_id() : 0;
     write_reg(port, PORT_CI, 1);
     const uint64_t deadline = pit_ticks() + TIMEOUT_TICKS;
+    bool ok = true;
     for (;;) {
-        if ((read_reg(port, PORT_IS) & IS_TASK_FILE_ERROR) != 0) {
-            return false;
+        if (((read_reg(port, PORT_IS) | seen_status) & IS_TASK_FILE_ERROR) != 0) {
+            ok = false;
+            break;
         }
         if ((read_reg(port, PORT_CI) & 1) == 0) {
             break;
         }
         if (pit_ticks() > deadline) {
-            return false;
+            ok = false;
+            break;
+        }
+        if (sleep) {
+            sched_sleep(1); /* the interrupt wakes it at once */
         }
     }
-    return (read_reg(port, PORT_TFD) & TFD_ERR) == 0;
+    waiter = 0;
+    return ok && (read_reg(port, PORT_TFD) & TFD_ERR) == 0;
 }
 
 static void write_hex32(const char *label, uint32_t value)
@@ -189,6 +214,7 @@ static void write_hex32(const char *label, uint32_t value)
 static bool start_port(unsigned int index)
 {
     port = hba + 0x100 + 0x80 * index;
+    port_index = index;
     if (!stop_port()) {
         return false;
     }
@@ -230,7 +256,7 @@ static bool start_port(unsigned int index)
 
 bool ahci_init(void)
 {
-    const struct pci_function *controller = pci_find_class(0x01, 0x06, 0x01);
+    controller = pci_find_class(0x01, 0x06, 0x01);
     if (controller == NULL) {
         console_write("[ahci] no AHCI controller\n");
         return false;
@@ -345,6 +371,44 @@ static bool transfer(uint64_t lba, uint32_t count, uint8_t *buffer, bool write)
     }
     unlock();
     return ok;
+}
+
+/* The controller's MSI: note and clear what the port reports, and wake
+ * the thread waiting for its command. */
+static void disk_interrupt(struct interrupt_frame *frame)
+{
+    (void)frame;
+    interrupts++;
+    const uint32_t status = read_reg(port, PORT_IS);
+    seen_status |= status;
+    write_reg(port, PORT_IS, status);
+    write_reg(hba, HBA_IS, 1u << port_index);
+    if (waiter != 0) {
+        sched_wake(waiter);
+    }
+}
+
+void ahci_use_interrupts(void)
+{
+    if (!ready) {
+        return;
+    }
+    irq_register(IDT_IRQ_DISK, disk_interrupt);
+    if (!pci_enable_msi(controller, lapic_id(), IDT_IRQ_BASE + IDT_IRQ_DISK)) {
+        console_write("[ahci] no MSI: commands are polled\n");
+        return;
+    }
+    write_reg(port, PORT_IS, 0xffffffffu);
+    write_reg(hba, HBA_IS, 0xffffffffu);
+    write_reg(port, PORT_IE, IE_COMMANDS);
+    write_reg(hba, HBA_GHC, read_reg(hba, HBA_GHC) | GHC_INTERRUPT_ENABLE);
+    use_interrupts = true;
+    console_write("[ahci] commands complete by interrupt (MSI, vector 0x32)\n");
+}
+
+uint64_t ahci_interrupt_count(void)
+{
+    return interrupts;
 }
 
 bool ahci_read(uint64_t lba, uint32_t count, void *buffer)

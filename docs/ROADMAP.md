@@ -33,7 +33,7 @@ Each is its own commit, with a test where the fault can be produced.
 
 | # | Severity | Finding | Where |
 |---|---|---|---|
-| F3 | Fixed | The network cards were polled only while something waited on the network, so pings and connections went unanswered otherwise. A `net` thread now handles frames as they arrive: on the e1000e's MSI, other cards every 10 ms. Left: the disk (AHCI) still polls | `drivers/net/`, `kernel/net.c` |
+| F3 | Fixed | The network cards were polled only while something waited on the network, so pings and connections went unanswered otherwise. A `net` thread now handles frames as they arrive: on the e1000e's MSI, other cards every 10 ms. The AHCI disk also completes commands by MSI (vector 0x32) | `drivers/net/`, `kernel/net.c` |
 | F4 | Medium | The I/O APIC routes only the ISA IRQs and SMP cannot start. MSI works (the e1000e); MSI-X does not | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
 | F10 | Info | No access control at all: no users, no file permissions | design |
 
@@ -63,9 +63,9 @@ Dependencies are in brackets.
    standard input and output, `wait`, `kill`, exit statuses). [1]
 4. **ACPI MADT, I/O APIC and the APIC timer** (F4; done, with the PICs and
    the PIT kept as fallbacks: `ioapic=off`, `lapictimer=off`). [none]
-5. **Interrupt-driven network cards and disk** (F3): done for the network
-   (MSI on the e1000e, a 10 ms poll otherwise); the AHCI disk still polls.
-   [4]
+5. **Interrupt-driven network cards and disk** (F3, done): MSI on the
+   e1000e (a 10 ms poll for other cards) and on the AHCI controller, whose
+   commands now sleep instead of spinning. [4]
 6. **Spinlocks, atomics and per-CPU data**, replacing "interrupts off" in
    the allocators and scheduler, still on one CPU. Started: ticket locks
    and atomics (`lib/spinlock.h`, unit-tested with four host threads),
