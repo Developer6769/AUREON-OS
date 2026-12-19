@@ -59,8 +59,8 @@ Dependencies are in brackets.
    `write_fd`, `close`, `seek`, `chdir`, `getcwd`, in `docs/SYSCALL_ABI.md`;
    the path-based calls kept; `stat`, `dup`, `readdir`, `write_at` done).
    Left: descriptors for the console. [1]
-3. **Spawn and wait:** `spawn(path, argv, envp)` (or `fork` + `exec`) and
-   `waitpid`, with exit statuses. [1]
+3. **Spawn and wait** (done: `spawn(path, argv, envp)`, `spawn_io` with
+   standard input and output, `wait`, `kill`, exit statuses). [1]
 4. **ACPI MADT, I/O APIC and the APIC timer** (F4; done, with the PICs and
    the PIT kept as fallbacks: `ioapic=off`, `lapictimer=off`). [none]
 5. **Interrupt-driven network cards and disk** (F3), on I/O APIC lines and
@@ -74,11 +74,13 @@ Dependencies are in brackets.
 
 ### P2: capabilities
 
-1. **User-space shell and init:** `/sbin/init` starts `/bin/sh`; the
-   kernel shell stays as a fallback until the user one does everything the
-   boot test types. Pipes, redirection, background jobs, `$?`. [P1.1-3]
-2. **User-space utilities**, moved one at a time from `kernel/shell.c`:
-   `ls`, `cat`, `echo`, `cp`, `mv`, `rm`, `grep`, `ps`, `top`. [2.1]
+1. **User-space shell and init** (done: `/sbin/init` starts `/bin/sh`;
+   pipes, `<` `>` `>>`, background jobs, `wait`, `$?`, variables in the
+   environment). The kernel shell stays the one that boots, and the
+   fallback, until the user one does everything the boot test types. [P1.1-3]
+2. **User-space utilities** (done: `ls`, `cat`, `echo`, `cp`, `mv`, `rm`,
+   `mkdir`, `grep`, `wc`, `ps`, `top`, `env` in `/bin`, for `/bin/sh`; the
+   kernel shell keeps its own built-ins, which it runs first). [2.1]
 3. **SMP:** AP start-up, per-CPU run queues, IPIs, TLB shootdowns; a
    stress test. [P1.4, P1.6]
 4. **Sockets** for programs, then `httpd` and `wget` in user space. [P1.2]

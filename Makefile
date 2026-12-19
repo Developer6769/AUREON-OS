@@ -67,6 +67,7 @@ KERNEL_SRCS := \
 	kernel/net.c \
 	kernel/tcp.c \
 	kernel/process.c \
+	kernel/pipe.c \
 	kernel/syscall.c \
 	kernel/usercopy.c \
 	kernel/programs.c \
@@ -137,6 +138,7 @@ KERNEL_SRCS := \
 	lib/text_editor.c \
 	lib/aml.c \
 	lib/madt.c \
+	lib/byte_queue.c \
 	lib/string.c
 
 # Assembly sources (NASM syntax). Objects are named <file>.asm.o so that an
@@ -319,7 +321,8 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # User programs (user/*.c): static ELF executables for ring 3, built into
 # the kernel image by kernel/programs.asm. No SSE: the kernel does not save
 # FPU state when it switches threads.
-USER_PROGRAMS := hello fault spin churn tree worm note life starfall spawn copy
+USER_PROGRAMS := hello fault spin churn tree worm note life starfall spawn copy env \
+                 sh init echo cat ls cp mv rm mkdir grep wc ps top
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -329,6 +332,8 @@ USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding
 $(USER_DIR)/%.o: user/%.c user/aureon.h
 	@mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(USER_DIR)/mv.o: user/cp.c
 
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld
 	$(LD) -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack \

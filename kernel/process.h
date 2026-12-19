@@ -23,16 +23,25 @@
 #define PROCESS_STACK_PAGES 16
 #define PROCESS_ARGS_MAX    3072 /* bytes of argument strings and pointers */
 #define PROCESS_ARGC_MAX    31   /* arguments, argv[0] included */
+#define PROCESS_ENVC_MAX    32   /* environment strings, NAME=value */
 #define PROCESS_MAX         64   /* programs running, or ended and not yet waited for */
 #define PROCESS_FILES       8    /* open files per program */
 
+struct process_file;
+
 /*
  * Load the ELF executable in `data` (`size` bytes) into a new address space
- * and start it as thread `name`, with arguments argv[0 .. argc - 1].
- * Returns the thread id; on failure 0, with the reason in *error.
+ * and start it as thread `name`, with arguments argv[0 .. argc - 1] and
+ * environment envp[0 .. envc - 1] ("NAME=value" strings). The program finds
+ * argc in RDI, argv in RSI, and envp right after argv's NULL. All strings
+ * and pointers share PROCESS_ARGS_MAX bytes.
+ * Its standard input and output are copies of `in` and `out` (NULL: the
+ * console). Returns the thread id; on failure 0, with the reason in *error.
  */
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
-                       char *const argv[], const char **error);
+                       char *const argv[], size_t envc, char *const envp[],
+                       const struct process_file *in, const struct process_file *out,
+                       const char **error);
 
 /* Exit statuses: exit()'s value, or one of these. */
 #define PROCESS_STATUS_FAULT     139 /* ended by a CPU exception */
@@ -67,14 +76,39 @@ bool process_set_cwd(const char *path);
 bool process_is_child(uint32_t id);
 
 /* An open file: by path, not by inode (the VFS has none), so a file
- * renamed or removed while open is no longer found. */
-enum process_file_mode { PROCESS_FILE_READ, PROCESS_FILE_WRITE, PROCESS_FILE_DIRECTORY };
+ * renamed or removed while open is no longer found. Or an end of a pipe.
+ * Copy one only with process_file_copy() and close it only with
+ * process_file_close(): they keep a pipe's counts right. */
+enum process_file_mode {
+    PROCESS_FILE_READ,
+    PROCESS_FILE_WRITE,
+    PROCESS_FILE_DIRECTORY,
+    PROCESS_FILE_PIPE_READ,
+    PROCESS_FILE_PIPE_WRITE,
+};
+struct pipe;
 struct process_file {
     bool open;
     enum process_file_mode mode;
     uint64_t offset; /* where the next read starts; a directory's next entry */
+    struct pipe *pipe;
     char path[PATH_MAX_LENGTH + 1];
 };
+
+/* Whether `f` can be read from, or written to (a file or a pipe's end). */
+bool process_file_readable(const struct process_file *f);
+bool process_file_writable(const struct process_file *f);
+
+/* `*to` becomes another descriptor on what `from` is open on. */
+void process_file_copy(struct process_file *to, const struct process_file *from);
+
+/* Close `f` (a pipe's end too); nothing if it is not open. */
+void process_file_close(struct process_file *f);
+
+/* The running program's standard input and output: an open file or pipe
+ * end, or NULL for the console (also for kernel threads). */
+struct process_file *process_stdin(void);
+struct process_file *process_stdout(void);
 
 /* The running program's open file `fd`, or NULL. Only the program itself
  * touches its files, so no lock is needed. */

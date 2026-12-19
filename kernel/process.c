@@ -6,6 +6,7 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
 #include "kernel/console.h"
+#include "kernel/pipe.h"
 #include "kernel/sched.h"
 #include "kernel/shell.h"
 #include "lib/elf.h"
@@ -78,7 +79,29 @@ static bool load_segment(uint64_t space, const uint8_t *file, const struct elf_s
  * argv array (NULL-terminated) below them. Returns the initial RSP, 16-byte
  * aligned, or 0.
  */
-static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], uint64_t *argv_out)
+/* Copy `count` strings below `*at` in the top page, their addresses into
+ * `pointers`. False if they pass PROCESS_ARGS_MAX. */
+static bool push_strings(uint8_t *top_page, uint64_t page_base, uint64_t *at, size_t count,
+                         char *const strings[], uint64_t *pointers)
+{
+    for (size_t i = count; i > 0; i--) {
+        const char *text = strings[i - 1];
+        size_t length = 0;
+        while (text[length] != '\0') {
+            length++;
+        }
+        if (PROCESS_STACK_TOP - (*at - length - 1) > PROCESS_ARGS_MAX) {
+            return false;
+        }
+        *at -= length + 1;
+        copy(top_page + (*at - page_base), (const uint8_t *)text, length + 1);
+        pointers[i - 1] = *at;
+    }
+    return true;
+}
+
+static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], size_t envc,
+                            char *const envp[], uint64_t *argv_out)
 {
     uint8_t *top_page = NULL;
     for (unsigned int i = 0; i < PROCESS_STACK_PAGES; i++) {
@@ -95,27 +118,24 @@ static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], uin
     /* Everything fits in the top page (PROCESS_ARGS_MAX < 4096). */
     const uint64_t page_base = PROCESS_STACK_TOP - PAGING_PAGE_SIZE;
     uint64_t at = PROCESS_STACK_TOP;
-    uint64_t pointers[PROCESS_ARGC_MAX + 1];
-    if (argc > PROCESS_ARGC_MAX) {
+    /* argv, its NULL, envp, its NULL: one array. */
+    uint64_t pointers[PROCESS_ARGC_MAX + 1 + PROCESS_ENVC_MAX + 1];
+    if (argc > PROCESS_ARGC_MAX || envc > PROCESS_ENVC_MAX) {
         return 0; /* process_spawn() refuses these first */
     }
-    for (size_t i = argc; i > 0; i--) {
-        const char *text = argv[i - 1];
-        size_t length = 0;
-        while (text[length] != '\0') {
-            length++;
-        }
-        if (PROCESS_STACK_TOP - (at - length - 1) > PROCESS_ARGS_MAX) {
-            return 0;
-        }
-        at -= length + 1;
-        copy(top_page + (at - page_base), (const uint8_t *)text, length + 1);
-        pointers[i - 1] = at;
+    if (!push_strings(top_page, page_base, &at, envc, envp, pointers + argc + 1) ||
+        !push_strings(top_page, page_base, &at, argc, argv, pointers)) {
+        return 0;
     }
     pointers[argc] = 0;
+    pointers[argc + 1 + envc] = 0;
+    const size_t words = argc + 1 + envc + 1;
     at &= ~(uint64_t)15;
-    at -= ((argc + 1) * 8 + 15) & ~(uint64_t)15;
-    copy(top_page + (at - page_base), (const uint8_t *)pointers, (argc + 1) * 8);
+    at -= (words * 8 + 15) & ~(uint64_t)15;
+    if (PROCESS_STACK_TOP - at > PROCESS_ARGS_MAX) {
+        return 0;
+    }
+    copy(top_page + (at - page_base), (const uint8_t *)pointers, words * 8);
     *argv_out = at;
     return at;
 }
@@ -130,6 +150,7 @@ static struct process {
     uint64_t exit_order; /* to give up the oldest unwaited exit first */
     char cwd[PATH_MAX_LENGTH + 1];
     struct process_file files[PROCESS_FILES];
+    struct process_file std_in, std_out; /* not open: the console */
 } processes[PROCESS_MAX];
 static uint64_t exits_so_far;
 
@@ -143,6 +164,8 @@ static struct process *find(uint32_t id)
     return NULL;
 }
 
+static void close_all(struct process *p);
+
 /* A free slot; else the one whose program ended longest ago unwaited (or
  * whose thread is gone without an exit, which should not happen). NULL if
  * every slot's program is running. Called with interrupts off. */
@@ -155,6 +178,7 @@ static struct process *claim(void)
             return p;
         }
         if (!p->exited && !sched_alive(p->id)) {
+            close_all(p);
             return p;
         }
         if (p->exited && (oldest == NULL || p->exit_order < oldest->exit_order)) {
@@ -162,6 +186,44 @@ static struct process *claim(void)
         }
     }
     return oldest;
+}
+
+bool process_file_readable(const struct process_file *f)
+{
+    return f->open && (f->mode == PROCESS_FILE_READ || f->mode == PROCESS_FILE_PIPE_READ);
+}
+
+bool process_file_writable(const struct process_file *f)
+{
+    return f->open && (f->mode == PROCESS_FILE_WRITE || f->mode == PROCESS_FILE_PIPE_WRITE);
+}
+
+void process_file_copy(struct process_file *to, const struct process_file *from)
+{
+    *to = *from;
+    if (from->open && from->pipe != NULL) {
+        pipe_hold(from->pipe, from->mode == PROCESS_FILE_PIPE_WRITE);
+    }
+}
+
+void process_file_close(struct process_file *f)
+{
+    if (f->open && f->pipe != NULL) {
+        pipe_release(f->pipe, f->mode == PROCESS_FILE_PIPE_WRITE);
+    }
+    f->open = false;
+    f->pipe = NULL;
+}
+
+/* Close everything a program has open: its pipes' other ends then see the
+ * end, or a broken pipe. */
+static void close_all(struct process *p)
+{
+    for (size_t f = 0; f < PROCESS_FILES; f++) {
+        process_file_close(&p->files[f]);
+    }
+    process_file_close(&p->std_in);
+    process_file_close(&p->std_out);
 }
 
 void process_record_exit(uint32_t id, int status)
@@ -172,8 +234,21 @@ void process_record_exit(uint32_t id, int status)
         p->exited = true;
         p->status = status;
         p->exit_order = ++exits_so_far;
+        close_all(p);
     }
     cpu_interrupts_restore(enabled);
+}
+
+struct process_file *process_stdin(void)
+{
+    struct process *p = find(sched_current_id());
+    return p != NULL && p->std_in.open ? &p->std_in : NULL;
+}
+
+struct process_file *process_stdout(void)
+{
+    struct process *p = find(sched_current_id());
+    return p != NULL && p->std_out.open ? &p->std_out : NULL;
 }
 
 bool process_exit_status(uint32_t id, int *status)
@@ -205,11 +280,13 @@ const char *process_cwd(void)
 }
 
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
-                       char *const argv[], const char **error)
+                       char *const argv[], size_t envc, char *const envp[],
+                       const struct process_file *in, const struct process_file *out,
+                       const char **error)
 {
-    if (argc > PROCESS_ARGC_MAX) {
+    if (argc > PROCESS_ARGC_MAX || envc > PROCESS_ENVC_MAX) {
         /* The program is told argc: never a count larger than argv. */
-        *error = "too many arguments";
+        *error = argc > PROCESS_ARGC_MAX ? "too many arguments" : "too many environment strings";
         return 0;
     }
     struct elf_image image;
@@ -231,7 +308,7 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
     if (ok) {
         start->entry = image.entry;
         start->argc = argc;
-        start->stack = build_stack(space, argc, argv, &start->argv);
+        start->stack = build_stack(space, argc, argv, envc, envp, &start->argv);
         if (start->stack == 0) {
             ok = false;
             *error = "arguments too long, or out of memory";
@@ -258,6 +335,15 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 p->cwd[n] = '\0';
                 for (size_t f = 0; f < PROCESS_FILES; f++) {
                     p->files[f].open = false;
+                    p->files[f].pipe = NULL;
+                }
+                p->std_in.open = false;
+                p->std_out.open = false;
+                if (in != NULL) {
+                    process_file_copy(&p->std_in, in);
+                }
+                if (out != NULL) {
+                    process_file_copy(&p->std_out, out);
                 }
                 p->id = id;
                 p->parent = sched_current_id();

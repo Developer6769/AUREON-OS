@@ -63,3 +63,43 @@ Known limits of what was added:
 
 Not started: everything in P2 and P3 (user-space shell and init, SMP,
 sockets, mmap, ext2/NVMe, user-space desktop, IPv6, TLS, audio).
+
+## Mission checklist (second mission, from 2026-12-19)
+
+Kept up to date after every milestone so the work can resume from here.
+Commits are local only: this mission does not push without the owner's
+say-so. `[x]` done and tested, `[~]` in progress, `[ ]` not started.
+
+Known issues (ROADMAP.md, open findings):
+
+- [x] F6: killed kernel threads leak heap memory. `sched_kill()` now asks
+  the thread to end; it ends by itself (freeing what it holds) once it
+  sees `sched_exit_requested()`, or is ended by force after
+  `SCHED_KILL_GRACE_TICKS` and its `sched_spawn_owned()` release hook frees
+  what it owns. Boot self-test `kill_frees_test()` checks both paths, the
+  hook running exactly once, and the heap's allocation count coming back.
+- [x] F9: AML nesting limit (64), one loop/sleep budget per call, AML
+  `SystemMemory` kept out of kernel RAM (`pmm_is_kernel_ram()`), RSDT/XSDT
+  signature and checksum, FADT checksum. `test_aml`: 6000 mutated or cut
+  tables under ASan/UBSan, deep nesting, endless nested loops. Mutation:
+  without the limit ASan reports a stack overflow.
+- [ ] F3: interrupt-driven network cards (P1.5).
+- [ ] F4: MSI.
+- [ ] F10: users and file permissions (P3).
+
+- [x] P1.2: `dup`, `readdir`, `write_at` (`832e892`); `fault files`
+  checks each. Boot test 811 lines.
+- [x] P1.3: `spawn(path, argv, envp)`, environment on the program's stack,
+  `getenv`/`environ`, kernel shell variables exported; `env` program.
+- [x] Pipes (`kernel/pipe.c`, `lib/byte_queue.c` with unit test, boot
+  self-test), per-program standard input/output, `spawn_io`, `pipe`,
+  `kill`, `read_in`, `remove`, `mkdir`; everything a program has open
+  closed at its exit.
+- [x] P2.1/P2.2: `/bin/sh` (pipes, redirection, `&`, `;`, quotes,
+  variables, `$?`, builtins) and `/sbin/init`; `echo cat ls cp mv rm mkdir
+  grep wc ps top` in `/bin`. Boot test steps for each.
+- [ ] P1.6 spinlocks/atomics/per-CPU; P1.5 interrupt-driven NICs (F3);
+  P1.7 IOMMU; F4 MSI.
+- [ ] P2: SMP, sockets for programs, mmap/demand paging/COW, block layer,
+  ext2, NVMe, desktop in user space. P3: IPv6, TLS, USB, audio, users and
+  permissions (F10).

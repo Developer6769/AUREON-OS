@@ -87,7 +87,8 @@ scheduler, random source, keyboard, PCI, AHCI, network card, DHCP, VFS and
 
 Today the shell, the desktop, the text editor and every network service
 run in the kernel, as kernel threads. Only the programs in `user/` run in
-ring 3, through 28 system calls. What keeps the rest in the kernel:
+ring 3, through 34 system calls; among them a shell (`/bin/sh`, started by
+`/sbin/init`) with pipes and redirection, and the basic file utilities. What keeps the rest in the kernel:
 
 | To move to user space | Missing first |
 |---|---|

@@ -163,11 +163,15 @@ void vfs_init(void)
     if (ramfs_create(&memory_fs, memory_fs.root, "readme.txt", &file) == RAMFS_OK) {
         ramfs_write(&memory_fs, file, readme, sizeof readme - 1, false);
     }
-    /* The user programs built into the kernel. */
+    /* The user programs built into the kernel: init in /sbin, the rest in
+     * /bin. */
     ramfs_mkdir(&memory_fs, memory_fs.root, "bin");
+    ramfs_mkdir(&memory_fs, memory_fs.root, "sbin");
     struct ramfs_node *bin = ramfs_lookup(&memory_fs, memory_fs.root, "bin", NULL);
-    for (size_t i = 0; bin != NULL && i < program_count; i++) {
-        if (ramfs_create(&memory_fs, bin, programs[i].name, &file) == RAMFS_OK) {
+    struct ramfs_node *sbin = ramfs_lookup(&memory_fs, memory_fs.root, "sbin", NULL);
+    for (size_t i = 0; bin != NULL && sbin != NULL && i < program_count; i++) {
+        struct ramfs_node *dir = strcmp(programs[i].name, "init") == 0 ? sbin : bin;
+        if (ramfs_create(&memory_fs, dir, programs[i].name, &file) == RAMFS_OK) {
             ramfs_write(&memory_fs, file, programs[i].start,
                         (size_t)(programs[i].end - programs[i].start), false);
         }

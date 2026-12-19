@@ -184,5 +184,25 @@ prompt (see [FRAMEBUFFER.md](FRAMEBUFFER.md)).
   a line longer than the screen is wide. On a serial terminal `\b` usually
   stops at the left edge, so editing a wrapped line there can look wrong.
 - **History lasts until reboot.** It is kept in memory only.
-- **Built-in commands only.** There is nothing else to run until there are
-  user processes.
+- **Built-in commands first.** A name that is a built-in command runs the
+  built-in, even where `/bin` has a program of the same name (`ls`, `cat`,
+  `echo` and others); `/bin/ls` runs the program.
+
+## The shell in user space (`user/sh.c`)
+
+`sh` (or `/sbin/init`, which starts it) is a second shell, a ring 3
+program. It reads lines from standard input and runs programs from `/bin`
+and `/sbin`:
+
+- `a | b | c` (up to 8), `< file`, `> file`, `>> file`, `&` at the end,
+  `;` between commands, `'single'` and `"double"` quotes, `$NAME`,
+  `${NAME}`, `$?`;
+- `NAME=value` sets a variable; every variable goes into the environment of
+  the programs it starts (it starts with its own environment);
+- built in: `cd`, `pwd`, `exit [n]`, `set`, `unset`, `export`, `wait [id]`,
+  `jobs`, `kill id`.
+
+`sh -c "line"` runs one line. Typed lines are echoed and Backspace works;
+there is no history or Tab completion. Ctrl+C at the kernel shell ends
+`sh`, not the program `sh` waits for, which keeps running (`kill` it from
+`sh`, or `kill` in the kernel shell).

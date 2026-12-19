@@ -36,7 +36,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 12 | `clear` | | clears the screen |
 | 13 | `move_cursor` | x, y | 0 |
 | 14 | `screen_size` | | `columns << 16 \| rows` |
-| 15 | `spawn` | path, argv | starts the program file as a child; its id |
+| 15 | `spawn` | path, argv, envp | starts the program file as a child, with environment `envp` (0: none) and the caller's standard input and output; its id |
 | 16 | `wait` | id | waits for a child to end; its exit status, 0 to 255 |
 | 17 | `open` | path, mode | a descriptor: mode 0 read, 1 write (made if missing, emptied), 2 append (made if missing), 3 a directory (for `readdir`) |
 | 18 | `close` | fd | 0 |
@@ -49,15 +49,37 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 25 | `dup` | fd | a second descriptor (the lowest free) for the same file, with the same mode and offset; the offsets move apart from there |
 | 26 | `readdir` | fd, buffer, size | a directory's next entry: its name (`dir/` for a directory) and NUL; its length, 0 after the last; -3 if it does not fit (the entry is kept) |
 | 27 | `write_at` | fd, data, size | writes at the descriptor's offset over what is there, growing the file (a gap reads as zeros, up to 16 MiB); the offset moves past it; `size` |
+| 28 | `spawn_io` | path, argv, io | like `spawn`; `io` points at `{envp, in_fd, out_fd}`: the child's standard input and output are copies of the caller's descriptors `in_fd` and `out_fd` (-1: the caller's own); its id |
+| 29 | `pipe` | fds | two descriptors into the program's `fds[2]` (64-bit words): `fds[0]` reads what `fds[1]` writes; 0 |
+| 30 | `kill` | id | ends a child program (it exits with 137); 0 |
+| 31 | `read_in` | buffer, size | from standard input: a redirected file or pipe, or the keyboard (waits for a key, then takes the others waiting); bytes read, 0 at its end |
+| 32 | `remove` | path | removes a file or an empty directory; 0 |
+| 33 | `mkdir` | path | makes a directory; 0 |
 
 `spawn`: `argv` is a NULL-ended array of string pointers, `argv[0]`
-included, at most 31 strings and 3072 bytes in all. The child gets its own
-address space and the caller's working directory.
+included, at most 31 strings; `envp` a NULL-ended array of `NAME=value`
+strings, at most 32; argument and environment strings and their pointers
+share 3072 bytes. The child gets its own address space and the caller's
+working directory. It starts with argc in RDI and argv in RSI; envp
+follows argv's NULL on its stack (`user/crt0.c` sets `environ`).
+
+Standard input and output: each program has one of each, apart from its
+8 descriptors: the console, a file, or a pipe's end. `write` writes to
+standard output and `read_key`, `poll_key` and `read_in` read standard
+input (`read_key` and `poll_key` return -1 at its end). A child gets the
+caller's, or with `spawn_io` any of the caller's descriptors.
+
+Pipes: 4096 bytes. A read waits for data and returns 0 once no write end
+is open; a write waits for room and fails with -8 once no read end is
+open. Only standard input and output pass to a child, never other
+descriptors, so a pipe's reader sees the end when its writers exit.
 
 Open files: each program has 8 descriptors, all closed at its start (none
 is inherited). A descriptor names its file by path, since the VFS has no
 inodes: a file renamed or removed while open is no longer found through
-it. Writes always add to the end; reads keep their own offset.
+it. `write_fd` adds to the end, `write_at` writes at the offset; reads keep
+their own offset. Everything a program has open is closed when it ends,
+however it ends.
 
 `wait`: only the program that spawned a child can wait for it, and only
 once: the status is collected and forgotten. A status is otherwise kept
@@ -75,7 +97,8 @@ one stopped with Ctrl+C with 130, one killed with 137.
 | -4 | `spawn`: not an ELF file, or no memory or program slot |
 | -5 | `wait`: not a child of the caller, or already waited for |
 | -6 | not an open descriptor, or one opened the other way (`read` on a file opened to write, `read` on a directory, `readdir` on a file) |
-| -7 | `open`: all 8 descriptors in use |
+| -7 | `open`, `pipe`, `dup`: all 8 descriptors in use |
+| -8 | a write to a pipe that no one reads |
 | -101 | no such file or directory |
 | -102 | already exists |
 | -103 | not a directory |
@@ -84,8 +107,8 @@ one stopped with Ctrl+C with 130, one killed with 137.
 
 ## Not there yet
 
-Pipes, descriptors for the console, `mmap`, sockets and environment
-variables; see [ROADMAP.md](ROADMAP.md). Open files are kept by path,
+`fork`/`exec`, signals beyond `kill`, `mmap` and sockets; see
+[ROADMAP.md](ROADMAP.md). Open files are kept by path,
 so `dup`'s copy does not share its offset with the original, and a file
 renamed while open is no longer found.
 

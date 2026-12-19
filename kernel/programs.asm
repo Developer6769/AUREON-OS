@@ -25,5 +25,19 @@ PROGRAM spin
 PROGRAM churn
 PROGRAM spawn
 PROGRAM copy
+PROGRAM env
+PROGRAM top
+PROGRAM ps
+PROGRAM wc
+PROGRAM grep
+PROGRAM mkdir
+PROGRAM rm
+PROGRAM mv
+PROGRAM cp
+PROGRAM ls
+PROGRAM cat
+PROGRAM echo
+PROGRAM init
+PROGRAM sh
 
 section .note.GNU-stack noalloc noexec nowrite progbits
