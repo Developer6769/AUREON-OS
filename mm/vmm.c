@@ -5,6 +5,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
+#include "arch/x86_64/spinlock.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
@@ -12,6 +13,9 @@
 #include "mm/va_range.h"
 
 #include <stddef.h>
+
+/* Guards what follows against other threads and other CPUs. */
+static struct spinlock vmm_lock = SPINLOCK_INIT("vmm: lock taken twice on one CPU");
 
 /* Section boundaries from arch/x86_64/linker.ld. */
 extern char __kernel_start[], __text_start[], __text_end[], __rodata_start[], __rodata_end[],
@@ -272,7 +276,7 @@ bool vmm_translate(uint64_t virtual_address, uint64_t *physical_address, uint64_
 
 uint64_t vmm_space_create(void)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&vmm_lock);
     const uint64_t root = alloc_table(NULL);
     if (root != PMM_NO_PAGE) {
         uint64_t *entries = pmm_physical_to_virtual(root);
@@ -281,7 +285,7 @@ uint64_t vmm_space_create(void)
             entries[i] = i < PAGING_ENTRIES_PER_TABLE / 2 ? 0 : kernel[i];
         }
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&vmm_lock, enabled);
     return root;
 }
 
@@ -303,7 +307,7 @@ uint64_t vmm_space_map_new(uint64_t root, uint64_t virtual_address, uint64_t fla
     if (!no_execute) {
         flags &= ~PTE_NO_EXECUTE;
     }
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&vmm_lock);
     const struct page_table_context context = space_context(root);
     const uint64_t page = pmm_alloc_page();
     uint64_t *contents = NULL;
@@ -317,7 +321,7 @@ uint64_t vmm_space_map_new(uint64_t root, uint64_t virtual_address, uint64_t fla
             contents = NULL;
         }
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&vmm_lock, enabled);
     return (uint64_t)(uintptr_t)contents;
 }
 
@@ -354,13 +358,13 @@ void vmm_space_destroy(uint64_t root)
     if (root == 0 || root == kernel_space.root) {
         return;
     }
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&vmm_lock);
     if ((cpu_read_cr3() & PTE_ADDRESS_MASK) == root) {
         cpu_write_cr3(kernel_space.root);
     }
     /* Only the user half: the kernel half's tables are shared. */
     free_level(root, 4, PAGING_ENTRIES_PER_TABLE / 2);
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&vmm_lock, enabled);
 }
 
 void vmm_space_switch(uint64_t root)
@@ -459,9 +463,9 @@ static uint64_t alloc_pages(unsigned int pages)
 
 uint64_t vmm_alloc_pages(unsigned int pages)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&vmm_lock);
     const uint64_t address = alloc_pages(pages);
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&vmm_lock, enabled);
     return address;
 }
 
@@ -498,9 +502,9 @@ static void free_pages(uint64_t address, unsigned int pages)
 
 void vmm_free_pages(uint64_t address, unsigned int pages)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&vmm_lock);
     free_pages(address, pages);
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&vmm_lock, enabled);
 }
 
 /* The next free address in the MMIO area, guard page included. Mappings are
@@ -534,9 +538,9 @@ static uint64_t map_mmio(uint64_t physical_address, unsigned int pages)
 
 uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&vmm_lock);
     const uint64_t address = map_mmio(physical_address, pages);
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&vmm_lock, enabled);
     return address;
 }
 

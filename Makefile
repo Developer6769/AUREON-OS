@@ -199,6 +199,8 @@ UNIT_TEST_LINK_test_term_input := lib/term_input.c
 UNIT_TEST_LINK_test_text_tools := lib/text_tools.c
 UNIT_TEST_LINK_test_aml := lib/aml.c
 UNIT_TEST_LINK_test_madt := lib/madt.c
+UNIT_TEST_LINK_test_byte_queue := lib/byte_queue.c
+UNIT_TEST_LINK_test_spinlock :=
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))

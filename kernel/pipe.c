@@ -3,7 +3,7 @@
  */
 #include "kernel/pipe.h"
 
-#include "arch/x86_64/cpu.h"
+#include "arch/x86_64/spinlock.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "kernel/sched.h"
@@ -11,11 +11,12 @@
 #include "mm/kheap.h"
 
 struct pipe {
+    struct spinlock lock; /* guards the rest */
     struct byte_queue queue;
     uint32_t readers, writers;
 };
 
-static size_t pipes_in_use;
+static volatile uint64_t pipes_in_use;
 
 struct pipe *pipe_create(void)
 {
@@ -26,36 +27,35 @@ struct pipe *pipe_create(void)
     byte_queue_init(&p->queue);
     p->readers = 1;
     p->writers = 1;
-    const bool enabled = cpu_interrupts_save();
-    pipes_in_use++;
-    cpu_interrupts_restore(enabled);
+    p->lock = (struct spinlock)SPINLOCK_INIT("pipe: lock taken twice on one CPU");
+    atomic_fetch_add_u64(&pipes_in_use, 1);
     return p;
 }
 
 void pipe_hold(struct pipe *p, bool writer)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&p->lock);
     if (writer) {
         p->writers++;
     } else {
         p->readers++;
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&p->lock, enabled);
 }
 
 void pipe_release(struct pipe *p, bool writer)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&p->lock);
     uint32_t *count = writer ? &p->writers : &p->readers;
     if (*count == 0) {
         panic("pipe_release: an end closed more often than opened");
     }
     --*count;
     const bool last = p->readers == 0 && p->writers == 0;
+    spin_unlock_irqrestore(&p->lock, enabled);
     if (last) {
-        pipes_in_use--;
+        atomic_fetch_add_u64(&pipes_in_use, (uint64_t)-1);
     }
-    cpu_interrupts_restore(enabled);
     if (last) {
         kfree(p);
     }
@@ -67,10 +67,10 @@ int64_t pipe_read(struct pipe *p, void *buffer, size_t size)
         return 0;
     }
     for (;;) {
-        const bool enabled = cpu_interrupts_save();
+        const bool enabled = spin_lock_irqsave(&p->lock);
         const size_t got = byte_queue_pop(&p->queue, buffer, size);
         const bool end = got == 0 && p->writers == 0;
-        cpu_interrupts_restore(enabled);
+        spin_unlock_irqrestore(&p->lock, enabled);
         if (got > 0 || end) {
             return (int64_t)got;
         }
@@ -86,10 +86,10 @@ int64_t pipe_write(struct pipe *p, const void *data, size_t size)
     const uint8_t *bytes = data;
     size_t done = 0;
     while (done < size) {
-        const bool enabled = cpu_interrupts_save();
+        const bool enabled = spin_lock_irqsave(&p->lock);
         const bool broken = p->readers == 0;
         const size_t put = broken ? 0 : byte_queue_push(&p->queue, bytes + done, size - done);
-        cpu_interrupts_restore(enabled);
+        spin_unlock_irqrestore(&p->lock, enabled);
         if (broken) {
             return done > 0 ? (int64_t)done : PIPE_BROKEN;
         }
@@ -106,16 +106,16 @@ int64_t pipe_write(struct pipe *p, const void *data, size_t size)
 
 bool pipe_poll(struct pipe *p, uint8_t *byte, bool *end)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&p->lock);
     const bool got = byte_queue_pop(&p->queue, byte, 1) == 1;
     *end = !got && p->writers == 0;
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&p->lock, enabled);
     return got;
 }
 
 size_t pipe_count(void)
 {
-    return pipes_in_use;
+    return (size_t)__atomic_load_n(&pipes_in_use, __ATOMIC_SEQ_CST);
 }
 
 /* ---- Self-test ---------------------------------------------------------- */

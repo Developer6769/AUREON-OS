@@ -66,7 +66,12 @@ Dependencies are in brackets.
 5. **Interrupt-driven network cards and disk** (F3), on I/O APIC lines and
    then MSI. [4]
 6. **Spinlocks, atomics and per-CPU data**, replacing "interrupts off" in
-   the allocators and scheduler, still on one CPU. [none]
+   the allocators and scheduler, still on one CPU. Started: ticket locks
+   and atomics (`lib/spinlock.h`, unit-tested with four host threads),
+   taken with interrupts off (`arch/x86_64/spinlock.h`, which panics on a
+   lock taken twice); the page allocator, the heap, the address spaces and
+   each pipe use them (order: heap, then vmm, then pmm). Left: the
+   scheduler, processes, the console, and per-CPU data. [none]
 7. **IOMMU (Intel VT-d):** DMAR parsing, a page table per device, a
    `dma_alloc_pages(device, ...)` API used by e1000, virtio-net and AHCI,
    translation on only once all three use it; DMA faults reported. QEMU
