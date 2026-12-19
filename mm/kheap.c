@@ -4,6 +4,7 @@
 #include "mm/kheap.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/spinlock.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
@@ -11,6 +12,9 @@
 #include "mm/vmm.h"
 
 #include <stdint.h>
+
+/* Guards what follows against other threads and other CPUs. */
+static struct spinlock heap_lock = SPINLOCK_INIT("heap: lock taken twice on one CPU");
 
 static struct heap kernel_heap;
 static bool initialized;
@@ -42,9 +46,9 @@ void *kmalloc(size_t size)
         panic("kmalloc: the heap is not initialized");
     }
     /* Threads share the heap: one change at a time. */
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&heap_lock);
     void *memory = heap_alloc(&kernel_heap, size);
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&heap_lock, enabled);
     return memory;
 }
 
@@ -61,9 +65,9 @@ void *kzalloc(size_t size)
 
 void kfree(void *pointer)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&heap_lock);
     const enum heap_result result = heap_free(&kernel_heap, pointer);
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&heap_lock, enabled);
     switch (result) {
     case HEAP_OK:
         return;

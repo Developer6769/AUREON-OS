@@ -98,8 +98,10 @@ Known issues (ROADMAP.md, open findings):
 - [x] P2.1/P2.2: `/bin/sh` (pipes, redirection, `&`, `;`, quotes,
   variables, `$?`, builtins) and `/sbin/init`; `echo cat ls cp mv rm mkdir
   grep wc ps top` in `/bin`. Boot test steps for each.
-- [ ] P1.6 spinlocks/atomics/per-CPU; P1.5 interrupt-driven NICs (F3);
-  P1.7 IOMMU; F4 MSI.
+- [~] P1.6: ticket spinlocks and atomics (`lib/spinlock.h`, threaded unit
+  test with a mutation check); pmm, heap, vmm and pipes converted. Left:
+  sched, process table, console, per-CPU data.
+- [ ] P1.5 interrupt-driven NICs (F3); P1.7 IOMMU; F4 MSI.
 - [ ] P2: SMP, sockets for programs, mmap/demand paging/COW, block layer,
   ext2, NVMe, desktop in user space. P3: IPv6, TLS, USB, audio, users and
   permissions (F10).
