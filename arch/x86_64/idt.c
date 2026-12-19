@@ -64,6 +64,11 @@ void idt_init(void)
         idt_make_gate((uint64_t)(uintptr_t)lapic_spurious_stub, GDT_KERNEL_CODE_SELECTOR,
                       IDT_GATE_IST_NONE, IDT_GATE_TYPE_INTERRUPT, IDT_GATE_DPL_KERNEL);
 
+    idt_load_this_cpu();
+}
+
+void idt_load_this_cpu(void)
+{
     const struct cpu_descriptor_table_pointer pointer = {
         .limit = (uint16_t)(sizeof idt - 1),
         .base = (uint64_t)(uintptr_t)idt,

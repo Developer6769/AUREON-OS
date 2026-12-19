@@ -5,6 +5,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
+#include "arch/x86_64/smp.h"
 #include "arch/x86_64/spinlock.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
@@ -264,7 +265,7 @@ enum page_table_result vmm_unmap_page(uint64_t virtual_address, uint64_t *physic
     const enum page_table_result result =
         page_table_unmap(&kernel_space, virtual_address, physical_address);
     if (result == PAGE_TABLE_OK) {
-        cpu_invlpg(virtual_address);
+        smp_tlb_flush(virtual_address); /* every CPU may have it cached */
     }
     return result;
 }
@@ -363,6 +364,8 @@ bool vmm_space_unmap_free(uint64_t root, uint64_t virtual_address)
     uint64_t physical = 0;
     const bool unmapped = page_table_unmap(&context, virtual_address, &physical) == PAGE_TABLE_OK;
     if (unmapped) {
+        /* shortcut: only the boot CPU runs programs, so only its TLB can
+         * hold user translations; shoot down here once APs run threads. */
         if ((cpu_read_cr3() & PTE_ADDRESS_MASK) == root) {
             cpu_invlpg(virtual_address);
         }

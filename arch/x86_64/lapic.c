@@ -29,6 +29,13 @@
 #define LAPIC_REG_TIMER_INITIAL 0x380
 #define LAPIC_REG_TIMER_CURRENT 0x390
 #define LAPIC_REG_TIMER_DIVIDE  0x3e0 /* 0x3: divide by 16 */
+#define LAPIC_REG_ICR_LOW       0x300 /* interrupt command: vector, mode, status */
+#define LAPIC_REG_ICR_HIGH      0x310 /* bits 24-31: the destination's LAPIC id */
+
+/* Interrupt command register bits (Intel SDM Vol. 3A, 12.6.1). */
+#define ICR_DELIVERY_PENDING (1u << 12) /* send pending: wait before writing */
+#define ICR_LEVEL_ASSERT     (1u << 14)
+#define ICR_SEND_SPIN_LIMIT  10000000u
 
 /* PAUSEs to wait for a PIT tick before giving up: seconds, on any CPU. */
 #define CALIBRATE_SPIN_LIMIT 200000000ull
@@ -85,6 +92,41 @@ void lapic_init(void)
         (read_register(LAPIC_REG_SPURIOUS) & SPURIOUS_APIC_ENABLE) == 0) {
         panic("lapic_init: the local APIC did not take virtual wire mode");
     }
+}
+
+bool lapic_init_ap(void)
+{
+    const uint64_t apic_base = cpu_read_msr(MSR_APIC_BASE);
+    if ((apic_base & APIC_BASE_GLOBAL_ENABLE) == 0 || (apic_base & APIC_BASE_X2APIC_ENABLE) != 0 ||
+        (apic_base & APIC_BASE_ADDRESS_MASK) != physical_base) {
+        return false; /* not at the address the boot CPU mapped */
+    }
+    write_register(LAPIC_REG_TPR, 0);
+    write_register(LAPIC_REG_LVT_TIMER, LVT_MASKED);
+    write_register(LAPIC_REG_LVT_ERROR, LVT_MASKED);
+    /* Only the boot CPU takes the PIC's ExtINT; NMIs reach every CPU. */
+    write_register(LAPIC_REG_LVT_LINT0, LVT_MASKED | LVT_DELIVERY_EXTINT);
+    write_register(LAPIC_REG_LVT_LINT1, LVT_DELIVERY_NMI);
+    write_register(LAPIC_REG_SPURIOUS, SPURIOUS_APIC_ENABLE | SPURIOUS_VECTOR);
+    return (read_register(LAPIC_REG_SPURIOUS) & SPURIOUS_APIC_ENABLE) != 0;
+}
+
+bool lapic_send_ipi(uint8_t destination, uint8_t vector)
+{
+    if (registers == 0) {
+        return false;
+    }
+    /* One command at a time: the previous one must have gone out. */
+    for (uint32_t i = 0; (read_register(LAPIC_REG_ICR_LOW) & ICR_DELIVERY_PENDING) != 0; i++) {
+        if (i == ICR_SEND_SPIN_LIMIT) {
+            return false;
+        }
+        cpu_pause();
+    }
+    write_register(LAPIC_REG_ICR_HIGH, (uint32_t)destination << 24);
+    /* Writing the low half sends it: fixed delivery, physical destination. */
+    write_register(LAPIC_REG_ICR_LOW, ICR_LEVEL_ASSERT | vector);
+    return true;
 }
 
 uint64_t lapic_physical_base(void)

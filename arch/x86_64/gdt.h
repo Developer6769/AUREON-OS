@@ -53,6 +53,14 @@ void gdt_init(void);
  */
 void gdt_install_tss(uint64_t base, uint32_t limit);
 
+/* Load the (shared) GDT on this CPU and reload the segment registers: for
+ * an application processor coming from the bootloader's table. */
+void gdt_load_this_cpu(void);
+
+/* Write the TSS descriptor of CPU `cpu` (1 to SMP_CPU_MAX - 1; CPU 0 uses
+ * gdt_install_tss) and return its selector, for LTR. */
+uint16_t gdt_install_cpu_tss(unsigned int cpu, uint64_t base, uint32_t limit);
+
 /*
  * The system type currently stored in the TSS descriptor:
  * GDT_SYSTEM_TYPE_TSS_AVAILABLE before LTR, GDT_SYSTEM_TYPE_TSS_BUSY after

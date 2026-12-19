@@ -19,10 +19,11 @@
 #define IDT_VECTOR_COUNT          256
 #define IDT_EXCEPTION_COUNT       32
 #define IDT_IRQ_BASE              32 /* the first IRQ vector, PIC_MASTER_VECTOR */
-#define IDT_IRQ_COUNT             19 /* ISA IRQs, LAPIC timer, NIC, disk */
+#define IDT_IRQ_COUNT             20 /* ISA IRQs, LAPIC timer, NIC, disk, IPIs */
 #define IDT_IRQ_LAPIC_TIMER       16 /* vector 0x30, from this CPU's LAPIC */
 #define IDT_IRQ_NIC               17 /* vector 0x31, the network card's MSI */
 #define IDT_IRQ_DISK              18 /* vector 0x32, the AHCI controller's MSI */
+#define IDT_IRQ_SMP               19 /* vector 0x33, CPUs signalling each other (smp.c) */
 #define IDT_STUB_COUNT            (IDT_IRQ_BASE + IDT_IRQ_COUNT)
 #define IDT_SYSCALL_VECTOR        0x80
 #define IDT_LAPIC_SPURIOUS_VECTOR 0xff /* SPURIOUS_VECTOR in lapic.c */
@@ -34,6 +35,9 @@
  * disabled.
  */
 void idt_init(void);
+
+/* Load the (shared) IDT on this CPU: for application processors. */
+void idt_load_this_cpu(void);
 
 /* True if the CPU's IDTR (read with SIDT) points at this IDT, full size. */
 bool idt_is_loaded(void);

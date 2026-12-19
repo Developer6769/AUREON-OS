@@ -47,6 +47,11 @@ enum tss_ist {
  */
 void tss_init(void);
 
+/* The TSS of application processor `cpu` (1 to SMP_CPU_MAX - 1): its
+ * stacks, its GDT descriptor, and the task register, on that CPU. */
+void tss_init_cpu(unsigned int cpu, uint64_t kernel_stack_top,
+                  const uint64_t ist_tops[TSS_IST_STACK_COUNT]);
+
 /*
  * Point IST slot `slot` (1-TSS_IST_STACK_COUNT) at a new stack whose top is
  * `stack_top`. The CPU reads the TSS on every exception that uses the slot,
