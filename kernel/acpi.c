@@ -104,6 +104,30 @@ static uint64_t le(const uint8_t *p, unsigned int n)
     return v;
 }
 
+/* A table's bytes sum to 0 (mod 256). */
+static bool checksum_ok(const uint8_t *table, uint32_t length)
+{
+    uint8_t sum = 0;
+    for (uint32_t i = 0; i < length; i++) {
+        sum = (uint8_t)(sum + table[i]);
+    }
+    return sum == 0;
+}
+
+/* AML's SystemMemory regions reach firmware memory and device registers,
+ * never RAM that the kernel runs in or allocates from: a crafted or buggy
+ * DSDT must not be able to read or overwrite kernel memory. */
+static unsigned long aml_memory_refused;
+
+static bool aml_memory_allowed(uint64_t address, unsigned int bytes)
+{
+    if (pmm_is_kernel_ram(address, bytes)) {
+        aml_memory_refused++;
+        return false;
+    }
+    return true;
+}
+
 /* ---- The embedded controller ---------------------------------------------- */
 
 #define EC_OUTPUT_FULL 0x01
@@ -221,6 +245,9 @@ static uint64_t host_read(uint8_t space, uint32_t pci, uint64_t address, unsigne
     const unsigned int bytes = bits / 8;
     switch (space) {
     case AML_SPACE_MEMORY: {
+        if (!aml_memory_allowed(address, bytes)) {
+            return 0;
+        }
         volatile uint8_t *p = physical_page(address & ~(PAGE - 1));
         if (p == NULL || (address & (PAGE - 1)) + bytes > PAGE) {
             return 0;
@@ -279,6 +306,9 @@ static void host_write(uint8_t space, uint32_t pci, uint64_t address, unsigned i
     const unsigned int bytes = bits / 8;
     switch (space) {
     case AML_SPACE_MEMORY: {
+        if (!aml_memory_allowed(address, bytes)) {
+            return;
+        }
         volatile uint8_t *p = physical_page(address & ~(PAGE - 1));
         if (p == NULL || (address & (PAGE - 1)) + bytes > PAGE) {
             return;
@@ -431,7 +461,10 @@ bool acpi_init(uint64_t rsdp_address)
     bool extended = rsdp[15] >= 2 && copy_physical(rsdp, rsdp_physical, 36) && le(rsdp + 24, 8);
     uint32_t root_length;
     uint8_t *root = read_table(extended ? le(rsdp + 24, 8) : le(rsdp + 16, 4), &root_length);
-    if (root == NULL) {
+    if (root == NULL || memcmp(root, extended ? "XSDT" : "RSDT", 4) != 0 ||
+        !checksum_ok(root, root_length)) {
+        console_write("[acpi] root table malformed or bad checksum: ACPI not used\n");
+        kfree(root);
         return false;
     }
     const unsigned int entry = extended ? 8 : 4;
@@ -451,7 +484,8 @@ bool acpi_init(uint64_t rsdp_address)
         if (memcmp(header, "FACP", 4) == 0 && dsdt == NULL) {
             uint32_t length;
             uint8_t *fadt = read_table(address, &length);
-            if (fadt == NULL) {
+            if (fadt == NULL || length < 44 || !checksum_ok(fadt, length)) {
+                kfree(fadt);
                 continue;
             }
             const uint64_t x_dsdt = length >= 148 ? le(fadt + 140, 8) : 0;
@@ -468,6 +502,8 @@ bool acpi_init(uint64_t rsdp_address)
         }
     }
     if (dsdt == NULL || memcmp(dsdt, "DSDT", 4) != 0) {
+        kfree(dsdt);
+        kfree(ecdt);
         kfree(root);
         return false;
     }
@@ -482,9 +518,11 @@ bool acpi_init(uint64_t rsdp_address)
         }
         uint32_t length;
         uint8_t *ssdt = read_table(address, &length);
-        if (ssdt != NULL) {
-            aml_load_table(ssdt, length);
+        if (ssdt != NULL && memcmp(ssdt, "SSDT", 4) == 0) {
+            aml_load_table(ssdt, length); /* kept: methods run from it */
             ssdts++;
+        } else {
+            kfree(ssdt);
         }
     }
     kfree(root);

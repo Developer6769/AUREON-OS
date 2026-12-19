@@ -25,6 +25,9 @@ Each is its own commit, with a test where the fault can be produced.
 | Programs had no working directory of their own: a background program's relative paths moved with the shell's `cd` (F2) | `kernel/syscall.c`: `user_path()` | Each program keeps its spawner's directory; boot test `fault dir &` |
 | Only the last 32 exit statuses were kept, waited for or not (F5) | `kernel/process.c` | A process table: a status is kept until collected; only past 64 programs running or unwaited is the oldest unwaited one given up |
 | A finished program's address space and kernel stack were freed only when the next thread was spawned or killed (F7) | `kernel/sched.c`: `reap()` | Also reaped whenever a thread sleeps |
+| A kernel thread killed while it held heap memory leaked it: it was marked dead at once (F6) | `kernel/sched.c`: `sched_kill()` | Asked to end; it frees what it holds and returns, or after 1 s is ended by force and its `sched_spawn_owned()` release hook frees what it owns; boot self-test measures the heap |
+| The AML interpreter nested terms and blocks without limit (a crafted table ran off the kernel stack), and nested `While` loops and `Sleep` multiplied their limits (F9) | `lib/aml.c` | 64 levels of nesting in all; one loop and sleep budget per table load or call; unit test with 6000 mutated tables under ASan/UBSan |
+| AML `SystemMemory` regions could read and write any physical page, the kernel's own memory included; the RSDT/XSDT and FADT were used unchecked (F9) | `kernel/acpi.c`, `mm/pmm.c` | Accesses to RAM the kernel uses refused (`pmm_is_kernel_ram()`); root table signature and checksums, FADT checksum checked |
 
 ## Open findings
 
@@ -32,8 +35,6 @@ Each is its own commit, with a test where the fault can be produced.
 |---|---|---|---|
 | F3 | Medium | The network cards are polled: while nothing in the kernel waits on the network (and the desktop's Network window is closed), pings and connections go unanswered and frames pile up in the card's ring | `drivers/net/`, `kernel/net.c` |
 | F4 | Medium | The I/O APIC routes only the ISA IRQs; no MSI, and SMP cannot start | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
-| F6 | Low | A kernel thread killed while it holds heap memory (but no mutex) leaks it: it is marked dead at once | `kernel/sched.c`: `sched_kill()` |
-| F9 | Low | The AML interpreter and the FADT/DSDT reads have not been checked against crafted firmware (the MADT parser has: `tests/unit/test_madt.c`) | `kernel/acpi.c`, `lib/aml.c` |
 | F10 | Info | No access control at all: no users, no file permissions | design |
 
 ## Roadmap

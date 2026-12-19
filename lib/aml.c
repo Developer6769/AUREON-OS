@@ -18,9 +18,16 @@
 
 #define PERSIST 0x01
 
-#define MAX_SEGMENTS   16
-#define MAX_DEPTH      16     /* methods calling methods: each takes some kernel stack */
-#define MAX_LOOPS      200000 /* While iterations, against firmware that never ends */
+#define MAX_SEGMENTS 16
+#define MAX_DEPTH    16 /* methods calling methods: each takes some kernel stack */
+/* While iterations and time slept, for each table load or outside call, all
+ * loops and methods together: nested loops cannot multiply them. */
+#define MAX_LOOPS    200000 /* against firmware that never ends */
+#define MAX_SLEEP_MS 5000
+/* Terms and statements inside one another, all methods together: each level
+ * takes a few hundred bytes of stack, so this keeps a crafted table that
+ * nests thousands deep from running off the kernel stack. */
+#define MAX_NESTING    64
 #define MAX_ARGS       7
 #define MAX_LOCALS     8
 #define PATH_SEPARATOR '.'
@@ -116,6 +123,16 @@ static struct aml_node *temporary_fields;
 static size_t node_count;
 static uint64_t ones = ~(uint64_t)0; /* 32 bits for DSDTs before revision 2 */
 static unsigned int depth;
+static unsigned int nesting;
+static uint32_t loops_left;
+static uint32_t sleep_left_ms;
+
+/* A new budget, at a table load or a call from outside. */
+static void new_budget(void)
+{
+    loops_left = MAX_LOOPS;
+    sleep_left_ms = MAX_SLEEP_MS;
+}
 
 static bool to_integer(const struct aml_value *v, uint64_t *out);
 
@@ -1656,7 +1673,20 @@ static bool ext_expression(struct ctx *c, struct aml_value *out)
     }
 }
 
+static bool eval_term(struct ctx *c, struct aml_value *out);
+
 static bool eval(struct ctx *c, struct aml_value *out)
+{
+    if (nesting >= MAX_NESTING) {
+        return false;
+    }
+    nesting++;
+    const bool ok = eval_term(c, out);
+    nesting--;
+    return ok;
+}
+
+static bool eval_term(struct ctx *c, struct aml_value *out)
 {
     uint8_t op;
     if (!byte(c, &op)) {
@@ -2193,7 +2223,9 @@ static enum status ext_statement(struct ctx *c)
         if (op == 0x21 && host->stall_us != NULL) {
             host->stall_us(t > 100 ? 100 : t);
         } else if (op == 0x22 && host->sleep_ms != NULL) {
-            host->sleep_ms(t > 2000 ? 2000 : t);
+            const uint64_t ms = t > sleep_left_ms ? sleep_left_ms : t;
+            sleep_left_ms -= (uint32_t)ms;
+            host->sleep_ms(ms);
         }
         return S_OK;
     }
@@ -2415,12 +2447,13 @@ static enum status statement(struct ctx *c)
             return S_ERROR;
         }
         const uint8_t *top = c->p;
-        for (unsigned int i = 0;; i++) {
+        for (;;) {
             struct ctx inner = {top, end, c->scope, c->frame};
             uint64_t predicate;
-            if (i == MAX_LOOPS || !eval_integer(&inner, &predicate)) {
+            if (loops_left == 0 || !eval_integer(&inner, &predicate)) {
                 return S_ERROR;
             }
+            loops_left--;
             if (!predicate) {
                 break;
             }
@@ -2458,13 +2491,16 @@ static enum status statement(struct ctx *c)
 
 static enum status run_block(struct ctx *c)
 {
-    while (c->p < c->end) {
-        const enum status s = statement(c);
-        if (s != S_OK) {
-            return s;
-        }
+    if (nesting >= MAX_NESTING) {
+        return S_ERROR;
     }
-    return S_OK;
+    nesting++;
+    enum status s = S_OK;
+    while (s == S_OK && c->p < c->end) {
+        s = statement(c);
+    }
+    nesting--;
+    return s;
 }
 
 static bool call_method(struct aml_node *method, const struct aml_value *args, size_t argc,
@@ -2472,6 +2508,9 @@ static bool call_method(struct aml_node *method, const struct aml_value *args, s
 {
     if (depth >= MAX_DEPTH) {
         return false;
+    }
+    if (depth == 0 && nesting == 0) {
+        new_budget(); /* called from outside, not from a table being loaded */
     }
     struct frame *f = allocate(sizeof *f, false);
     if (f == NULL) {
@@ -2536,6 +2575,7 @@ void aml_init(const struct aml_host *h)
     host = h;
     node_count = 0;
     depth = 0;
+    nesting = 0;
     temporaries = NULL;
     temporary_fields = NULL;
     ones = ~(uint64_t)0;
@@ -2580,6 +2620,7 @@ bool aml_load_table(const uint8_t *table, size_t length)
     if (f == NULL) {
         return false;
     }
+    new_budget();
     struct ctx c = {table + 36, table + length, root, f};
     const bool ok = run_block(&c) == S_OK;
     aml_release();

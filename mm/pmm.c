@@ -44,6 +44,59 @@ static uint64_t region_end(const struct limine_memmap_entry *entry)
     return entry->length > UINT64_MAX - entry->base ? UINT64_MAX : entry->base + entry->length;
 }
 
+/* Memory that the kernel uses or may hand out, copied from the map at
+ * pmm_init() (the map itself lives in reclaimable memory). */
+#define RAM_RANGES_MAX 64u
+static struct {
+    uint64_t base, end;
+} ram_ranges[RAM_RANGES_MAX];
+static uint64_t ram_range_count;
+static uint64_t ram_end;           /* end of the highest such range */
+static bool ram_ranges_overflowed; /* then everything below ram_end counts */
+
+static bool is_kernel_ram(uint64_t type)
+{
+    return type == LIMINE_MEMMAP_USABLE || type == LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE ||
+           type == LIMINE_MEMMAP_EXECUTABLE_AND_MODULES || type == LIMINE_MEMMAP_FRAMEBUFFER;
+}
+
+static void record_ram_ranges(const struct limine_memmap_response *map)
+{
+    for (uint64_t i = 0; i < map->entry_count; i++) {
+        const struct limine_memmap_entry *entry = map->entries[i];
+        if (entry == NULL || !is_kernel_ram(entry->type)) {
+            continue;
+        }
+        const uint64_t end = region_end(entry);
+        ram_end = end > ram_end ? end : ram_end;
+        if (ram_range_count == RAM_RANGES_MAX) {
+            ram_ranges_overflowed = true;
+            continue;
+        }
+        ram_ranges[ram_range_count].base = entry->base;
+        ram_ranges[ram_range_count].end = end;
+        ram_range_count++;
+    }
+}
+
+bool pmm_is_kernel_ram(uint64_t physical_address, uint64_t length)
+{
+    if (length == 0) {
+        return false;
+    }
+    const uint64_t last =
+        length - 1 > UINT64_MAX - physical_address ? UINT64_MAX : physical_address + length - 1;
+    if (ram_ranges_overflowed && physical_address < ram_end) {
+        return true;
+    }
+    for (uint64_t i = 0; i < ram_range_count; i++) {
+        if (physical_address < ram_ranges[i].end && last >= ram_ranges[i].base) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void *pmm_physical_to_virtual(uint64_t physical_address)
 {
     return (void *)(uintptr_t)(hhdm_offset + physical_address);
@@ -61,6 +114,7 @@ static void write_dec(const char *label, uint64_t value)
 void pmm_init(const struct limine_memmap_response *map, uint64_t hhdm)
 {
     hhdm_offset = hhdm;
+    record_ram_ranges(map);
 
     /* Track every page up to the end of the highest tracked region. */
     uint64_t highest_end = 0;

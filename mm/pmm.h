@@ -13,6 +13,7 @@
 #define AUREON_MM_PMM_H
 
 #include <limine.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #define PMM_PAGE_SIZE 4096u
@@ -58,6 +59,12 @@ uint64_t pmm_tracked_page_count(void);
 
 /* Pages currently free. */
 uint64_t pmm_free_page_count(void);
+
+/* Whether any byte of [physical_address, +length) is memory the kernel runs
+ * in or allocates from (usable, bootloader-reclaimable, the kernel image and
+ * modules, the framebuffer), by the boot memory map. Firmware tables, ACPI
+ * NVS, reserved ranges and MMIO holes are not. */
+bool pmm_is_kernel_ram(uint64_t physical_address, uint64_t length);
 
 /* Kernel virtual address of a physical address, through the HHDM. */
 void *pmm_physical_to_virtual(uint64_t physical_address);
