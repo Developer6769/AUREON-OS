@@ -134,6 +134,10 @@ void sched_wait(uint32_t id);
  */
 void sched_request_exit(uint32_t id);
 
+/* Wake thread `id` now if it sleeps (sched_sleep); for interrupt handlers
+ * too. Nothing happens if it is not sleeping. */
+void sched_wake(uint32_t id);
+
 /* Whether the running thread has been asked to end. */
 bool sched_exit_requested(void);
 

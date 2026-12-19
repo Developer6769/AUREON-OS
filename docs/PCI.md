@@ -83,6 +83,7 @@ unknown class `unknown device`.
 - **Legacy ports only.** Only the first 256 bytes of each function's
   configuration space can be read this way. PCI Express's extended space
   needs memory-mapped access (ECAM), found through the ACPI MCFG table.
-- **Nothing is configured.** BARs, interrupt lines and capabilities are not
-  read, and no driver uses a device yet.
+- **Little is configured.** Drivers map their own BARs; of the
+  capabilities only MSI is used (`pci_enable_msi()`, one message); MSI-X
+  and interrupt lines (INTx) are not.
 - **Found once.** The list is from boot; hot-plugged devices are not seen.

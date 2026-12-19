@@ -28,6 +28,20 @@ const char *nic_driver(void)
     return driver == E1000 ? "e1000" : driver == VIRTIO ? "virtio-net" : "";
 }
 
+bool nic_enable_interrupts(uint8_t apic_id, uint8_t vector)
+{
+    /* shortcut: virtio-net signals with MSI-X only, which is not
+     * supported yet; it stays polled. */
+    return driver == E1000 && e1000_enable_interrupts(apic_id, vector);
+}
+
+void nic_interrupt_ack(void)
+{
+    if (driver == E1000) {
+        e1000_interrupt_ack();
+    }
+}
+
 bool nic_present(uint8_t mac[6])
 {
     return driver == E1000    ? e1000_present(mac)

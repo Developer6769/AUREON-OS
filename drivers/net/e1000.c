@@ -22,7 +22,14 @@
 #define REG_CTRL   0x0000
 #define REG_STATUS 0x0008
 #define REG_EERD   0x0014
+#define REG_ICR    0x00c0 /* interrupt causes; reading clears them */
+#define REG_IMS    0x00d0 /* interrupt mask set */
 #define REG_IMC    0x00d8
+/* Interrupt causes: link change, receive timer, ring running low, overrun. */
+#define ICR_LSC    (1u << 2)
+#define ICR_RXDMT0 (1u << 4)
+#define ICR_RXO    (1u << 6)
+#define ICR_RXT0   (1u << 7)
 #define REG_RCTL   0x0100
 #define REG_TCTL   0x0400
 #define REG_TIPG   0x0410
@@ -86,6 +93,7 @@ _Static_assert(sizeof(struct tx_desc) == 16, "tx descriptor size");
 
 static volatile uint8_t *regs;
 static bool running;
+static const struct pci_function *card_function;
 static uint8_t mac_address[6];
 static volatile struct rx_desc *rx_ring;
 static volatile struct tx_desc *tx_ring;
@@ -204,6 +212,7 @@ bool e1000_init(void)
     if (card == NULL) {
         return false; /* nic_init() says so if no driver has a card */
     }
+    card_function = card;
     const uint32_t bar = pci_read32(card, PCI_REG_BAR(0));
     if ((bar & 1) != 0 || (bar & ~0xfu) == 0) {
         console_write("[net] BAR0 is not a memory BAR\n");
@@ -289,6 +298,21 @@ bool e1000_init(void)
     console_write(text);
     console_write(e1000_link_up() ? ", link up\n" : ", link down\n");
     return true;
+}
+
+bool e1000_enable_interrupts(uint8_t apic_id, uint8_t vector)
+{
+    if (!running || !pci_enable_msi(card_function, apic_id, vector)) {
+        return false; /* the 82540EM has no MSI */
+    }
+    (void)read_reg(REG_ICR);
+    write_reg(REG_IMS, ICR_LSC | ICR_RXDMT0 | ICR_RXO | ICR_RXT0);
+    return true;
+}
+
+void e1000_interrupt_ack(void)
+{
+    (void)read_reg(REG_ICR);
 }
 
 bool e1000_present(uint8_t mac[6])
