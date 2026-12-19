@@ -10,9 +10,12 @@
  *     bytes queued even after they wrap around 2^32;
  *   - the capacity is a power of two, so the slot is `counter & (capacity -
  *     1)`;
- *   - the producer stores the byte before advancing `head`, and the consumer
- *     reads it before advancing `tail`. On one CPU, with the indices
- *     volatile, an interrupt between the two steps sees a consistent queue.
+ *   - the producer stores the byte before advancing `head` (a release
+ *     store), and the consumer loads `head` (an acquire load) before
+ *     reading the byte, then advances `tail` the same way: the queue stays
+ *     consistent whether the two sides run on one CPU (an interrupt and
+ *     the code it interrupts) or on two. Several consumers need a lock
+ *     around ring_buffer_get (the keyboard's readers take one).
  *
  * When the queue is full, new bytes are dropped and counted: a slow reader
  * loses the latest keys, never corrupts the queue.
@@ -60,12 +63,12 @@ static inline bool ring_buffer_is_empty(const struct ring_buffer *ring)
 static inline bool ring_buffer_put(struct ring_buffer *ring, uint8_t byte)
 {
     const uint32_t head = ring->head;
-    if (head - ring->tail >= RING_BUFFER_CAPACITY) {
+    if (head - __atomic_load_n(&ring->tail, __ATOMIC_ACQUIRE) >= RING_BUFFER_CAPACITY) {
         ring->dropped = ring->dropped + 1;
         return false;
     }
     ring->data[head & (RING_BUFFER_CAPACITY - 1)] = byte;
-    ring->head = head + 1;
+    __atomic_store_n(&ring->head, head + 1, __ATOMIC_RELEASE); /* after the byte */
     return true;
 }
 
@@ -73,11 +76,11 @@ static inline bool ring_buffer_put(struct ring_buffer *ring, uint8_t byte)
 static inline bool ring_buffer_get(struct ring_buffer *ring, uint8_t *byte)
 {
     const uint32_t tail = ring->tail;
-    if (ring->head == tail) {
+    if (__atomic_load_n(&ring->head, __ATOMIC_ACQUIRE) == tail) {
         return false;
     }
     *byte = ring->data[tail & (RING_BUFFER_CAPACITY - 1)];
-    ring->tail = tail + 1;
+    __atomic_store_n(&ring->tail, tail + 1, __ATOMIC_RELEASE); /* after the read */
     return true;
 }
 

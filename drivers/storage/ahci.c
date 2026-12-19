@@ -18,6 +18,7 @@
 #include "kernel/console.h"
 #include "kernel/sched.h"
 #include "lib/format.h"
+#include "lib/spinlock.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
 
@@ -105,7 +106,7 @@ static bool use_interrupts;
 static volatile uint32_t waiter;      /* the thread a command is waiting in */
 static volatile uint32_t seen_status; /* port IS bits the handler cleared */
 static volatile uint64_t interrupts;
-static volatile bool busy;
+static volatile uint32_t busy; /* a thread is using the port */
 
 static uint32_t read_reg(volatile uint8_t *base, uint32_t offset)
 {
@@ -324,24 +325,17 @@ bool ahci_disk(struct ahci_disk_info *info)
     return ready;
 }
 
-/* One thread at a time. */
+/* One thread at a time, whichever CPU it runs on. */
 static void lock(void)
 {
-    for (;;) {
-        const bool enabled = cpu_interrupts_save();
-        if (!busy) {
-            busy = true;
-            cpu_interrupts_restore(enabled);
-            return;
-        }
-        cpu_interrupts_restore(enabled);
+    while (!atomic_compare_exchange_u32(&busy, 0, 1)) {
         sched_yield();
     }
 }
 
 static void unlock(void)
 {
-    busy = false;
+    atomic_store_u32(&busy, 0);
 }
 
 static bool transfer(uint64_t lba, uint32_t count, uint8_t *buffer, bool write)
