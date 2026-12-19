@@ -4,6 +4,8 @@
 #include "lib/ring_buffer.h"
 #include "unit_test.h"
 
+#include <pthread.h>
+
 static void test_empty(void)
 {
     struct ring_buffer ring;
@@ -103,6 +105,43 @@ static void test_interleaved(void)
     CHECK_EQ(ring.dropped, 0);
 }
 
+/* A producer and a consumer on two real threads (two CPUs, as when a
+ * program reads keys on an AP): every byte arrives, in order, none twice.
+ * The producer retries a full queue, so nothing is dropped. */
+#define THREADED_BYTES 2000000u
+
+static struct ring_buffer shared;
+
+static void *producer(void *argument)
+{
+    (void)argument;
+    for (uint32_t i = 0; i < THREADED_BYTES;) {
+        if (ring_buffer_put(&shared, (uint8_t)(i * 7 + (i >> 8)))) {
+            i++;
+        }
+    }
+    return NULL;
+}
+
+static void test_two_threads(void)
+{
+    ring_buffer_init(&shared);
+    pthread_t thread;
+    pthread_create(&thread, NULL, producer, NULL);
+    uint32_t received = 0, wrong = 0;
+    while (received < THREADED_BYTES) {
+        uint8_t byte;
+        if (ring_buffer_get(&shared, &byte)) {
+            wrong += byte != (uint8_t)(received * 7 + (received >> 8));
+            received++;
+        }
+    }
+    pthread_join(thread, NULL);
+    CHECK_EQ(received, THREADED_BYTES);
+    CHECK_EQ(wrong, 0);
+    CHECK_EQ(ring_buffer_is_empty(&shared), true);
+}
+
 int main(void)
 {
     test_empty();
@@ -110,5 +149,6 @@ int main(void)
     test_full_drops_new_bytes();
     test_counters_wrap();
     test_interleaved();
+    test_two_threads();
     UNIT_TEST_MAIN_END("ring_buffer");
 }

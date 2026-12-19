@@ -5,6 +5,7 @@
 
 #include "arch/x86_64/interrupt_frame.h"
 #include "arch/x86_64/irq.h"
+#include "arch/x86_64/spinlock.h"
 #include "drivers/input/i8042.h"
 #include "drivers/input/scancode.h"
 #include "lib/ring_buffer.h"
@@ -18,6 +19,9 @@
 
 static struct scancode_decoder decoder;
 static struct ring_buffer typed;
+/* The IRQ handler is the queue's one producer; readers, on any CPU, take
+ * turns as its consumer. */
+static struct spinlock reader_lock = SPINLOCK_INIT("keyboard: reader lock taken twice");
 static volatile uint64_t event_count = 0;
 static volatile bool interrupt_requested;
 static volatile bool catching; /* Ctrl+C is an interrupt, not a key */
@@ -57,11 +61,13 @@ enum i8042_result keyboard_init(void)
 bool keyboard_read_char(char *c)
 {
     uint8_t byte;
-    if (!ring_buffer_get(&typed, &byte)) {
-        return false;
+    const bool enabled = spin_lock_irqsave(&reader_lock);
+    const bool got = ring_buffer_get(&typed, &byte);
+    spin_unlock_irqrestore(&reader_lock, enabled);
+    if (got) {
+        *c = (char)byte;
     }
-    *c = (char)byte;
-    return true;
+    return got;
 }
 
 void keyboard_catch_interrupt(bool catch)

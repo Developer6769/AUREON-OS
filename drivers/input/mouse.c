@@ -17,6 +17,7 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/interrupt_frame.h"
 #include "arch/x86_64/irq.h"
+#include "arch/x86_64/spinlock.h"
 #include "drivers/input/i8042.h"
 #include "drivers/timer/pit.h"
 
@@ -58,6 +59,9 @@ static bool ready;
 
 static bool absolute;
 static volatile uint32_t absolute_x, absolute_y;
+/* Guards the state above: the IRQ handler adds to it, readers on any CPU
+ * take it. */
+static struct spinlock mouse_lock = SPINLOCK_INIT("mouse: lock taken twice on one CPU");
 
 struct vmport {
     uint32_t a, b, c, d;
@@ -145,6 +149,7 @@ static void take_packet(void)
 static void mouse_irq_handler(struct interrupt_frame *frame)
 {
     (void)frame;
+    spin_lock_irqs_off(&mouse_lock);
     uint8_t byte;
     for (unsigned int i = 0; i < BYTES_PER_IRQ && i8042_read_mouse_byte(&byte); i++) {
         if (have == 0 && (byte & FIRST_ALWAYS_SET) == 0) {
@@ -159,6 +164,7 @@ static void mouse_irq_handler(struct interrupt_frame *frame)
     if (absolute) {
         vmmouse_drain();
     }
+    spin_unlock_irqs_off(&mouse_lock);
 }
 
 bool mouse_init(void)
@@ -178,7 +184,7 @@ bool mouse_init(void)
 
 void mouse_take(struct mouse_state *state)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&mouse_lock);
     if (absolute) {
         vmmouse_drain();
     }
@@ -192,17 +198,17 @@ void mouse_take(struct mouse_state *state)
     state->double_click = double_click;
     moved_x = moved_y = 0;
     clicks = 0;
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&mouse_lock, enabled);
 }
 
 int32_t mouse_take_wheel(void)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&mouse_lock);
     if (absolute) {
         vmmouse_drain();
     }
     const int32_t notches = wheel;
     wheel = 0;
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&mouse_lock, enabled);
     return notches;
 }
