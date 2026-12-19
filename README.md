@@ -6,7 +6,7 @@ An experimental 64-bit operating system for x86_64, written from scratch in C17
 and assembly. It boots through UEFI using the Limine bootloader and is
 developed and tested in QEMU.
 
-![The AUREON OS desktop: an aurora wallpaper, icons, and the Files window](docs/desktop.png)
+![The AUREON OS desktop: an aurora wallpaper, the desktop icons, and the clock and weather widgets](docs/desktop.png)
 
 Type `desktop` in the shell for the graphical desktop: icons for the
 terminal, files, editor, notes, system and network information, the
