@@ -4,6 +4,9 @@
 #include "kernel/net.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/idt.h"
+#include "arch/x86_64/irq.h"
+#include "arch/x86_64/lapic.h"
 #include "drivers/net/nic.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
@@ -47,9 +50,13 @@ static struct {
     uint8_t ttl;
 } ping_state;
 
-/* Datagrams kept for net_udp_receive(): one per bound port. */
+/* Datagrams kept for net_udp_receive(): one per bound port. A port stays
+ * bound UDP_KEEP_MS after a send from it or a receive on it, so a reply
+ * the receiver thread handles before the next net_udp_receive() is kept. */
+#define UDP_KEEP_MS 5000
 static struct {
-    uint16_t port; /* 0: free */
+    uint16_t port;       /* 0: free */
+    uint64_t kept_until; /* free after this; UINT64_MAX while received on */
     bool full;
     net_ip from;
     uint16_t from_port;
@@ -422,6 +429,55 @@ void net_poll(void)
     unlock();
 }
 
+/* ---- The receiver thread ---------------------------------------------- */
+
+static volatile uint32_t receiver_id;
+static volatile uint64_t interrupts;
+static uint64_t receiver_sleep_ticks;
+
+static void nic_interrupt(struct interrupt_frame *frame)
+{
+    (void)frame;
+    nic_interrupt_ack();
+    interrupts++;
+    if (receiver_id != 0) {
+        sched_wake(receiver_id);
+    }
+}
+
+static void receiver(void *argument)
+{
+    (void)argument;
+    while (!sched_exit_requested()) {
+        net_poll();
+        sched_sleep(receiver_sleep_ticks);
+    }
+    receiver_id = 0;
+}
+
+void net_start_receiver(void)
+{
+    if (!present) {
+        return;
+    }
+    irq_register(IDT_IRQ_NIC, nic_interrupt);
+    const bool msi = nic_enable_interrupts(lapic_id(), IDT_IRQ_BASE + IDT_IRQ_NIC);
+    /* With interrupts, the timer only covers one that was lost. */
+    receiver_sleep_ticks = msi ? 100 : 1;
+    receiver_id = sched_spawn("net", receiver, NULL);
+    if (receiver_id == 0) {
+        console_write("[net] cannot start the receiver thread\n");
+    } else {
+        console_write(msi ? "[net] receiver: interrupts (MSI, vector 0x31)\n"
+                          : "[net] receiver: polling every 10 ms (no MSI)\n");
+    }
+}
+
+uint64_t net_interrupt_count(void)
+{
+    return interrupts;
+}
+
 bool net_ping(net_ip ip, uint16_t sequence, uint64_t timeout_ms, uint64_t *rtt_ms, uint8_t *ttl)
 {
     if (!present) {
@@ -461,6 +517,31 @@ bool net_ping(net_ip ip, uint16_t sequence, uint64_t timeout_ms, uint64_t *rtt_m
     return ok;
 }
 
+/* The slot bound to `port`, binding a free (or expired) one if none is;
+ * UDP_SLOTS if all are in use. */
+static unsigned int udp_bind_locked(uint16_t port)
+{
+    unsigned int free_slot = UDP_SLOTS;
+    for (unsigned int i = 0; i < UDP_SLOTS; i++) {
+        if (udp_slots[i].port == port) {
+            if (now_ms() >= udp_slots[i].kept_until) {
+                udp_slots[i].full = false; /* expired: what it kept is stale */
+            }
+            return i;
+        }
+        if (free_slot == UDP_SLOTS &&
+            (udp_slots[i].port == 0 || now_ms() >= udp_slots[i].kept_until)) {
+            free_slot = i;
+        }
+    }
+    if (free_slot != UDP_SLOTS) {
+        udp_slots[free_slot].port = port;
+        udp_slots[free_slot].full = false;
+        udp_slots[free_slot].kept_until = now_ms() + UDP_KEEP_MS;
+    }
+    return free_slot;
+}
+
 bool net_udp_send(net_ip ip, uint16_t source_port, uint16_t destination_port, const void *data,
                   size_t size)
 {
@@ -468,6 +549,11 @@ bool net_udp_send(net_ip ip, uint16_t source_port, uint16_t destination_port, co
         return false;
     }
     lock();
+    /* Bound before sending: the reply may come before anyone asks for it. */
+    const unsigned int slot = udp_bind_locked(source_port);
+    if (slot != UDP_SLOTS && udp_slots[slot].kept_until != UINT64_MAX) {
+        udp_slots[slot].kept_until = now_ms() + UDP_KEEP_MS;
+    }
     uint8_t mac[6];
     bool ok = next_hop_mac(ip, mac);
     if (ok) {
@@ -491,19 +577,12 @@ long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_
         return -1;
     }
     lock();
-    unsigned int slot = UDP_SLOTS;
-    for (unsigned int i = 0; i < UDP_SLOTS; i++) {
-        if (udp_slots[i].port == 0) {
-            slot = i;
-            break;
-        }
-    }
-    if (slot == UDP_SLOTS) {
+    const unsigned int slot = udp_bind_locked(port);
+    if (slot == UDP_SLOTS || udp_slots[slot].kept_until == UINT64_MAX) {
         unlock();
-        return -1;
+        return -1; /* no slot, or another thread receives on the port */
     }
-    udp_slots[slot].port = port;
-    udp_slots[slot].full = false;
+    udp_slots[slot].kept_until = UINT64_MAX;
     const uint64_t until = now_ms() + timeout_ms;
     long result = -1;
     for (;;) {
@@ -516,6 +595,7 @@ long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_
             }
             *from = udp_slots[slot].from;
             *from_port = udp_slots[slot].from_port;
+            udp_slots[slot].full = false;
             result = (long)n;
             break;
         }
@@ -526,7 +606,7 @@ long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_
         pause_briefly();
         lock();
     }
-    udp_slots[slot].port = 0;
+    udp_slots[slot].kept_until = now_ms() + UDP_KEEP_MS;
     unlock();
     return result;
 }

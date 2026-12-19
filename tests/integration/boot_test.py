@@ -748,19 +748,19 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("edit poem") + ("ret", "delete") + ("ctrl-q", "ctrl-q"), [lit(f"{PROMPT}edit poem")]),
     (keys_for("cat poem") + ("ret",), [
         lit(f"{PROMPT}cat poem"), lit("roses!"), lit("are red")]),
-    # Threads: the boot self-tests took ids 1 to 6, so a background job
-    # gets 7. ps lists it sleeping; kill ends it.
+    # Threads: the boot self-tests took ids 1 to 6 and the network's
+    # receiver 7, so a background job gets 8. ps lists it sleeping; kill ends it.
     (keys_for("primes 1000") + ("ret",), [
         lit(f"{PROMPT}primes 1000"), lit("168 primes below 1000")]),
     (keys_for("sleep 30 &") + ("ret",), [
-        lit(f"{PROMPT}sleep 30 &"), lit("[7] sleep started in the background")]),
+        lit(f"{PROMPT}sleep 30 &"), lit("[8] sleep started in the background")]),
     (keys_for("ps") + ("ret",), [
         lit(f"{PROMPT}ps"),
         lit("  ID  STATE       TICKS  NAME"),
         r"   0  running  +[0-9]+  shell",
-        r"   7  sleeping +[0-9]+  sleep",
+        r"   8  sleeping +[0-9]+  sleep",
     ]),
-    (keys_for("kill 7") + ("ret",), [lit(f"{PROMPT}kill 7")]),
+    (keys_for("kill 8") + ("ret",), [lit(f"{PROMPT}kill 8")]),
     (keys_for("kill 0") + ("ret",), [
         lit(f"{PROMPT}kill 0"), lit("kill: no thread 0 to end (not the shell)")]),
     (keys_for("ls &") + ("ret",), [
@@ -774,11 +774,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # ends on its way back to user mode, never holding the file system,
     # so the files still work afterwards.
     (keys_for("churn &") + ("ret",), [
-        lit(f"{PROMPT}churn &"), lit("[8] churn started in the background")]),
+        lit(f"{PROMPT}churn &"), lit("[9] churn started in the background")]),
     (keys_for("sleep 1") + ("ret",), [lit(f"{PROMPT}sleep 1")]),
-    (keys_for("kill 8") + ("ret",), [lit(f"{PROMPT}kill 8")]),
-    (keys_for("waitpid 8") + ("ret",), [
-        lit(f"{PROMPT}waitpid 8"), lit("process 8 exited with status 137 (killed)")]),
+    (keys_for("kill 9") + ("ret",), [lit(f"{PROMPT}kill 9")]),
+    (keys_for("waitpid 9") + ("ret",), [
+        lit(f"{PROMPT}waitpid 9"), lit("process 9 exited with status 137 (killed)")]),
     (keys_for("wc /tmp/churn") + ("ret",), [
         lit(f"{PROMPT}wc /tmp/churn"), lit("      0       1    4096 /tmp/churn")]),
     (keys_for("rm /tmp/churn") + ("ret",), [lit(f"{PROMPT}rm /tmp/churn")]),
@@ -1124,6 +1124,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # (QEMU's user network) in the ARP cache.
     (keys_for("netstat") + ("ret",), [
         lit(f"{PROMPT}netstat"), r"frames received  [1-9][0-9]*", r"frames sent      [1-9][0-9]*",
+        r"interrupts       [1-9][0-9]*",
         lit("TCP connections:"), lit("ARP cache:"), r"10\.0\.2\.2 +52:55:0a:00:02:02"]),
     # rmdir, rename, which and neofetch.
     (keys_for("mkdir /tmp/empty") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/empty")]),
@@ -1652,7 +1653,7 @@ def expected_lines(case: str) -> list[str]:
         lit(f'[boot] command line: "{cmdline}"'),
         lit("[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10"),
         lit("[tss] loaded: tr=0x28 type=busy"),
-        lit("[idt] loaded: 32 exception gates, 17 IRQ gates, limit=0x0fff"),
+        lit("[idt] loaded: 32 exception gates, 18 IRQ gates, limit=0x0fff"),
         lit("[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked"),
         lit("[idt] self-test: int3 handled, execution resumed, registers preserved"),
         rf"\[boot\] HHDM offset {HEX64}",
@@ -1740,6 +1741,10 @@ def expected_lines(case: str) -> list[str]:
             r"\[lapic\] timer drives the clock and the scheduler: [1-9][0-9]* counts a tick; "
             r"PIT IRQ masked",
             lit("[battery] \\_SB_.BAT0"),
+            # Frames are handled as they arrive: on the e1000e's MSI; the
+            # virtio-net card (MSI-X only) is polled.
+            lit("[net] receiver: polling every 10 ms (no MSI)" if case == "virtio" else
+                "[net] receiver: interrupts (MSI, vector 0x31)"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
         ]

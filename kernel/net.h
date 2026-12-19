@@ -49,6 +49,13 @@ size_t net_arp_entries(net_ip *ips, uint8_t (*macs)[6], size_t max);
  * datagrams for net_udp_receive(). */
 void net_poll(void);
 
+/* Start the thread that handles what arrives while nothing else waits on
+ * the network: woken by the card's interrupt, or every 10 ms without one. */
+void net_start_receiver(void);
+
+/* Interrupts the card has raised since net_start_receiver(). */
+uint64_t net_interrupt_count(void);
+
 /*
  * Send an ICMP echo request to `ip` and wait up to `timeout_ms` for the
  * reply. True with the round trip time in milliseconds and the reply's TTL
@@ -61,8 +68,10 @@ bool net_ping(net_ip ip, uint16_t sequence, uint64_t timeout_ms, uint64_t *rtt_m
 bool net_udp_send(net_ip ip, uint16_t source_port, uint16_t destination_port, const void *data,
                   size_t size);
 
-/* Wait up to `timeout_ms` for a datagram to local port `port` (bound by
- * this call, unbound after it). Its size, or -1 if none came. */
+/* Wait up to `timeout_ms` for a datagram to local port `port`. The port
+ * is bound by this call or by a send from it, and stays bound 5 s after
+ * either, so a datagram that arrives in between is kept (one at a time).
+ * Its size, or -1 if none came. */
 long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_ms, net_ip *from,
                      uint16_t *from_port);
 

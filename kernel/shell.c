@@ -2339,7 +2339,7 @@ static void command_netstat(size_t argc, char **argv)
         {"frames received  ", stats.frames_in}, {"frames sent      ", stats.frames_out},
         {"  ARP            ", stats.arp_in},    {"  ICMP           ", stats.icmp_in},
         {"  UDP            ", stats.udp_in},    {"  TCP            ", stats.tcp_in},
-        {"  ignored        ", stats.ignored},
+        {"  ignored        ", stats.ignored},   {"interrupts       ", net_interrupt_count()},
     };
     for (size_t i = 0; i < sizeof counters / sizeof counters[0]; i++) {
         console_write(counters[i].name);

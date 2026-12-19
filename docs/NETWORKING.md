@@ -8,7 +8,7 @@ virtio-net. It has not been tested on real network hardware.
 
 | Part | Where | Status |
 |---|---|---|
-| Card drivers | `drivers/net/e1000.c`, `drivers/net/virtio_net.c`, behind `drivers/net/nic.c` | e1000/e1000e and legacy virtio-net, polled |
+| Card drivers | `drivers/net/e1000.c`, `drivers/net/virtio_net.c`, behind `drivers/net/nic.c` | e1000/e1000e (MSI) and legacy virtio-net (polled) |
 | Packet building and parsing | `lib/net.c` | Unit-tested (`tests/unit/test_net.c`) |
 | ARP, IPv4, ICMP, UDP | `kernel/net.c` | Implemented |
 | TCP | `kernel/tcp.c` | Implemented, simple (see limitations) |
@@ -25,12 +25,15 @@ an Intel e1000 or e1000e, or a legacy (transitional) virtio-net device.
 `nic_send()` and `nic_receive()` hide the difference. Frames are at most
 `NIC_FRAME_MAX` (1514) bytes, without the CRC.
 
-Neither driver uses interrupts: the stack polls the receive ring whenever
-it waits for something (an ARP reply, a TCP acknowledgement, a datagram),
-and the desktop polls it now and then while its Network window is open.
-Otherwise nothing answers pings or SYNs until the next network command. A
-frame that arrives while nobody polls waits in
-the card's ring (e1000: 32 descriptors).
+A kernel thread, `net` (`net_start_receiver()`), handles whatever arrives
+while no command waits on the network, so pings, ARP requests and SYNs are
+answered at any time. On an e1000e it sleeps until the card's MSI (vector
+0x31: a received frame, the ring running low or full, a link change)
+wakes it, and also every second in case an interrupt was lost; the
+82540EM (no MSI) and virtio-net (MSI-X only) are polled every 10 ms. The
+stack also polls the ring itself whenever it waits for something (an ARP
+reply, a TCP acknowledgement, a datagram). `netstat` counts the card's
+interrupts.
 
 Each driver checks the length the card reports against its buffer before
 copying a frame out, and drops frames the card marks bad.
@@ -186,8 +189,8 @@ result is not checked, only that the desktop goes on working.
   network; programs have no network system calls.
 - **No IPv6, no TLS.**
 - **DHCP leases are not renewed.**
-- **One card**, polled, without interrupts: while no network code runs,
-  incoming frames wait in the card's ring and are not answered.
+- **One card.** Interrupts on the e1000e only (MSI); the others are
+  polled every 10 ms. No MSI-X.
 - **Without RDRAND, identifiers are not cryptographically random.**
 
 ## Testing

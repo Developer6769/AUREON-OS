@@ -19,6 +19,13 @@
 bool e1000_init(void);
 
 /* Whether a card is running; its MAC address if so. */
+/* Signal received frames and link changes with MSI `vector` to local APIC
+ * `apic_id`; false if the card cannot (then it is only polled). */
+bool e1000_enable_interrupts(uint8_t apic_id, uint8_t vector);
+
+/* In the interrupt handler: read (and so clear) the causes. */
+void e1000_interrupt_ack(void);
+
 bool e1000_present(uint8_t mac[6]);
 
 bool e1000_link_up(void);

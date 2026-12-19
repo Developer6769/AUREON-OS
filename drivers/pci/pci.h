@@ -11,6 +11,7 @@
 
 #include "drivers/pci/pci_config.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -33,11 +34,21 @@ void pci_write32(const struct pci_function *function, uint8_t offset, uint32_t v
  * interface, or NULL. */
 const struct pci_function *pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if);
 
+/* Have the function signal with MSI: one message, `vector` to the local
+ * APIC `apic_id`, fixed delivery, edge. False if it has no MSI capability. */
+bool pci_enable_msi(const struct pci_function *function, uint8_t apic_id, uint8_t vector);
+
 #define PCI_REG_COMMAND           0x04
 #define PCI_COMMAND_IO            (1u << 0)
 #define PCI_COMMAND_MEMORY        (1u << 1)
 #define PCI_COMMAND_BUS_MASTER    (1u << 2)
 #define PCI_COMMAND_NO_INTERRUPTS (1u << 10)
 #define PCI_REG_BAR(n)            (0x10 + 4 * (n))
+#define PCI_REG_CAPABILITIES      0x34
+#define PCI_STATUS_CAPABILITIES   (1u << 4)
+#define PCI_CAPABILITY_MSI        0x05
+#define PCI_MSI_ENABLE            (1u << 0)
+#define PCI_MSI_MESSAGES          (7u << 4) /* Multiple Message Enable */
+#define PCI_MSI_64BIT             (1u << 7)
 
 #endif /* AUREON_DRIVERS_PCI_PCI_H */

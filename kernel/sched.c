@@ -309,6 +309,17 @@ static void ask_to_end(struct thread *t)
     }
 }
 
+void sched_wake(uint32_t id)
+{
+    const bool enabled = cpu_interrupts_save();
+    struct thread *t = find(id);
+    if (t != NULL && t->state == SCHED_SLEEPING) {
+        t->wake_tick = 0;
+        need_switch = true; /* let it run at the end of this interrupt */
+    }
+    cpu_interrupts_restore(enabled);
+}
+
 bool sched_kill(uint32_t id)
 {
     const bool enabled = cpu_interrupts_save();

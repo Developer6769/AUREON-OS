@@ -262,7 +262,7 @@ static void init_idt(void)
     if (!idt_is_loaded()) {
         panic("IDTR does not point at the kernel IDT");
     }
-    console_write("[idt] loaded: 32 exception gates, 17 IRQ gates, limit=0x0fff\n");
+    console_write("[idt] loaded: 32 exception gates, 18 IRQ gates, limit=0x0fff\n");
 }
 
 /*
@@ -757,6 +757,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     report_lapic_timer(lapic_rate);
     use_lapic_timer(lapic_rate);
     battery_init();
+    net_start_receiver();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);

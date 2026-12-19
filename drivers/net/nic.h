@@ -17,6 +17,11 @@ bool nic_init(void);
 /* "e1000" or "virtio-net"; "" without a card. */
 const char *nic_driver(void);
 
+/* Interrupts for received frames (MSI `vector` to local APIC `apic_id`),
+ * if the card and its driver can; nic_interrupt_ack() in the handler. */
+bool nic_enable_interrupts(uint8_t apic_id, uint8_t vector);
+void nic_interrupt_ack(void);
+
 bool nic_present(uint8_t mac[6]);
 bool nic_link_up(void);
 bool nic_send(const void *frame, size_t size);
