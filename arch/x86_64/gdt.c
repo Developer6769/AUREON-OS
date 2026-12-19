@@ -5,6 +5,8 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/gdt_descriptor.h"
+#include "arch/x86_64/smp.h"
+#include "kernel/panic.h"
 
 #include <stdint.h>
 
@@ -16,7 +18,8 @@ enum gdt_index {
     GDT_INDEX_USER_CODE,
     GDT_INDEX_TSS_LOW, /* a TSS descriptor is 16 bytes: two consecutive slots */
     GDT_INDEX_TSS_HIGH,
-    GDT_ENTRY_COUNT
+    /* Then one TSS descriptor for each other CPU (smp.c). */
+    GDT_ENTRY_COUNT = GDT_INDEX_TSS_LOW + 2 * SMP_CPU_MAX
 };
 
 #define GDT_SELECTOR_INDEX_SHIFT 3 /* selector = index << 3 | TI | RPL */
@@ -70,15 +73,32 @@ void gdt_init(void)
         0, GDT_LIMIT_MAX, DATA_ACCESS | GDT_ACCESS_DPL_USER, DATA_FLAGS);
     gdt[GDT_INDEX_USER_CODE] = gdt_make_segment_descriptor(
         0, GDT_LIMIT_MAX, CODE_ACCESS | GDT_ACCESS_DPL_USER, CODE_FLAGS);
-    /* Not present until gdt_install_tss(); loading it before then faults. */
-    gdt[GDT_INDEX_TSS_LOW] = 0;
-    gdt[GDT_INDEX_TSS_HIGH] = 0;
+    /* Not present until gdt_install_tss(); loading one before then faults. */
+    for (unsigned int i = GDT_INDEX_TSS_LOW; i < GDT_ENTRY_COUNT; i++) {
+        gdt[i] = 0;
+    }
+    gdt_load_this_cpu();
+}
 
+void gdt_load_this_cpu(void)
+{
     const struct cpu_descriptor_table_pointer pointer = {
         .limit = (uint16_t)(sizeof gdt - 1),
         .base = (uint64_t)(uintptr_t)gdt,
     };
     gdt_load(&pointer, GDT_KERNEL_CODE_SELECTOR, GDT_KERNEL_DATA_SELECTOR);
+}
+
+uint16_t gdt_install_cpu_tss(unsigned int cpu, uint64_t base, uint32_t limit)
+{
+    if (cpu == 0 || cpu >= SMP_CPU_MAX) {
+        panic("gdt_install_cpu_tss: no TSS slot for that CPU");
+    }
+    const unsigned int index = GDT_INDEX_TSS_LOW + 2 * cpu;
+    const struct gdt_system_descriptor descriptor = gdt_make_tss_descriptor(base, limit);
+    gdt[index] = descriptor.low;
+    gdt[index + 1] = descriptor.high;
+    return (uint16_t)(index << GDT_SELECTOR_INDEX_SHIFT);
 }
 
 void gdt_install_tss(uint64_t base, uint32_t limit)

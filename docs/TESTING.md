@@ -15,6 +15,7 @@ Test categories that do not exist yet are listed as planned.
 | QEMU boot test on a virtio-net card | `make test-virtio` | Yes | Implemented |
 | QEMU install test: install on a blank disk, then boot that disk alone | `make test-install` | Yes | Implemented |
 | QEMU boot on the fallbacks (`ioapic=off lapictimer=off`): type, `sleep 1`, `uptime`, power off | `make test-fallback` | Yes | Implemented |
+| QEMU boot on four CPUs: the APs start, all four allocate heap memory and pages at once (12000 locked increments counted), a remapped page is seen by the three APs after a TLB shootdown; a pipeline in `/bin/sh`; power off | `make test-smp` | Yes | Implemented (removing the shootdown makes it fail) |
 | Host-side unit tests (with AddressSanitizer and UBSan) | `make unit-test` | Yes | Implemented |
 | FAT interoperability with mtools, both ways | `make test-fat` | Yes | Implemented |
 | Regression tests | part of the above | Yes | Implemented: fixed bugs get a check where the fault can be produced (see [ROADMAP.md](ROADMAP.md); F7 has none): fault cases such as `stack-smash`, shell steps such as `fault pointers`, `fault files` and `fault dir &`, unit tests such as `test_fat` and `test_madt`. `test_ext2` reads images `mke2fs` makes (e2fsprogs) and fuzzes 4000 damaged copies |
@@ -194,6 +195,7 @@ Each image is booted with `boot_test.py --case <case>`.
 | `heap-overflow` | write 40 bytes into a 32-byte block, then `kfree` the block after it | No exception; `[panic] KERNEL PANIC: kfree: corrupted block header (heap overflow?)` |
 | `pmm-double-free` | the same physical page freed twice | No exception; `[panic] KERNEL PANIC: pmm_free_page: page is not in use (double free or untracked page)` |
 | `mutex-not-owner` | unlock a mutex that no thread holds | No exception; `[sched] mutex selftest in thread shell`, then `[panic] KERNEL PANIC: mutex_unlock: not held by this thread` |
+| `lock-twice` | take a spinlock this CPU already holds | No exception; `[panic] KERNEL PANIC: selftest: lock taken twice on one CPU` (locks record their holder's CPU) |
 | `smep` | map a user page holding `ret` and call it from the kernel | `#PF Page Fault (vector 0x0e)`, error `0x11` (an instruction fetch from a present page), `cr2=0x400000`: SMEP is on |
 | `smap` | map a user page and read it from the kernel, outside `copy_from_user` | `#PF Page Fault (vector 0x0e)`, error `0x1` (a read of a present page), `cr2=0x400000`: SMAP is on |
 | `stack-smash` | write 32 bytes into a 16-byte local array, then return | `KERNEL PANIC: stack smashing detected (stack protector canary overwritten)`: the kernel's stack protector caught the overwritten canary |

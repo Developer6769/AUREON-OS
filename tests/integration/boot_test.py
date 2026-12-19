@@ -171,6 +171,7 @@ SELFTEST_CASES: dict[str, list[str]] = {
         lit("[panic] KERNEL PANIC: mutex_unlock: not held by this thread"),
     ],
     "heap-bad-free": [lit("[panic] KERNEL PANIC: kfree: not a heap pointer")],
+    "lock-twice": [lit("[panic] KERNEL PANIC: selftest: lock taken twice on one CPU")],
     "stack-smash": [
         lit("[panic] KERNEL PANIC: stack smashing detected (stack protector canary overwritten)"),
     ],
@@ -213,7 +214,11 @@ POWER_EXIT_SECONDS = 10
 # or LAPIC timer: the keyboard must still type, and `sleep` must still wake.
 # Ends turning the machine off.
 FALLBACK_CMDLINE = "ioapic=off lapictimer=off"
-SESSION_CASES = ("install", "installed", "fallback")
+# SMP: four CPUs. The APs start, every CPU allocates at once, a TLB
+# shootdown reaches them all; then programs still run. Ends turning the
+# machine off.
+SMP_CPUS = 4
+SESSION_CASES = ("install", "installed", "fallback", "smp")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -1662,6 +1667,12 @@ INSTALLED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}checkfs"), lit("checking /disk..."), lit("no problems found")]),
     SHUTDOWN_STEP,
 ]
+SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("sleep 1") + ("ret",), [lit(f"{PROMPT}sleep 1")]),
+    (keys_for('sh -c "echo four cpus | wc"') + ("ret",), [
+        lit(f'{PROMPT}sh -c "echo four cpus | wc"'), r"^ +1 +2 +10$"]),
+    SHUTDOWN_STEP,
+]
 FALLBACK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("sleep 1") + ("ret",), [lit(f"{PROMPT}sleep 1")]),
     (keys_for("uptime") + ("ret",), [
@@ -1672,7 +1683,8 @@ FALLBACK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 
 def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
     return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
-            "installed": INSTALLED_SESSION, "fallback": FALLBACK_SESSION}.get(case, SHELL_SESSION)
+            "installed": INSTALLED_SESSION, "fallback": FALLBACK_SESSION,
+            "smp": SMP_SESSION}.get(case, SHELL_SESSION)
 
 
 def expected_lines(case: str) -> list[str]:
@@ -1687,7 +1699,7 @@ def expected_lines(case: str) -> list[str]:
         lit(f'[boot] command line: "{cmdline}"'),
         lit("[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10"),
         lit("[tss] loaded: tr=0x28 type=busy"),
-        lit("[idt] loaded: 32 exception gates, 19 IRQ gates, limit=0x0fff"),
+        lit("[idt] loaded: 32 exception gates, 20 IRQ gates, limit=0x0fff"),
         lit("[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked"),
         lit("[idt] self-test: int3 handled, execution resumed, registers preserved"),
         rf"\[boot\] HHDM offset {HEX64}",
@@ -1721,14 +1733,18 @@ def expected_lines(case: str) -> list[str]:
         r"cells, 12x18 pixels each, at \(12, 36\)",
         lit("[vmm] running on the kernel stack 0xffffe00000001000-0xffffe00000011000, "
             "guard page below"),
-        # Limine always leaves some reclaimable memory (at least its page
-        # tables), so something must be reclaimed.
-        r"\[pmm\] reclaimed [1-9][0-9]* KiB of bootloader memory from [1-9][0-9]* regions, "
-        r"free [1-9][0-9]* KiB",
         # The LAPIC's registers are at the architectural default address;
         # it is mapped in the MMIO area, after the framebuffer.
         rf"\[lapic\] registers at 0x00000000fee00000 mapped at 0xffffd8[0-9a-f]{{10}}, "
         r"virtual wire mode: LINT0 ExtINT, LINT1 NMI",
+        # The other CPUs leave the bootloader's memory before it is reclaimed.
+        lit(f"[smp] {SMP_CPUS} CPUs online (LAPIC ids 0 1 2 3); the others idle until "
+            "given work" if case == "smp" else
+            "[smp] 1 CPU: the bootloader reported no others"),
+        # Limine always leaves some reclaimable memory (at least its page
+        # tables), so something must be reclaimed.
+        r"\[pmm\] reclaimed [1-9][0-9]* KiB of bootloader memory from [1-9][0-9]* regions, "
+        r"free [1-9][0-9]* KiB",
         # 1193182 Hz / 100 = 11931.82, rounded to 11932; 11932 / 1193182 s.
         lit("[pit] channel 0 at 100 Hz: divisor 11932, tick 10000151 ns, IRQ 0 unmasked"),
         lit("[pit] self-test: 10 ticks received with interrupts enabled"),
@@ -1796,6 +1812,11 @@ def expected_lines(case: str) -> list[str]:
                       r"\[lapic\] timer: [1-9][0-9]* kHz \(bus clock / 16\), measured over "
                       r"100 ms of PIT ticks",
                       lit("[lapic] lapictimer=off: the PIT keeps the tick")]
+        if case == "smp":
+            lines += [lit(f"[smp] stress: {SMP_CPUS} CPUs x 3000 rounds of kmalloc, kfree and "
+                          f"page allocation; {SMP_CPUS * 3000} locked increments, none lost"),
+                      lit(f"[smp] TLB shootdown: {SMP_CPUS - 1} of {SMP_CPUS - 1} other CPUs "
+                          "read the remapped page (1 shootdown)")]
         lines += [lit("[boot] early initialization complete"),
                   lit("[shell] AUREON OS shell; type 'help' for commands")]
         for _keys, step_lines in session_for(case):
@@ -1841,6 +1862,7 @@ def build_command(args: argparse.Namespace) -> list[str]:
         # turns on, and RDRAND, for network identifiers.
         "-cpu", "qemu64,+smep,+smap,+rdrand",
         "-m", "256M",
+        *(["-smp", str(SMP_CPUS)] if args.case == "smp" else []),
         "-no-reboot",
         "-display", "none",
         # A battery, in an extra ACPI table (battery_ssdt.py).

@@ -17,6 +17,7 @@ interrupts. This document covers what is implemented so far.
 | LAPIC timer on vector 0x30 (IRQ 16), the tick | **Implemented and verified** (boot test) |
 | MSI: the e1000e's on vector 0x31 (IRQ 17), to this CPU's LAPIC (`pci_enable_msi()`) | **Implemented and verified** (boot test: `netstat` counts them) |
 | MSI: the AHCI controller's on vector 0x32 (IRQ 18) | **Implemented and verified** (boot test: `disk` counts them) |
+| IPIs between CPUs on vector 0x33 (IRQ 19): wake an AP for work, TLB shootdown, stop on panic (`lapic_send_ipi()`, fixed delivery) | **Implemented and verified** (`make test-smp`) |
 | MSI-X | Planned |
 
 ## The GDT

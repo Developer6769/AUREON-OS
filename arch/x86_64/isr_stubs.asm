@@ -73,9 +73,10 @@ ISR_NO_ERROR_CODE    31  ; reserved
 
 ; Hardware interrupts IRQ 0-15 (ISA: from the PICs or the I/O APIC) on
 ; vectors 0x20-0x2f, the LAPIC timer on 0x30, the network card's MSI on
-; 0x31 and the disk controller's on 0x32. No error code for them.
+; 0x31, the disk controller's on 0x32 and the CPUs' IPIs on 0x33. No error
+; code for them.
 %assign vector 32
-%rep 19
+%rep 20
 ISR_NO_ERROR_CODE    vector
 %assign vector vector + 1
 %endrep
@@ -139,7 +140,7 @@ align 8
 global isr_stub_table
 isr_stub_table:
 %assign vector 0
-%rep 51
+%rep 52
     dq isr_stub_ %+ vector
 %assign vector vector + 1
 %endrep

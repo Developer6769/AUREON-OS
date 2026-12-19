@@ -49,8 +49,10 @@ its authors, and it should not be trusted with anything valuable.
   allocators run with interrupts off. A thread killed while it holds a
   mutex ends only when it lets go of it.
 
-There is one CPU. Interrupts off is the lock for the allocators; with SMP
-they would need spinlocks.
+The allocators are guarded by spinlocks, which hold with several CPUs
+(`make test-smp` allocates from four at once). The other CPUs get the boot
+CPU's CR0 and CR4 (write protection, SMEP, SMAP), its no-execute setting,
+and their own guarded kernel and IST stacks; they run no user code.
 
 ## Programs
 
