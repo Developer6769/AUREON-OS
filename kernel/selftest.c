@@ -9,6 +9,7 @@
 #include "kernel/selftest.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/spinlock.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/video/framebuffer.h"
 #include "kernel/cmdline.h"
@@ -207,6 +208,16 @@ static void trigger_mutex_not_owner(void)
     mutex_unlock(&never_locked);
 }
 
+/* A lock this CPU already holds would never come free: it must panic with
+ * the lock's name, not spin (the check is per CPU since APs start). */
+static void trigger_lock_twice(void)
+{
+    static struct spinlock lock = SPINLOCK_INIT("selftest: lock taken twice on one CPU");
+    const bool enabled = spin_lock_irqsave(&lock);
+    (void)spin_lock_irqsave(&lock);
+    spin_unlock_irqrestore(&lock, enabled);
+}
+
 static void trigger_heap_bad_free(void)
 {
     uint64_t on_stack[4] __attribute__((aligned(16))) = {0};
@@ -286,6 +297,7 @@ static const struct selftest_case cases[] = {
     {"irq-unhandled", trigger_unhandled_irq},
     {"fb-fault", trigger_framebuffer_fault},
     {"mutex-not-owner", trigger_mutex_not_owner},
+    {"lock-twice", trigger_lock_twice},
     {"smep", trigger_smep},
     {"smap", trigger_smap},
     {"stack-smash", trigger_stack_smash},

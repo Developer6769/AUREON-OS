@@ -387,7 +387,7 @@ $(FALLBACK_ISO): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
 SELFTEST_CASES := fault-de fault-ud fault-gp fault-pf fault-df pmm-double-free \
 	vmm-write-text vmm-exec-data kernel-stack-overflow ist-stack-overflow \
 	vmm-alloc-guard vmm-bad-free heap-double-free heap-bad-free heap-overflow \
-	irq-unhandled fb-fault mutex-not-owner smep smap stack-smash
+	irq-unhandled fb-fault mutex-not-owner lock-twice smep smap stack-smash
 SELFTEST_ISOS  := $(SELFTEST_CASES:%=$(SELFTEST_DIR)/%.iso)
 
 $(SELFTEST_DIR)/%.iso: $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)

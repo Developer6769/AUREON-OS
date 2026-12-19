@@ -171,6 +171,7 @@ SELFTEST_CASES: dict[str, list[str]] = {
         lit("[panic] KERNEL PANIC: mutex_unlock: not held by this thread"),
     ],
     "heap-bad-free": [lit("[panic] KERNEL PANIC: kfree: not a heap pointer")],
+    "lock-twice": [lit("[panic] KERNEL PANIC: selftest: lock taken twice on one CPU")],
     "stack-smash": [
         lit("[panic] KERNEL PANIC: stack smashing detected (stack protector canary overwritten)"),
     ],
