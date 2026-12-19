@@ -103,7 +103,9 @@ Known issues (ROADMAP.md, open findings):
   sched, process table, console, per-CPU data.
 - [x] F3 / P1.5 (network): `net` receiver thread; MSI (`pci_enable_msi`,
   vector 0x31) on the e1000e, 10 ms polling otherwise; `sched_wake`;
-  `netstat` counts interrupts. Left: AHCI interrupts, MSI-X (virtio).
+  `netstat` counts interrupts. AHCI: MSI on vector 0x32, a command's
+  thread sleeps until it (polled when interrupts are off); `disk` counts
+  them. Left: MSI-X (virtio).
 - [x] P2.5 memory: `mmap`/`munmap` (calls 34, 35) with demand paging in
   the page-fault handler and `user_range()`; 32 MiB resident cap; `memtest`
   stress program (mutation check: a munmap that frees nothing is caught).

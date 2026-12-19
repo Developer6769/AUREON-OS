@@ -30,6 +30,13 @@ bool ahci_disk(struct ahci_disk_info *info);
 
 /* Read or write `count` sectors from `lba` to or from `buffer`. False on a
  * device error, a timeout, or sectors past the end of the disk. */
+/* Let commands complete by the controller's MSI, so a waiting thread
+ * sleeps instead of spinning; logged. Without MSI they stay polled. */
+void ahci_use_interrupts(void);
+
+/* Interrupts the controller has raised since ahci_use_interrupts(). */
+uint64_t ahci_interrupt_count(void);
+
 bool ahci_read(uint64_t lba, uint32_t count, void *buffer);
 bool ahci_write(uint64_t lba, uint32_t count, const void *buffer);
 

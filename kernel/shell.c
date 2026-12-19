@@ -3228,6 +3228,8 @@ static void command_disk(size_t argc, char **argv)
     console_write(" sectors of 512 bytes, ");
     write_dec(info.sectors * AHCI_SECTOR_SIZE / 1024 / 1024);
     console_write(" MiB\n");
+    write_dec(ahci_interrupt_count());
+    console_write(" interrupts\n");
 }
 
 static const struct command commands[] = {

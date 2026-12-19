@@ -19,9 +19,10 @@
 #define IDT_VECTOR_COUNT          256
 #define IDT_EXCEPTION_COUNT       32
 #define IDT_IRQ_BASE              32 /* the first IRQ vector, PIC_MASTER_VECTOR */
-#define IDT_IRQ_COUNT             18 /* the 16 ISA IRQs, the LAPIC timer, the NIC */
+#define IDT_IRQ_COUNT             19 /* ISA IRQs, LAPIC timer, NIC, disk */
 #define IDT_IRQ_LAPIC_TIMER       16 /* vector 0x30, from this CPU's LAPIC */
 #define IDT_IRQ_NIC               17 /* vector 0x31, the network card's MSI */
+#define IDT_IRQ_DISK              18 /* vector 0x32, the AHCI controller's MSI */
 #define IDT_STUB_COUNT            (IDT_IRQ_BASE + IDT_IRQ_COUNT)
 #define IDT_SYSCALL_VECTOR        0x80
 #define IDT_LAPIC_SPURIOUS_VECTOR 0xff /* SPURIOUS_VECTOR in lapic.c */
