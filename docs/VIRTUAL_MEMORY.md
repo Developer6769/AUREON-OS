@@ -235,6 +235,29 @@ The figure was checked against the same boot's memory map: the 8
 bootloader-reclaimable regions sum to 42,356 KiB, minus page 0, which is
 never handed out.
 
+## Program memory from `mmap` (`kernel/process.c`)
+
+`mmap(length)` reserves up to 64 MiB of zeroed memory and returns its
+address: region `n` (0 to 15) always starts at `0x100000000000 + n * 64
+MiB`, so a region given back and asked for again reuses its page tables.
+Nothing is mapped then. A program's first touch of a page in one of its
+regions is a not-present page fault from ring 3; the fault handler asks
+`process_demand_page()`, which maps a zeroed page and returns to the
+instruction. A system call about to touch such a page (`user_range()` in
+`kernel/usercopy.c`) maps it the same way first, so the kernel itself never
+faults on program memory. A program has at most 32 MiB of these pages
+present (`PROCESS_RESIDENT_MAX`); past that, or with no free page left,
+the fault is not satisfied and the program ends with status 139, never the
+kernel.
+
+`munmap(address, length)` takes a whole region back (`length` as given to
+`mmap`): each present page is unmapped (`vmm_space_unmap_free()`, with
+`invlpg`) and freed. A program's exit frees whatever is left with the rest
+of its address space. `memtest` checks it all: 20 rounds of 8 MiB, every
+page zero at first and keeping what was written, a system call into an
+untouched page, the 16-region limit, and MemFree the same before and
+after; `memtest after` and `memtest limit` must fault.
+
 ## Verification
 
 At boot, `vmm_self_test()` checks that CR3 holds the kernel's PML4, that
@@ -271,7 +294,10 @@ overflow ran one page further (`rsp=0xffffe00000020000`) and
   2 MiB pages would need far fewer. Fine at this size, worth revisiting
   for large machines.
 - **Page tables are never freed.** Unmapping clears the entry but leaves
-  an empty table in place.
+  an empty table in place (a program's go with its address space).
+- **`mmap` is anonymous and whole-region only.** No files, no partial
+  `munmap`, no protections other than read/write and no-execute, no
+  copy-on-write (there is no `fork`).
 - **One address space, one CPU.** There is no TLB shootdown, because there
   are no other CPUs yet.
 - **Stacks still use fixed slots.** The kernel and IST stacks, and the

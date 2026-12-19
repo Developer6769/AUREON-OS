@@ -353,6 +353,25 @@ static void free_level(uint64_t table, unsigned int level, unsigned int entries)
     tables_used--;
 }
 
+bool vmm_space_unmap_free(uint64_t root, uint64_t virtual_address)
+{
+    if (virtual_address >= VMM_USER_END) {
+        return false;
+    }
+    const bool enabled = spin_lock_irqsave(&vmm_lock);
+    const struct page_table_context context = space_context(root);
+    uint64_t physical = 0;
+    const bool unmapped = page_table_unmap(&context, virtual_address, &physical) == PAGE_TABLE_OK;
+    if (unmapped) {
+        if ((cpu_read_cr3() & PTE_ADDRESS_MASK) == root) {
+            cpu_invlpg(virtual_address);
+        }
+        pmm_free_page(physical);
+    }
+    spin_unlock_irqrestore(&vmm_lock, enabled);
+    return unmapped;
+}
+
 void vmm_space_destroy(uint64_t root)
 {
     if (root == 0 || root == kernel_space.root) {

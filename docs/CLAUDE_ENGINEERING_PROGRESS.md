@@ -104,6 +104,11 @@ Known issues (ROADMAP.md, open findings):
 - [x] F3 / P1.5 (network): `net` receiver thread; MSI (`pci_enable_msi`,
   vector 0x31) on the e1000e, 10 ms polling otherwise; `sched_wake`;
   `netstat` counts interrupts. Left: AHCI interrupts, MSI-X (virtio).
+- [x] P2.5 memory: `mmap`/`munmap` (calls 34, 35) with demand paging in
+  the page-fault handler and `user_range()`; 32 MiB resident cap; `memtest`
+  stress program (mutation check: a munmap that frees nothing is caught).
+- [x] ASLR (partial): random stack top (16 bits of pages) and mmap base
+  (24 bits); `memtest aslr` compares two runs. Code stays fixed (no PIE).
 - [ ] P1.7 IOMMU.
 - [ ] P2: SMP, sockets for programs, mmap/demand paging/COW, block layer,
   ext2, NVMe, desktop in user space. P3: IPv6, TLS, USB, audio, users and

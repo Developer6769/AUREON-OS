@@ -583,6 +583,20 @@ static int64_t sys_remove(uint64_t path_address)
     return error == VFS_OK ? 0 : file_error(error);
 }
 
+static int64_t sys_mmap(uint64_t length)
+{
+    if (length == 0 || length > PROCESS_REGION_SPAN) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    const uint64_t address = process_mmap(length);
+    return address != 0 ? (int64_t)address : SYSCALL_ERROR_NO_MEMORY;
+}
+
+static int64_t sys_munmap(uint64_t address, uint64_t length)
+{
+    return process_munmap(address, length) ? 0 : SYSCALL_ERROR_ARGUMENTS;
+}
+
 static int64_t sys_mkdir(uint64_t path_address)
 {
     char path[PATH_MAX_LENGTH + 1];
@@ -887,6 +901,12 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_MKDIR:
         result = sys_mkdir(frame->rdi);
+        break;
+    case SYS_MMAP:
+        result = sys_mmap(frame->rdi);
+        break;
+    case SYS_MUNMAP:
+        result = sys_munmap(frame->rdi, frame->rsi);
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;

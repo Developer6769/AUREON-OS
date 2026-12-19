@@ -26,6 +26,7 @@ PROGRAM churn
 PROGRAM spawn
 PROGRAM copy
 PROGRAM env
+PROGRAM memtest
 PROGRAM top
 PROGRAM ps
 PROGRAM wc

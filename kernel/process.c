@@ -7,6 +7,7 @@
 #include "arch/x86_64/paging.h"
 #include "kernel/console.h"
 #include "kernel/pipe.h"
+#include "kernel/random.h"
 #include "kernel/sched.h"
 #include "kernel/shell.h"
 #include "lib/elf.h"
@@ -81,8 +82,8 @@ static bool load_segment(uint64_t space, const uint8_t *file, const struct elf_s
  */
 /* Copy `count` strings below `*at` in the top page, their addresses into
  * `pointers`. False if they pass PROCESS_ARGS_MAX. */
-static bool push_strings(uint8_t *top_page, uint64_t page_base, uint64_t *at, size_t count,
-                         char *const strings[], uint64_t *pointers)
+static bool push_strings(uint8_t *top_page, uint64_t page_base, uint64_t top, uint64_t *at,
+                         size_t count, char *const strings[], uint64_t *pointers)
 {
     for (size_t i = count; i > 0; i--) {
         const char *text = strings[i - 1];
@@ -90,7 +91,7 @@ static bool push_strings(uint8_t *top_page, uint64_t page_base, uint64_t *at, si
         while (text[length] != '\0') {
             length++;
         }
-        if (PROCESS_STACK_TOP - (*at - length - 1) > PROCESS_ARGS_MAX) {
+        if (top - (*at - length - 1) > PROCESS_ARGS_MAX) {
             return false;
         }
         *at -= length + 1;
@@ -100,12 +101,12 @@ static bool push_strings(uint8_t *top_page, uint64_t page_base, uint64_t *at, si
     return true;
 }
 
-static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], size_t envc,
-                            char *const envp[], uint64_t *argv_out)
+static uint64_t build_stack(uint64_t space, uint64_t top, size_t argc, char *const argv[],
+                            size_t envc, char *const envp[], uint64_t *argv_out)
 {
     uint8_t *top_page = NULL;
     for (unsigned int i = 0; i < PROCESS_STACK_PAGES; i++) {
-        const uint64_t page = PROCESS_STACK_TOP - (uint64_t)(i + 1) * PAGING_PAGE_SIZE;
+        const uint64_t page = top - (uint64_t)(i + 1) * PAGING_PAGE_SIZE;
         uint8_t *memory =
             (uint8_t *)(uintptr_t)vmm_space_map_new(space, page, PTE_WRITABLE | PTE_NO_EXECUTE);
         if (memory == NULL) {
@@ -116,15 +117,15 @@ static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], siz
         }
     }
     /* Everything fits in the top page (PROCESS_ARGS_MAX < 4096). */
-    const uint64_t page_base = PROCESS_STACK_TOP - PAGING_PAGE_SIZE;
-    uint64_t at = PROCESS_STACK_TOP;
+    const uint64_t page_base = top - PAGING_PAGE_SIZE;
+    uint64_t at = top;
     /* argv, its NULL, envp, its NULL: one array. */
     uint64_t pointers[PROCESS_ARGC_MAX + 1 + PROCESS_ENVC_MAX + 1];
     if (argc > PROCESS_ARGC_MAX || envc > PROCESS_ENVC_MAX) {
         return 0; /* process_spawn() refuses these first */
     }
-    if (!push_strings(top_page, page_base, &at, envc, envp, pointers + argc + 1) ||
-        !push_strings(top_page, page_base, &at, argc, argv, pointers)) {
+    if (!push_strings(top_page, page_base, top, &at, envc, envp, pointers + argc + 1) ||
+        !push_strings(top_page, page_base, top, &at, argc, argv, pointers)) {
         return 0;
     }
     pointers[argc] = 0;
@@ -132,7 +133,7 @@ static uint64_t build_stack(uint64_t space, size_t argc, char *const argv[], siz
     const size_t words = argc + 1 + envc + 1;
     at &= ~(uint64_t)15;
     at -= (words * 8 + 15) & ~(uint64_t)15;
-    if (PROCESS_STACK_TOP - at > PROCESS_ARGS_MAX) {
+    if (top - at > PROCESS_ARGS_MAX) {
         return 0;
     }
     copy(top_page + (at - page_base), (const uint8_t *)pointers, words * 8);
@@ -150,7 +151,10 @@ static struct process {
     uint64_t exit_order; /* to give up the oldest unwaited exit first */
     char cwd[PATH_MAX_LENGTH + 1];
     struct process_file files[PROCESS_FILES];
-    struct process_file std_in, std_out; /* not open: the console */
+    struct process_file std_in, std_out;    /* not open: the console */
+    uint64_t region_pages[PROCESS_REGIONS]; /* a region's length; 0: free */
+    uint64_t resident;                      /* pages present in them */
+    uint64_t mmap_base;                     /* region 0's address (ASLR) */
 } processes[PROCESS_MAX];
 static uint64_t exits_so_far;
 
@@ -279,6 +283,12 @@ const char *process_cwd(void)
     return p != NULL ? p->cwd : shell_cwd();
 }
 
+/* ASLR: a random whole number of pages, below 2^bits of them. */
+static uint64_t random_page_offset(unsigned int bits)
+{
+    return (random_u64() & ((1ull << bits) - 1)) * PAGING_PAGE_SIZE;
+}
+
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
                        char *const argv[], size_t envc, char *const envp[],
                        const struct process_file *in, const struct process_file *out,
@@ -308,7 +318,8 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
     if (ok) {
         start->entry = image.entry;
         start->argc = argc;
-        start->stack = build_stack(space, argc, argv, envc, envp, &start->argv);
+        start->stack = build_stack(space, PROCESS_STACK_TOP - random_page_offset(16), argc, argv,
+                                   envc, envp, &start->argv);
         if (start->stack == 0) {
             ok = false;
             *error = "arguments too long, or out of memory";
@@ -345,6 +356,11 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 if (out != NULL) {
                     process_file_copy(&p->std_out, out);
                 }
+                for (size_t r = 0; r < PROCESS_REGIONS; r++) {
+                    p->region_pages[r] = 0;
+                }
+                p->resident = 0;
+                p->mmap_base = PROCESS_MMAP_BASE + random_page_offset(24);
                 p->id = id;
                 p->parent = sched_current_id();
                 p->exited = false;
@@ -400,6 +416,77 @@ __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint
     console_write("; process ended\n");
     process_record_exit(sched_current_id(), PROCESS_STATUS_FAULT);
     sched_exit();
+}
+
+/* ---- Memory regions (mmap) ------------------------------------------------ */
+
+#define PAGE_SIZE 4096ull
+
+static uint64_t region_start(const struct process *p, size_t slot)
+{
+    return p->mmap_base + slot * PROCESS_REGION_SPAN;
+}
+
+uint64_t process_mmap(uint64_t length)
+{
+    struct process *p = find(sched_current_id());
+    if (p == NULL || length == 0 || length > PROCESS_REGION_SPAN) {
+        return 0;
+    }
+    for (size_t slot = 0; slot < PROCESS_REGIONS; slot++) {
+        if (p->region_pages[slot] == 0) {
+            p->region_pages[slot] = (length + PAGE_SIZE - 1) / PAGE_SIZE;
+            return region_start(p, slot);
+        }
+    }
+    return 0;
+}
+
+bool process_munmap(uint64_t address, uint64_t length)
+{
+    struct process *p = find(sched_current_id());
+    if (p == NULL || address < p->mmap_base ||
+        (address - p->mmap_base) % PROCESS_REGION_SPAN != 0) {
+        return false;
+    }
+    const uint64_t slot = (address - p->mmap_base) / PROCESS_REGION_SPAN;
+    if (slot >= PROCESS_REGIONS || p->region_pages[slot] == 0 ||
+        (length + PAGE_SIZE - 1) / PAGE_SIZE != p->region_pages[slot]) {
+        return false;
+    }
+    const uint64_t space = sched_current_space();
+    for (uint64_t i = 0; i < p->region_pages[slot]; i++) {
+        if (vmm_space_unmap_free(space, address + i * PAGE_SIZE)) {
+            p->resident--;
+        }
+    }
+    p->region_pages[slot] = 0;
+    return true;
+}
+
+bool process_demand_page(uint64_t address)
+{
+    struct process *p = find(sched_current_id());
+    if (p == NULL || address < p->mmap_base || address >= region_start(p, PROCESS_REGIONS) ||
+        p->resident >= PROCESS_RESIDENT_MAX) {
+        return false;
+    }
+    const uint64_t slot = (address - p->mmap_base) / PROCESS_REGION_SPAN;
+    const uint64_t page = address & ~(PAGE_SIZE - 1);
+    if (page >= region_start(p, slot) + p->region_pages[slot] * PAGE_SIZE) {
+        return false; /* past the region's end, or a free slot */
+    }
+    if (vmm_space_map_new(sched_current_space(), page, PTE_WRITABLE | PTE_NO_EXECUTE) == 0) {
+        return false; /* no memory left: the program faults */
+    }
+    p->resident++;
+    return true;
+}
+
+uint64_t process_resident_pages(void)
+{
+    const struct process *p = find(sched_current_id());
+    return p != NULL ? p->resident : 0;
 }
 
 struct process_file *process_file(int64_t fd)

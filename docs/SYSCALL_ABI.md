@@ -55,6 +55,8 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 31 | `read_in` | buffer, size | from standard input: a redirected file or pipe, or the keyboard (waits for a key, then takes the others waiting); bytes read, 0 at its end |
 | 32 | `remove` | path | removes a file or an empty directory; 0 |
 | 33 | `mkdir` | path | makes a directory; 0 |
+| 34 | `mmap` | length | reserves `length` bytes (up to 64 MiB, rounded up to pages) of zeroed, writable, non-executable memory, each page given on first touch; its address; -3 for a bad length, -9 if the program has 16 regions already |
+| 35 | `munmap` | address, length | gives back a whole region from `mmap` (the same length), freeing its pages; 0, or -3 if that is not one region |
 
 `spawn`: `argv` is a NULL-ended array of string pointers, `argv[0]`
 included, at most 31 strings; `envp` a NULL-ended array of `NAME=value`
@@ -99,6 +101,7 @@ one stopped with Ctrl+C with 130, one killed with 137.
 | -6 | not an open descriptor, or one opened the other way (`read` on a file opened to write, `read` on a directory, `readdir` on a file) |
 | -7 | `open`, `pipe`, `dup`: all 8 descriptors in use |
 | -8 | a write to a pipe that no one reads |
+| -9 | `mmap`: all 16 regions in use |
 | -101 | no such file or directory |
 | -102 | already exists |
 | -103 | not a directory |
@@ -107,7 +110,7 @@ one stopped with Ctrl+C with 130, one killed with 137.
 
 ## Not there yet
 
-`fork`/`exec`, signals beyond `kill`, `mmap` and sockets; see
+`fork`/`exec`, signals beyond `kill`, file-backed `mmap` and sockets; see
 [ROADMAP.md](ROADMAP.md). Open files are kept by path,
 so `dup`'s copy does not share its offset with the original, and a file
 renamed while open is no longer found.

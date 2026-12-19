@@ -6,6 +6,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
+#include "kernel/process.h"
 #include "kernel/sched.h"
 #include "mm/vmm.h"
 
@@ -48,8 +49,14 @@ bool user_range(uint64_t address, uint64_t length, bool write)
     const uint64_t last = (address + length - 1) & PAGE_MASK;
     for (uint64_t page = address & PAGE_MASK; page <= last; page += PAGING_PAGE_SIZE) {
         uint64_t physical, flags;
-        if (!vmm_space_translate(space, page, &physical, &flags) || (flags & PTE_USER) == 0 ||
-            (write && (flags & PTE_WRITABLE) == 0)) {
+        if (!vmm_space_translate(space, page, &physical, &flags)) {
+            /* A page reserved with mmap and not yet touched: give it now. */
+            if (!process_demand_page(page) ||
+                !vmm_space_translate(space, page, &physical, &flags)) {
+                return false;
+            }
+        }
+        if ((flags & PTE_USER) == 0 || (write && (flags & PTE_WRITABLE) == 0)) {
             return false;
         }
     }
