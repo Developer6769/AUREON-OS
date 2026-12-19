@@ -11,6 +11,7 @@
 #include "kernel/programs.h"
 #include "kernel/sched.h"
 #include "kernel/version.h"
+#include "lib/ext2.h"
 #include "lib/fat.h"
 #include "lib/format.h"
 #include "lib/path.h"
@@ -26,6 +27,9 @@ static struct ramfs memory_fs;
 static bool memory_ready;
 static struct fat_fs disk_fs;
 static bool disk_mounted;
+/* A disk without FAT that holds ext2 is mounted from it, read-only. */
+static struct ext2_fs disk_ext2;
+static bool disk_is_ext2;
 static struct mutex tree_mutex = MUTEX_INIT("vfs");
 
 /* ---- Taking turns -------------------------------------------------------- */
@@ -185,6 +189,29 @@ static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
     return ahci_read(lba, count, buffer);
 }
 
+static enum vfs_error from_ext2(enum ext2_result e)
+{
+    switch (e) {
+    case EXT2_OK:
+        return VFS_OK;
+    case EXT2_IO_ERROR:
+        return VFS_IO_ERROR;
+    case EXT2_NOT_EXT2:
+        return VFS_NOT_FAT;
+    case EXT2_UNSUPPORTED:
+        return VFS_READ_ONLY; /* a link or a device file */
+    case EXT2_NOT_FOUND:
+        return VFS_NOT_FOUND;
+    case EXT2_NOT_DIRECTORY:
+        return VFS_NOT_DIRECTORY;
+    case EXT2_IS_DIRECTORY:
+        return VFS_IS_DIRECTORY;
+    case EXT2_CORRUPT:
+        return VFS_DAMAGED;
+    }
+    return VFS_IO_ERROR;
+}
+
 static bool disk_write(void *context, uint64_t lba, uint32_t count, const void *buffer)
 {
     (void)context;
@@ -218,7 +245,9 @@ static void log_mount(void)
     format_dec_u64(number, sizeof number, free / 1024 / 1024);
     console_write(number);
     console_write(" MiB free\n");
-    if (disk_fs.mounted_dirty) {
+    if (disk_is_ext2) {
+        console_write("[fs] " VFS_DISK_PATH ": ext2 is mounted read-only\n");
+    } else if (disk_fs.mounted_dirty) {
         console_write("[fs] " VFS_DISK_PATH ": not cleanly unmounted (a change was cut short); "
                       "run checkfs -f\n");
     }
@@ -233,9 +262,14 @@ enum vfs_error vfs_mount_disk(void)
     lock();
     disk_mounted = false;
     const enum fat_result r = fat_mount(&disk_fs, &device);
-    disk_mounted = r == FAT_OK;
+    disk_is_ext2 = false;
+    if (r == FAT_NOT_FAT) {
+        const struct ext2_device ext2 = {NULL, disk_read, device.sectors};
+        disk_is_ext2 = ext2_mount(&disk_ext2, &ext2) == EXT2_OK;
+    }
+    disk_mounted = r == FAT_OK || disk_is_ext2;
     unlock(VFS_OK);
-    if (r != FAT_OK) {
+    if (!disk_mounted) {
         console_write("[fs] " VFS_DISK_PATH ": ");
         console_write(vfs_error_name(from_fat(r)));
         console_write(r == FAT_NOT_FAT ? " (type 'format disk' to make one)\n" : "\n");
@@ -261,6 +295,9 @@ enum vfs_error vfs_check_disk(bool fix, struct fat_check *report, fat_problem_fn
     lock();
     if (!disk_mounted) {
         return unlock(VFS_NO_DISK);
+    }
+    if (disk_is_ext2) {
+        return unlock(VFS_NOT_FAT);
     }
     void *memory = kmalloc(fat_check_memory(&disk_fs));
     if (memory == NULL) {
@@ -292,6 +329,9 @@ const char *vfs_disk_type(void)
     if (!disk_mounted) {
         return "";
     }
+    if (disk_is_ext2) {
+        return "ext2";
+    }
     return disk_fs.type == 12 ? "FAT12" : disk_fs.type == 16 ? "FAT16" : "FAT32";
 }
 
@@ -301,6 +341,16 @@ bool vfs_disk_usage(char label[12], uint64_t *total, uint64_t *free)
     if (!disk_mounted) {
         unlock(VFS_OK);
         return false;
+    }
+    if (disk_is_ext2) {
+        for (int i = 0; i < 11; i++) {
+            label[i] = disk_ext2.label[i];
+        }
+        label[11] = '\0';
+        *total = (uint64_t)disk_ext2.blocks_count * disk_ext2.block_size;
+        *free = (uint64_t)disk_ext2.free_blocks * disk_ext2.block_size;
+        unlock(VFS_OK);
+        return true;
     }
     uint32_t free_clusters = 0;
     fat_free_clusters(&disk_fs, &free_clusters);
@@ -372,6 +422,13 @@ enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat)
     }
     lock();
     const char *disk_path = on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        struct ext2_stat st;
+        const enum ext2_result r = ext2_stat(&disk_ext2, *disk_path ? disk_path : "/", &st);
+        stat->directory = st.directory;
+        stat->size = (size_t)st.size;
+        return unlock(from_ext2(r));
+    }
     if (disk_path != NULL) {
         struct fat_stat st;
         const enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
@@ -392,6 +449,12 @@ struct list_forward {
     vfs_list_fn callback;
     void *context;
 };
+
+static void forward_ext2(void *context, const char *name, bool directory, uint64_t size)
+{
+    const struct list_forward *f = context;
+    f->callback(f->context, name, directory, (size_t)size);
+}
 
 static void forward_fat(void *context, const char *name, bool directory, uint32_t size)
 {
@@ -428,6 +491,10 @@ enum vfs_error vfs_list(const char *path, vfs_list_fn callback, void *context)
     const char *disk_path = on_disk(path);
     if (disk_path != NULL) {
         struct list_forward f = {callback, context};
+        if (disk_is_ext2) {
+            return unlock(
+                from_ext2(ext2_list(&disk_ext2, *disk_path ? disk_path : "/", forward_ext2, &f)));
+        }
         return unlock(from_fat(fat_list(&disk_fs, disk_path, forward_fat, &f)));
     }
     enum ramfs_error e;
@@ -471,6 +538,32 @@ enum vfs_error vfs_read_all(const char *path, void **data, size_t *size)
     }
     lock();
     const char *disk_path = on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        struct ext2_stat st;
+        enum ext2_result r = ext2_stat(&disk_ext2, disk_path, &st);
+        if (r != EXT2_OK || st.directory) {
+            return unlock(r != EXT2_OK ? from_ext2(r) : VFS_IS_DIRECTORY);
+        }
+        if (st.size > VFS_READ_MAX) {
+            return unlock(VFS_TOO_BIG);
+        }
+        if (st.size == 0) {
+            return unlock(VFS_OK);
+        }
+        uint8_t *buffer = kmalloc((size_t)st.size);
+        if (buffer == NULL) {
+            return unlock(VFS_NO_MEMORY);
+        }
+        uint32_t done;
+        r = ext2_read(&disk_ext2, disk_path, 0, buffer, (uint32_t)st.size, &done);
+        if (r != EXT2_OK) {
+            kfree(buffer);
+            return unlock(from_ext2(r));
+        }
+        *data = buffer;
+        *size = done;
+        return unlock(VFS_OK);
+    }
     if (disk_path != NULL) {
         struct fat_stat st;
         enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
@@ -547,6 +640,13 @@ enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t 
     }
     lock();
     const char *disk_path = on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        uint32_t got;
+        const uint32_t n = size < 0x40000000u ? (uint32_t)size : 0x40000000u;
+        const enum ext2_result r = ext2_read(&disk_ext2, disk_path, offset, out, n, &got);
+        *done = got;
+        return unlock(from_ext2(r));
+    }
     if (disk_path != NULL) {
         struct fat_stat st;
         enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
@@ -599,6 +699,9 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
     }
     lock();
     const char *disk_path = on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        return unlock(VFS_READ_ONLY);
+    }
     if (disk_path != NULL) {
         if (size > 0xffffffffu) {
             return unlock(VFS_TOO_BIG);
@@ -655,6 +758,9 @@ enum vfs_error vfs_mkdir(const char *path)
     }
     lock();
     const char *disk_path = on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        return unlock(VFS_READ_ONLY);
+    }
     if (disk_path != NULL) {
         return unlock(from_fat(fat_mkdir(&disk_fs, disk_path)));
     }
@@ -679,6 +785,9 @@ enum vfs_error vfs_remove(const char *path, const char *cwd)
         return unlock(VFS_BUSY);
     }
     const char *disk_path = on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        return unlock(VFS_READ_ONLY);
+    }
     if (disk_path != NULL) {
         return unlock(from_fat(fat_remove(&disk_fs, disk_path)));
     }

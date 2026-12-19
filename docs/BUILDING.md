@@ -20,6 +20,7 @@ same environment is used by CI, so local and CI builds behave identically.
 ```bash
 sudo apt update
 sudo apt install -y build-essential clang lld nasm xorriso mtools \
+    e2fsprogs \
     qemu-system-x86 ovmf gdb git python3 clang-format clang-tools
 ```
 

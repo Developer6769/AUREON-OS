@@ -17,7 +17,7 @@ Test categories that do not exist yet are listed as planned.
 | QEMU boot on the fallbacks (`ioapic=off lapictimer=off`): type, `sleep 1`, `uptime`, power off | `make test-fallback` | Yes | Implemented |
 | Host-side unit tests (with AddressSanitizer and UBSan) | `make unit-test` | Yes | Implemented |
 | FAT interoperability with mtools, both ways | `make test-fat` | Yes | Implemented |
-| Regression tests | part of the above | Yes | Implemented: fixed bugs get a check where the fault can be produced (see [ROADMAP.md](ROADMAP.md); F7 has none): fault cases such as `stack-smash`, shell steps such as `fault pointers`, `fault files` and `fault dir &`, unit tests such as `test_fat` and `test_madt` |
+| Regression tests | part of the above | Yes | Implemented: fixed bugs get a check where the fault can be produced (see [ROADMAP.md](ROADMAP.md); F7 has none): fault cases such as `stack-smash`, shell steps such as `fault pointers`, `fault files` and `fault dir &`, unit tests such as `test_fat` and `test_madt`. `test_ext2` reads images `mke2fs` makes (e2fsprogs) and fuzzes 4000 damaged copies |
 
 ## Formatting
 

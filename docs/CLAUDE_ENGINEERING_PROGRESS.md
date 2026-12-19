@@ -115,6 +115,11 @@ Known issues (ROADMAP.md, open findings):
   `accept` (calls 36-38), errors -10/-11; read/write/close on them;
   sockets closed at exit with interrupts on. `fetch` HTTP client; boot
   test fetches a page, a 404, 200000 bytes through a pipe, a refusal.
+- [x] P1.5 (part) ext2, read-only: `lib/ext2.c`; `/disk` mounts it when
+  the disk holds no FAT (writes: read-only; checkfs: not FAT). test_ext2:
+  mke2fs images at 1 and 4 KiB blocks, indirect blocks, a hole, 4000
+  fuzzed images; a removed bounds check is caught. Tried in QEMU on a
+  mke2fs disk. Left: ext2 writes, block queue, NVMe.
 - [ ] P1.7 IOMMU.
 - [ ] P2: SMP, sockets for programs, mmap/demand paging/COW, block layer,
   ext2, NVMe, desktop in user space. P3: IPv6, TLS, USB, audio, users and

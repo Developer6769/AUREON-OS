@@ -38,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            make clang lld nasm xorriso qemu-system-x86 ovmf clang-format python3 mtools
+            make clang lld nasm xorriso qemu-system-x86 ovmf clang-format python3 mtools e2fsprogs
 
       - name: Show tool versions
         run: |
