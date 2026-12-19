@@ -43,6 +43,9 @@
 #define SYS_CHDIR    22 /* chdir(path): the program's own working directory */
 #define SYS_GETCWD   23 /* getcwd(buffer, size): its length */
 #define SYS_STAT     24 /* stat(path, out): out[0] size, out[1] 1 if a directory */
+#define SYS_DUP      25 /* dup(fd): a second descriptor for the same open file */
+#define SYS_READDIR  26 /* readdir(fd, buffer, size): next entry's name ("dir/"), 0 at the end */
+#define SYS_WRITE_AT 27 /* write_at(fd, data, size): at the offset seek set, over what is there */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)

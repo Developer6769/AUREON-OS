@@ -99,6 +99,53 @@ static int bad_files(void)
     wrong += agrees ? 0 : 1;
     wrong += expect_error("stat into the kernel", stat("hello", (struct file_stat *)KERNEL_ADDRESS),
                           ERR_BAD_ADDRESS);
+    /* dup: a second descriptor reads the same file from where it was. */
+    const long first = open("/bin/hello", OPEN_READ);
+    char a[4] = {0}, b[4] = {0}, c[4] = {0};
+    read(first, a, 2); /* "\x7fE" */
+    const long second = dup(first);
+    read(second, b, 2);           /* "LF": the copy goes on from where the first was */
+    const long more = read(first, c, 2); /* "LF" again: the first's offset is its own */
+    const int dupped = second > first && more == 2 && a[0] == 0x7f && b[0] == 'L' && b[1] == 'F' &&
+                       c[0] == 'L' && c[1] == 'F';
+    print(dupped ? "dup: a second descriptor, its own offset\n" : "dup: WRONG\n");
+    wrong += dupped ? 0 : 1;
+    close(second);
+    close(first);
+    wrong += expect_error("dup a closed descriptor", dup(6), ERR_BAD_FD);
+    /* readdir: /bin's entries one by one, hello among them, then 0. */
+    const long listing = open("/bin", OPEN_DIRECTORY);
+    long entries = 0, found = 0, got;
+    while ((got = readdir(listing, where, sizeof where)) > 0) {
+        entries++;
+        found += got == 5 && where[0] == 'h' && where[1] == 'e' && where[4] == 'o';
+    }
+    const int listed = listing >= 0 && got == 0 && entries > 1 && found == 1;
+    print(listed ? "readdir /bin: every entry once, hello among them\n" : "readdir: WRONG\n");
+    wrong += listed ? 0 : 1;
+    wrong += expect_error("read from a directory", read(listing, small, 1), ERR_BAD_FD);
+    close(listing);
+    const long again = open("/bin", OPEN_DIRECTORY);
+    wrong += expect_error("readdir into 1 byte", readdir(again, small, 1), ERR_ARGUMENTS);
+    close(again);
+    wrong += expect_error("open a file as a directory", open("/bin/hello", OPEN_DIRECTORY),
+                          ERR_NOT_DIR);
+    /* write_at: "abcdef", then "XY" at 2 and "Z" at 8 (past a 2-byte hole). */
+    const long w = open("/tmp/at", OPEN_WRITE);
+    write_fd(w, "abcdef", 6);
+    const long placed = seek(w, 2) == 2 && write_at(w, "XY", 2) == 2 && seek(w, 8) == 8 &&
+                        write_at(w, "Z", 1) == 1;
+    close(w);
+    char at[16] = {0};
+    const long size = read_file("/tmp/at", at, sizeof at);
+    const int written = placed && size == 9 && at[0] == 'a' && at[2] == 'X' && at[3] == 'Y' &&
+                        at[5] == 'f' && at[6] == 0 && at[7] == 0 && at[8] == 'Z';
+    print(written ? "write_at: over the middle, and past the end with zeros\n"
+                  : "write_at: WRONG\n");
+    wrong += written ? 0 : 1;
+    const long r = open("/tmp/at", OPEN_READ);
+    wrong += expect_error("write_at a file opened to read", write_at(r, "q", 1), ERR_BAD_FD);
+    close(r);
     print(wrong == 0 ? "fault: every file rule held\n" : "fault: a file rule was broken\n");
     return wrong == 0 ? 0 : 1;
 }

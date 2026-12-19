@@ -36,6 +36,9 @@
 #define SYS_CHDIR       22
 #define SYS_GETCWD      23
 #define SYS_STAT        24
+#define SYS_DUP         25
+#define SYS_READDIR     26
+#define SYS_WRITE_AT    27
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
@@ -193,6 +196,7 @@ static inline long wait_program(long id)
 #define OPEN_READ   0
 #define OPEN_WRITE  1 /* made if missing, emptied */
 #define OPEN_APPEND 2 /* made if missing, kept */
+#define OPEN_DIRECTORY 3 /* a directory, for readdir */
 
 static inline long open(const char *path, int mode)
 {
@@ -239,6 +243,26 @@ struct file_stat {
 static inline long stat(const char *path, struct file_stat *out)
 {
     return syscall3(SYS_STAT, (long)path, (long)out, 0);
+}
+
+/* Another descriptor for the same file; its read offset is its own. */
+static inline long dup(long fd)
+{
+    return syscall3(SYS_DUP, fd, 0, 0);
+}
+
+/* The next entry of a directory opened with OPEN_DIRECTORY: its name (with
+ * '/' after a directory's) and NUL; its length, 0 after the last. */
+static inline long readdir(long fd, char *buffer, size_t size)
+{
+    return syscall3(SYS_READDIR, fd, (long)buffer, (long)size);
+}
+
+/* Write at the offset seek set (opened to write or append), over what is
+ * there; the offset moves past it. */
+static inline long write_at(long fd, const void *data, size_t size)
+{
+    return syscall3(SYS_WRITE_AT, fd, (long)data, (long)size);
 }
 
 static inline const char *error_name(long error)

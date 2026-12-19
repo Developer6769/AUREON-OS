@@ -609,6 +609,38 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
     return unlock(from_ramfs(e));
 }
 
+enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data, size_t size)
+{
+    if (offset > VFS_WRITE_AT_MAX || size > VFS_WRITE_AT_MAX - offset) {
+        return VFS_TOO_BIG;
+    }
+    void *old;
+    size_t old_size;
+    enum vfs_error error = vfs_read_all(path, &old, &old_size);
+    if (error != VFS_OK) {
+        return error;
+    }
+    /* shortcut: the whole file is read and written again, O(file size) per
+     * write; give the file systems a write at an offset when files grow. */
+    const size_t end = (size_t)offset + size;
+    const size_t new_size = end > old_size ? end : old_size;
+    uint8_t *bytes = kzalloc(new_size == 0 ? 1 : new_size); /* a hole reads as zeros */
+    if (bytes == NULL) {
+        kfree(old);
+        return VFS_NO_MEMORY;
+    }
+    if (old_size > 0) {
+        memcpy(bytes, old, old_size);
+    }
+    kfree(old);
+    if (size > 0) {
+        memcpy(bytes + offset, data, size);
+    }
+    error = vfs_write(path, bytes, new_size, false);
+    kfree(bytes);
+    return error;
+}
+
 enum vfs_error vfs_mkdir(const char *path)
 {
     if (!memory_ready) {
