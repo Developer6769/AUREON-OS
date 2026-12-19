@@ -154,6 +154,11 @@ void interrupt_dispatch(struct interrupt_frame *frame)
         syscall_dispatch(frame);
         return;
     }
+    /* A program's first touch of a page it reserved with mmap. */
+    if (frame->vector == EXCEPTION_VECTOR_PAGE_FAULT && (frame->cs & 3) == 3 &&
+        (frame->error_code & 1) == 0 && process_demand_page(cpu_read_cr2())) {
+        return;
+    }
     if ((frame->cs & 3) == 3) {
         /* A user program's fault ends the program, not the kernel. */
         process_fault(frame->vector, frame->rip,

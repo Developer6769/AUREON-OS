@@ -26,6 +26,15 @@
 #define PROCESS_ENVC_MAX    32   /* environment strings, NAME=value */
 #define PROCESS_MAX         64   /* programs running, or ended and not yet waited for */
 #define PROCESS_FILES       8    /* open files per program */
+/* Memory from mmap: up to 16 regions a program, each in its own 64 MiB
+ * slot from a base a random number of pages (below 2^24) above
+ * PROCESS_MMAP_BASE, pages given on first touch; at most 32 MiB of them
+ * present at once. The stack's top is likewise a random number of pages
+ * (below 2^16) under PROCESS_STACK_TOP. */
+#define PROCESS_REGIONS      16
+#define PROCESS_MMAP_BASE    0x0000100000000000ull
+#define PROCESS_REGION_SPAN  (64ull << 20)
+#define PROCESS_RESIDENT_MAX 8192 /* pages */
 
 struct process_file;
 
@@ -119,6 +128,23 @@ int64_t process_file_new(void);
 
 /* Descriptor `fd`'s slot, open or not, or NULL if out of range. */
 struct process_file *process_file_slot(int64_t fd);
+
+/* Reserve `length` bytes (rounded up to pages, at most a region's span)
+ * of zeroed memory for the running program: its address, or 0. */
+uint64_t process_mmap(uint64_t length);
+
+/* Give back a whole region from process_mmap(): its pages are freed.
+ * False if [address, address + length) is not one region. */
+bool process_munmap(uint64_t address, uint64_t length);
+
+/* A not-present page of the running program at `address` was touched (or
+ * a system call is about to touch it): if it lies in one of its regions,
+ * give it a zeroed page and return true. Interrupts off, or from the
+ * program's own thread. */
+bool process_demand_page(uint64_t address);
+
+/* Pages present in the running program's regions. */
+uint64_t process_resident_pages(void);
 
 /* Called for an exception in ring 3: report it and end the process. */
 __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint64_t address);

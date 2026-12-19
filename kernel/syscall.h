@@ -52,6 +52,8 @@
 #define SYS_READ_IN  31 /* read_in(buffer, size): from standard input; 0 at its end */
 #define SYS_REMOVE   32 /* remove(path): a file, or an empty directory */
 #define SYS_MKDIR    33 /* mkdir(path) */
+#define SYS_MMAP     34 /* mmap(length): zeroed memory, its pages given on first touch */
+#define SYS_MUNMAP   35 /* munmap(address, length): give a whole mmap region back */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
@@ -61,6 +63,7 @@
 #define SYSCALL_ERROR_BAD_FD      (-6) /* not an open descriptor, or the wrong mode */
 #define SYSCALL_ERROR_NO_FD       (-7) /* open: all descriptors in use */
 #define SYSCALL_ERROR_BROKEN_PIPE (-8) /* write to a pipe that no one reads */
+#define SYSCALL_ERROR_NO_MEMORY   (-9) /* mmap: all 16 regions in use */
 #define SYSCALL_ERROR_FILE        (-100)
 
 /* Handle the system call in `frame`, called from interrupt_dispatch(). */

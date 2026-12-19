@@ -45,6 +45,8 @@
 #define SYS_READ_IN     31
 #define SYS_REMOVE      32
 #define SYS_MKDIR       33
+#define SYS_MMAP        34
+#define SYS_MUNMAP      35
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
@@ -56,6 +58,7 @@
 #define ERR_BAD_FD      (-6)
 #define ERR_NO_FD       (-7)
 #define ERR_BROKEN_PIPE (-8)
+#define ERR_NO_MEMORY   (-9)
 #define ERR_NOT_FOUND   (-101)
 #define ERR_EXISTS      (-102)
 #define ERR_NOT_DIR     (-103)
@@ -338,6 +341,19 @@ static inline long mkdir(const char *path)
     return syscall3(SYS_MKDIR, (long)path, 0, 0);
 }
 
+/* `length` bytes of zeroed memory (up to 64 MiB; 16 regions at once), its
+ * pages given on first touch: the address, or a negative error. */
+static inline long mmap(unsigned long length)
+{
+    return syscall3(SYS_MMAP, (long)length, 0, 0);
+}
+
+/* Give back a whole region from mmap, with the length given there. */
+static inline long munmap(void *address, unsigned long length)
+{
+    return syscall3(SYS_MUNMAP, (long)address, (long)length, 0);
+}
+
 /* ---- Strings and memory ------------------------------------------------- */
 
 static inline int strcmp(const char *a, const char *b)
@@ -433,6 +449,8 @@ static inline const char *error_name(long error)
         return "too many open files";
     case ERR_BROKEN_PIPE:
         return "broken pipe";
+    case ERR_NO_MEMORY:
+        return "out of memory regions";
     case ERR_NOT_CHILD:
         return "not a child";
     case ERR_BAD_ADDRESS:

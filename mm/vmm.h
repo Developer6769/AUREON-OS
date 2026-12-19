@@ -135,6 +135,10 @@ bool vmm_space_translate(uint64_t root, uint64_t virtual_address, uint64_t *phys
  * is the loaded one, the kernel's is loaded first. */
 void vmm_space_destroy(uint64_t root);
 
+/* Unmap a page of `root`'s user half and free it; false if none was
+ * mapped there. Its page table stays, for the space's lifetime. */
+bool vmm_space_unmap_free(uint64_t root, uint64_t virtual_address);
+
 /* Load address space `root` (0: the kernel's) into CR3, if not loaded. */
 void vmm_space_switch(uint64_t root);
 

@@ -90,8 +90,9 @@ Dependencies are in brackets.
 3. **SMP:** AP start-up, per-CPU run queues, IPIs, TLB shootdowns; a
    stress test. [P1.4, P1.6]
 4. **Sockets** for programs, then `httpd` and `wget` in user space. [P1.2]
-5. **Memory:** `mmap`/`munmap` for anonymous memory, demand paging, then
-   copy-on-write (with `fork`). [P1.1]
+5. **Memory:** `mmap`/`munmap` for anonymous memory with demand paging
+   (done: 16 regions of up to 64 MiB, 32 MiB present per program,
+   `memtest`); copy-on-write waits for `fork`. [P1.1]
 6. **Storage:** a block device interface with a request queue; ext2
    (read first), NVMe. A driver registry with PCI matching. [P1.5]
 7. **Desktop in user space:** a framebuffer mapping and input events by

@@ -1087,6 +1087,24 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("echo under init") + ("ret",), [
         lit(f"{SH_PROMPT}echo under init"), lit("under init")]),
     (keys_for("exit") + ("ret",), [lit(f"{SH_PROMPT}exit"), lit("init: sh exited with status 0")]),
+    # mmap: pages on first touch, freed by munmap (MemFree is as before);
+    # a region is gone after munmap, and 32 MiB is the most a program gets
+    # (the regions start at a random place above 0x100000000000).
+    (keys_for("memtest") + ("ret",), [
+        lit(f"{PROMPT}memtest"),
+        lit("memtest: 20 rounds of 8 MiB zeroed, kept and freed; no page lost; 16 regions")]),
+    (keys_for("memtest after") + ("ret",), [
+        lit(f"{PROMPT}memtest after"),
+        r"\[process\] memtest: page fault at rip=0x[0-9a-f]+, address 0x00001[0-9a-f]{11}; "
+        r"process ended"]),
+    (keys_for("memtest limit") + ("ret",), [
+        lit(f"{PROMPT}memtest limit"),
+        r"\[process\] memtest: page fault at rip=0x[0-9a-f]+, address 0x00001[0-9a-f]{11}; "
+        r"process ended"]),
+    # ASLR: each program's stack and mmap regions are somewhere else.
+    (keys_for("memtest aslr") + ("ret",), [
+        lit(f"{PROMPT}memtest aslr"),
+        lit("memtest: the stack and mmap addresses differ between runs")]),
     (keys_for("set") + ("ret",), [lit(f"{PROMPT}set"), r"PWD=/.*", lit("GREETING=hello there"),
                                   lit("N=21")]),
     (keys_for("unset GREETING") + ("ret",), [lit(f"{PROMPT}unset GREETING")]),

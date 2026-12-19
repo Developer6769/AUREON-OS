@@ -271,8 +271,8 @@ boot log:
   layout.
 - One CPU: no SMP.
 - The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 34 system calls (`spawn` with
-  an environment, `wait`, `kill`, pipes, standard input and output, open
+  the programs in `user/` run in user mode, with 36 system calls (`spawn` with
+  an environment, `wait`, `kill`, pipes, `mmap` with demand paging, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell
   in user space, `/bin/sh` (pipes, `<` `>` `>>`, `&`, `$?`, variables), is
   started by `/sbin/init` or typed as `sh`, with `echo`, `cat`, `ls`, `cp`,

@@ -60,7 +60,7 @@ the gaps named), **Missing**.
 | Scheduler and threads | `kernel/sched.c` | Implemented for one CPU: 16 threads, round robin, 50 ms slices, sleep, mutexes with owners, kill |
 | SMP | | Missing: one CPU; no spinlocks, per-CPU data or AP start-up |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
-| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 25 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; path-based file calls, `spawn`/`wait`, `open`/`read`/`write_fd`/`seek`/`close`, `chdir`/`getcwd`, `stat`; no `dup`, pipes or `mmap` |
+| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 36 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging; no `fork`, signals or sockets |
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; no permissions (FAT has none) |
@@ -87,7 +87,7 @@ scheduler, random source, keyboard, PCI, AHCI, network card, DHCP, VFS and
 
 Today the shell, the desktop, the text editor and every network service
 run in the kernel, as kernel threads. Only the programs in `user/` run in
-ring 3, through 34 system calls; among them a shell (`/bin/sh`, started by
+ring 3, through 36 system calls; among them a shell (`/bin/sh`, started by
 `/sbin/init`) with pipes and redirection, and the basic file utilities. What keeps the rest in the kernel:
 
 | To move to user space | Missing first |

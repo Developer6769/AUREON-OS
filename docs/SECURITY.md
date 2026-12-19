@@ -67,6 +67,14 @@ Each program runs in ring 3, in its own address space, with one thread:
   Non-executable segments are mapped NX.
 - **Stack:** 64 KiB, non-executable, with nothing mapped right below it.
   Arguments go at its top: at most 31 of them and 3072 bytes in all.
+- **Address randomization (ASLR):** each program's stack top is a random
+  number of pages (16 bits) below `0x7ffffffff000`, and its `mmap`
+  regions start a random number of pages (24 bits) above
+  `0x100000000000`, from `kernel/random.c`. `memtest aslr` checks that
+  two runs differ. The code and data are not moved: programs are linked
+  at a fixed address (not position-independent).
+- **Memory from `mmap`:** zeroed, writable and non-executable; at most
+  32 MiB present per program, so one program cannot take all memory.
 - **Faults:** a CPU exception in ring 3 ends the program with status 139
   and a line on the console; the kernel carries on.
 - **Ending:** Ctrl+C (status 130) and `kill` (status 137) end a program at
@@ -152,8 +160,9 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 
 - **No access control:** no users, no file permissions; any program can
   read and write any file through system calls, including the disk.
-- **No address randomization:** the kernel and programs load at fixed
-  addresses.
+- **Partial address randomization:** programs' stacks and `mmap`
+  regions are randomized, but the kernel and programs' code and data load
+  at fixed addresses.
 - **No encryption:** no TLS; HTTP, DNS and DHCP are in clear text and DHCP
   and ARP answers can be forged by a host on the same network.
 - **Randomness without RDRAND** is not cryptographic.
