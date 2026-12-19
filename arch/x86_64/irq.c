@@ -20,7 +20,7 @@
 
 _Static_assert(IDT_IRQ_BASE == PIC_MASTER_VECTOR, "the IRQ gates are where the PIC delivers");
 _Static_assert(IDT_IRQ_LAPIC_TIMER == PIC_IRQ_COUNT, "the ISA IRQs, then the LAPIC's");
-_Static_assert(IDT_IRQ_COUNT == 19, "the boot log in kernel/main.c counts 19 IRQ gates");
+_Static_assert(IDT_IRQ_COUNT == 20, "the boot log in kernel/main.c counts 20 IRQ gates");
 
 static irq_handler_fn handlers[IDT_IRQ_COUNT];
 

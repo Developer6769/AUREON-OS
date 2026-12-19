@@ -272,7 +272,10 @@ boot log:
   network card and the AHCI disk controller signal with MSI; other network
   cards (virtio-net: MSI-X only) are polled every 10 ms. The keyboard is
   PS/2 only, US layout.
-- One CPU: no SMP.
+- The other CPUs start (up to 16, through Limine) and answer IPIs and TLB
+  shootdowns; a boot self-test stresses the allocators from all of them at
+  once. They run no threads yet: the scheduler, the processes and the
+  console are the boot CPU's alone.
 - The shell, the desktop and the network services run in the kernel; only
   the programs in `user/` run in user mode, with 39 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
@@ -300,6 +303,7 @@ make run-gui  # the same, with a window: type there to use the shell
 make test     # boot in QEMU and verify the expected serial output
 make test-power   # boot, type shutdown or reboot, verify QEMU exits
 make test-fallback # boot on the PICs and the PIT, the fallbacks of the APICs
+make test-smp      # boot on four CPUs: start-up, stress, TLB shootdown
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 make test-virtio  # the network on a virtio-net card
 make test-install # install on a blank disk, then boot that disk alone

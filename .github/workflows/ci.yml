@@ -77,6 +77,9 @@ jobs:
       - name: Interrupts on the PICs and the PIT, the fallbacks
         run: make test-fallback
 
+      - name: Four CPUs in QEMU (start-up, stress, TLB shootdown)
+        run: make test-smp
+
       - name: Fault-injection tests in QEMU
         run: make test-faults
 

@@ -78,6 +78,7 @@ KERNEL_SRCS := \
 	kernel/console.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
+	arch/x86_64/smp.c \
 	arch/x86_64/idt.c \
 	arch/x86_64/pic.c \
 	arch/x86_64/irq.c \
@@ -148,6 +149,7 @@ KERNEL_ASM_SRCS := \
 	arch/x86_64/gdt_load.asm \
 	arch/x86_64/isr_stubs.asm \
 	arch/x86_64/context_switch.asm \
+	arch/x86_64/smp_entry.asm \
 	kernel/programs.asm
 
 KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o) $(KERNEL_ASM_SRCS:%.asm=$(OBJ_DIR)/%.asm.o)
@@ -299,7 +301,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-smp test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -449,6 +451,9 @@ test-power: $(ISO_IMAGE)
 test-fallback: $(FALLBACK_ISO)
 	$(BOOT_TEST) --case fallback --iso $(FALLBACK_ISO)
 
+test-smp: $(ISO_IMAGE)
+	$(BOOT_TEST) --case smp --iso $(ISO_IMAGE)
+
 test-faults: $(SELFTEST_ISOS)
 	@failed=""; \
 	for case in $(SELFTEST_CASES); do \
@@ -514,6 +519,7 @@ help:
 	@echo "  debug          boot in QEMU halted, waiting for GDB on :1234"
 	@echo "  test           boot in QEMU and verify the expected serial output"
 	@echo "  test-fallback  boot on the PICs and the PIT (ioapic=off lapictimer=off)"
+	@echo "  test-smp       boot on four CPUs: start-up, stress, TLB shootdown"
 	@echo "  test-faults    boot with each deliberate CPU fault; verify the reports"
 	@echo "  unit-test      build and run host-side unit tests"
 	@echo "  check-format   verify clang-format compliance"

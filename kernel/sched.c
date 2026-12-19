@@ -4,6 +4,7 @@
 #include "kernel/sched.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/smp.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
@@ -492,7 +493,8 @@ void sched_tick(void)
 
 void sched_irq_exit(void)
 {
-    if (initialized && need_switch && !in_schedule) {
+    /* Threads run on the boot CPU only: an AP's interrupt switches nothing. */
+    if (initialized && need_switch && !in_schedule && smp_cpu_index() == 0) {
         schedule();
     }
 }
