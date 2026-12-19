@@ -9,6 +9,7 @@
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
+#include "mm/kheap.h"
 #include "mm/vmm.h"
 
 #include <stdbool.h>
@@ -30,6 +31,9 @@ struct thread {
     unsigned int locks_held;         /* mutexes it holds */
     const struct mutex *waiting_for; /* while blocked */
     bool killed;                     /* the exit was asked by sched_kill() */
+    uint64_t kill_deadline;          /* killed kernel thread: forced to end after this tick */
+    void (*release)(void *);         /* frees what it owns if forced to end, or NULL */
+    void *release_argument;
 };
 
 void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
@@ -46,6 +50,7 @@ static bool initialized;
 static bool in_schedule; /* an interrupt while it waits must not re-enter it */
 
 static void schedule(void);
+static struct thread *find_any(uint32_t id);
 
 __attribute__((noreturn)) static void panic_mutex(const char *what, const struct mutex *m)
 {
@@ -72,11 +77,29 @@ void sched_init(const char *name)
     initialized = true;
 }
 
-/* Free the stacks of threads that exited (never the running one's). */
+/* End a killed kernel thread that did not end itself within the grace
+ * period: it holds no mutex, and its release hook frees what it owns. */
+static void force_end(struct thread *t)
+{
+    void (*release)(void *) = t->release;
+    t->release = NULL;
+    t->state = SCHED_DEAD;
+    if (release != NULL) {
+        release(t->release_argument);
+    }
+}
+
+/* Free the stacks of threads that exited (never the running one's), first
+ * forcing out killed kernel threads whose grace period is over. */
 static void reap(void)
 {
+    const uint64_t now = pit_ticks();
     for (size_t i = 1; i < SCHED_MAX_THREADS; i++) {
         struct thread *t = &threads[i];
+        if (t->killed && t->space == 0 && t->locks_held == 0 && t != current &&
+            (t->state == SCHED_READY || t->state == SCHED_SLEEPING) && now >= t->kill_deadline) {
+            force_end(t);
+        }
         if (t->state == SCHED_DEAD && t != current) {
             vmm_space_destroy(t->space);
             t->space = 0;
@@ -158,6 +181,20 @@ uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argu
     return sched_spawn_in(0, name, entry, argument);
 }
 
+uint32_t sched_spawn_owned(const char *name, void (*entry)(void *argument), void *argument,
+                           void (*release)(void *argument))
+{
+    const bool enabled = cpu_interrupts_save();
+    const uint32_t id = sched_spawn_in(0, name, entry, argument);
+    struct thread *t = id == 0 ? NULL : find_any(id);
+    if (t != NULL) {
+        t->release = release;
+        t->release_argument = argument;
+    }
+    cpu_interrupts_restore(enabled);
+    return id;
+}
+
 uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *argument),
                         void *argument)
 {
@@ -194,6 +231,9 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
     t->locks_held = 0;
     t->waiting_for = NULL;
     t->killed = false;
+    t->kill_deadline = 0;
+    t->release = NULL;
+    t->release_argument = NULL;
     size_t i = 0;
     for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
         t->name[i] = name[i];
@@ -231,6 +271,7 @@ __attribute__((noreturn)) void sched_exit(void)
     if (current->locks_held != 0) {
         panic("sched_exit: the thread holds a mutex");
     }
+    current->release = NULL; /* ended by itself: it freed what it owns */
     current->state = SCHED_DEAD;
     schedule();
     panic("sched_exit: a dead thread ran again");
@@ -241,6 +282,17 @@ static struct thread *find(uint32_t id)
     for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
         if (threads[i].state != SCHED_UNUSED && threads[i].state != SCHED_DEAD &&
             threads[i].id == id) {
+            return &threads[i];
+        }
+    }
+    return NULL;
+}
+
+/* Any thread with this id that has not been reaped. */
+static struct thread *find_any(uint32_t id)
+{
+    for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state != SCHED_UNUSED && threads[i].id == id) {
             return &threads[i];
         }
     }
@@ -262,16 +314,17 @@ bool sched_kill(uint32_t id)
     const bool enabled = cpu_interrupts_save();
     struct thread *t = find(id);
     const bool found = t != NULL && t != &threads[0] && t != current;
-    if (found && t->space == 0 && t->locks_held == 0) {
-        /* A kernel thread that is not running and holds no lock: nothing
-         * it has is something the others wait for. */
-        t->state = SCHED_DEAD;
-        reap();
-    } else if (found) {
+    if (found) {
+        if (!t->killed) { /* a second kill does not extend the grace period */
+            t->kill_deadline = pit_ticks() + SCHED_KILL_GRACE_TICKS;
+        }
         t->killed = true;
         /* A user program ends at its next return to user mode (see
-         * syscall_dispatch() and irq_dispatch()), a kernel thread when it
-         * lets go of its last mutex (mutex_unlock()). */
+         * syscall_dispatch() and irq_dispatch()). A kernel thread ends when
+         * it lets go of its last mutex (mutex_unlock()), or by itself once
+         * it sees sched_exit_requested(), freeing what it holds; one that
+         * does neither within the grace period is ended by reap(), and its
+         * release hook frees what it owns. */
         ask_to_end(t);
     }
     cpu_interrupts_restore(enabled);
@@ -507,6 +560,84 @@ static void kill_self_test(void)
     }
 }
 
+/* A thread that holds heap memory and frees it once asked to end. */
+static void polite_holder(void *argument)
+{
+    (void)argument;
+    void *block = kmalloc(4096);
+    if (block == NULL) {
+        return;
+    }
+    while (!sched_exit_requested()) {
+        sched_sleep(1);
+    }
+    kfree(block);
+}
+
+/* A thread that never looks: only the forced end stops it. */
+static void stubborn_holder(void *argument)
+{
+    (void)argument;
+    for (;;) {
+        sched_sleep(1);
+    }
+}
+
+static unsigned int releases;
+
+static void count_release(void *argument)
+{
+    releases++;
+    kfree(argument);
+}
+
+static bool wait_ended(uint32_t id, uint64_t ticks)
+{
+    const uint64_t deadline = pit_ticks() + ticks;
+    while (sched_alive(id) && pit_ticks() < deadline) {
+        sched_sleep(1);
+    }
+    return !sched_alive(id);
+}
+
+/* Killing a kernel thread that holds heap memory frees it: by itself when
+ * it looks, by its release hook when it does not; never both. */
+static void kill_frees_test(void)
+{
+    const size_t before = kheap_stats().allocation_count;
+    const uint32_t polite = sched_spawn_owned("test-polite", polite_holder, NULL, count_release);
+    if (polite == 0) {
+        panic("sched self-test: cannot start the polite holder");
+    }
+    sched_sleep(3);
+    if (!sched_kill(polite) || !wait_ended(polite, SCHED_KILL_GRACE_TICKS / 2)) {
+        panic("sched self-test: a killed thread that looks did not end by itself");
+    }
+    void *owned = kmalloc(64);
+    const uint32_t stubborn =
+        owned == NULL ? 0
+                      : sched_spawn_owned("test-stubborn", stubborn_holder, owned, count_release);
+    if (stubborn == 0) {
+        panic("sched self-test: cannot start the stubborn holder");
+    }
+    sched_sleep(3);
+    if (!sched_kill(stubborn) || !sched_kill(stubborn) || !sched_alive(stubborn)) {
+        panic("sched self-test: a killed thread was ended before its grace period");
+    }
+    if (!wait_ended(stubborn, SCHED_KILL_GRACE_TICKS * 2)) {
+        panic("sched self-test: a killed thread was not ended after its grace period");
+    }
+    const bool enabled = cpu_interrupts_save();
+    reap();
+    cpu_interrupts_restore(enabled);
+    if (releases != 1) {
+        panic("sched self-test: the release hook ran the wrong number of times");
+    }
+    if (kheap_stats().allocation_count != before) {
+        panic("sched self-test: a killed thread's heap memory was not freed");
+    }
+}
+
 void sched_self_test(void)
 {
     const uint64_t switches_before = switches;
@@ -523,6 +654,7 @@ void sched_self_test(void)
         panic("sched self-test: threads did not run to the end");
     }
     kill_self_test();
+    kill_frees_test();
     const bool enabled = cpu_interrupts_save();
     reap();
     cpu_interrupts_restore(enabled);
@@ -530,5 +662,6 @@ void sched_self_test(void)
     format_dec_u64(number, sizeof number, switches - switches_before);
     console_write("[sched] self-test: 2 threads ran, slept, were preempted and exited; ");
     console_write(number);
-    console_write(" switches; a thread killed holding a mutex ended when it let go\n");
+    console_write(" switches; a thread killed holding a mutex ended when it let go; killed "
+                  "threads freed their heap memory\n");
 }
