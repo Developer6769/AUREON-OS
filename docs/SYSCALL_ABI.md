@@ -38,14 +38,17 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 14 | `screen_size` | | `columns << 16 \| rows` |
 | 15 | `spawn` | path, argv | starts the program file as a child; its id |
 | 16 | `wait` | id | waits for a child to end; its exit status, 0 to 255 |
-| 17 | `open` | path, mode | a descriptor: mode 0 read, 1 write (made if missing, emptied), 2 append (made if missing) |
+| 17 | `open` | path, mode | a descriptor: mode 0 read, 1 write (made if missing, emptied), 2 append (made if missing), 3 a directory (for `readdir`) |
 | 18 | `close` | fd | 0 |
 | 19 | `read` | fd, buffer, size | bytes read from where the last read ended; 0 at the end |
 | 20 | `write_fd` | fd, data, size | adds to the file's end; `size` |
-| 21 | `seek` | fd, offset | sets where the next read starts; `offset` |
+| 21 | `seek` | fd, offset | sets where the next `read` or `write_at` starts; `offset` |
 | 22 | `chdir` | path | makes a directory the program's working directory; 0 |
 | 23 | `getcwd` | buffer, size | the working directory and its NUL; its length |
 | 24 | `stat` | path, out | two 64-bit words into `out`: the size, and 1 for a directory (0 for a file); 0 |
+| 25 | `dup` | fd | a second descriptor (the lowest free) for the same file, with the same mode and offset; the offsets move apart from there |
+| 26 | `readdir` | fd, buffer, size | a directory's next entry: its name (`dir/` for a directory) and NUL; its length, 0 after the last; -3 if it does not fit (the entry is kept) |
+| 27 | `write_at` | fd, data, size | writes at the descriptor's offset over what is there, growing the file (a gap reads as zeros, up to 16 MiB); the offset moves past it; `size` |
 
 `spawn`: `argv` is a NULL-ended array of string pointers, `argv[0]`
 included, at most 31 strings and 3072 bytes in all. The child gets its own
@@ -71,7 +74,7 @@ one stopped with Ctrl+C with 130, one killed with 137.
 | -3 | `spawn`: no `argv[0]`, or too many or too long arguments; `open`: a bad mode; `getcwd`: the buffer too small |
 | -4 | `spawn`: not an ELF file, or no memory or program slot |
 | -5 | `wait`: not a child of the caller, or already waited for |
-| -6 | not an open descriptor, or one opened the other way (`read` on a file opened to write) |
+| -6 | not an open descriptor, or one opened the other way (`read` on a file opened to write, `read` on a directory, `readdir` on a file) |
 | -7 | `open`: all 8 descriptors in use |
 | -101 | no such file or directory |
 | -102 | already exists |
@@ -81,6 +84,8 @@ one stopped with Ctrl+C with 130, one killed with 137.
 
 ## Not there yet
 
-`dup`, pipes, writing at an offset, descriptors for the console,
-`mmap`, sockets and environment variables; see [ROADMAP.md](ROADMAP.md).
+Pipes, descriptors for the console, `mmap`, sockets and environment
+variables; see [ROADMAP.md](ROADMAP.md). Open files are kept by path,
+so `dup`'s copy does not share its offset with the original, and a file
+renamed while open is no longer found.
 

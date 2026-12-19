@@ -68,11 +68,11 @@ bool process_is_child(uint32_t id);
 
 /* An open file: by path, not by inode (the VFS has none), so a file
  * renamed or removed while open is no longer found. */
-enum process_file_mode { PROCESS_FILE_READ, PROCESS_FILE_WRITE };
+enum process_file_mode { PROCESS_FILE_READ, PROCESS_FILE_WRITE, PROCESS_FILE_DIRECTORY };
 struct process_file {
     bool open;
     enum process_file_mode mode;
-    uint64_t offset; /* where the next read starts */
+    uint64_t offset; /* where the next read starts; a directory's next entry */
     char path[PATH_MAX_LENGTH + 1];
 };
 

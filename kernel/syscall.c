@@ -273,9 +273,10 @@ static int64_t sys_wait(uint64_t id)
     return process_exit_status((uint32_t)id, &status) ? status & 0xff : SYSCALL_ERROR_NOT_CHILD;
 }
 
-#define OPEN_READ   0
-#define OPEN_WRITE  1 /* made if missing, emptied */
-#define OPEN_APPEND 2 /* made if missing, kept */
+#define OPEN_READ      0
+#define OPEN_WRITE     1 /* made if missing, emptied */
+#define OPEN_APPEND    2 /* made if missing, kept */
+#define OPEN_DIRECTORY 3 /* a directory, for readdir */
 
 static int64_t sys_open(uint64_t path_address, uint64_t mode)
 {
@@ -283,7 +284,7 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
     if (!user_path(path_address, path)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    if (mode > OPEN_APPEND) {
+    if (mode > OPEN_DIRECTORY) {
         return SYSCALL_ERROR_ARGUMENTS;
     }
     const int64_t fd = process_file_new();
@@ -292,6 +293,17 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
     }
     struct vfs_stat st;
     enum vfs_error error = vfs_stat(path, &st);
+    if (mode == OPEN_DIRECTORY) {
+        if (error != VFS_OK || !st.directory) {
+            return file_error(error != VFS_OK ? error : VFS_NOT_DIRECTORY);
+        }
+        struct process_file *dir = process_file_slot(fd);
+        dir->mode = PROCESS_FILE_DIRECTORY;
+        dir->offset = 0;
+        memcpy(dir->path, path, sizeof dir->path);
+        dir->open = true;
+        return fd;
+    }
     if (error == VFS_OK && st.directory) {
         return file_error(VFS_IS_DIRECTORY);
     }
@@ -350,14 +362,119 @@ static int64_t sys_write_fd(uint64_t fd, uint64_t data, uint64_t size)
     return write_from_user(file->path, data, size, true);
 }
 
+/* At the descriptor's offset (see seek), over what is there; the offset
+ * moves past what was written. */
+static int64_t sys_write_at(uint64_t fd, uint64_t data, uint64_t size)
+{
+    struct process_file *file = process_file((int64_t)fd);
+    if (file == NULL || file->mode != PROCESS_FILE_WRITE) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    if (!user_range(data, size, false)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (size > VFS_WRITE_AT_MAX) {
+        return file_error(VFS_TOO_BIG);
+    }
+    void *copy = kmalloc(size == 0 ? 1 : (size_t)size);
+    if (copy == NULL) {
+        return file_error(VFS_NO_MEMORY);
+    }
+    if (!copy_from_user(copy, data, (size_t)size)) {
+        kfree(copy);
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const enum vfs_error error = vfs_write_at(file->path, file->offset, copy, (size_t)size);
+    kfree(copy);
+    if (error != VFS_OK) {
+        return file_error(error);
+    }
+    file->offset += size;
+    return (int64_t)size;
+}
+
 static int64_t sys_seek(uint64_t fd, uint64_t offset)
 {
     struct process_file *file = process_file((int64_t)fd);
-    if (file == NULL || file->mode != PROCESS_FILE_READ || offset > INT64_MAX) {
+    if (file == NULL || file->mode == PROCESS_FILE_DIRECTORY || offset > INT64_MAX) {
         return SYSCALL_ERROR_BAD_FD;
     }
     file->offset = offset;
     return (int64_t)offset;
+}
+
+/* A copy of open file `fd` in the lowest free descriptor. Files are kept
+ * by path, so the copy's read offset is its own from here on. */
+static int64_t sys_dup(uint64_t fd)
+{
+    const struct process_file *file = process_file((int64_t)fd);
+    if (file == NULL) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    const int64_t copy = process_file_new();
+    if (copy < 0) {
+        return SYSCALL_ERROR_NO_FD;
+    }
+    *process_file_slot(copy) = *file;
+    return copy;
+}
+
+struct nth_entry {
+    uint64_t wanted, seen;
+    bool found, directory;
+    char name[PATH_MAX_LENGTH + 2]; /* and a '/' */
+};
+
+static void find_nth(void *context, const char *name, bool directory, uint64_t size)
+{
+    (void)size;
+    struct nth_entry *e = context;
+    if (e->seen++ != e->wanted) {
+        return;
+    }
+    size_t n = 0;
+    for (; name[n] != '\0' && n < PATH_MAX_LENGTH; n++) {
+        e->name[n] = name[n];
+    }
+    if (directory) {
+        e->name[n++] = '/';
+    }
+    e->name[n] = '\0';
+    e->found = true;
+}
+
+/* The directory's next entry into `buffer`: its name with its NUL, and a
+ * '/' after a directory's. Its length; 0 after the last; -3 (and the entry
+ * kept for the next call) if it does not fit. */
+static int64_t sys_readdir(uint64_t fd, uint64_t buffer, uint64_t size)
+{
+    struct process_file *dir = process_file((int64_t)fd);
+    if (dir == NULL || dir->mode != PROCESS_FILE_DIRECTORY) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    struct nth_entry *e = kzalloc(sizeof *e);
+    if (e == NULL) {
+        return file_error(VFS_NO_MEMORY);
+    }
+    e->wanted = dir->offset;
+    const enum vfs_error error = vfs_list(dir->path, find_nth, e);
+    int64_t result = 0;
+    if (error != VFS_OK) {
+        result = file_error(error);
+    } else if (e->found) {
+        const size_t length = strlen(e->name);
+        if (size < length + 1) {
+            result = SYSCALL_ERROR_ARGUMENTS;
+        } else if (!user_range(buffer, length + 1, true) ||
+                   !copy_to_user(buffer, e->name, length + 1)) {
+            result = SYSCALL_ERROR_BAD_ADDRESS;
+        } else {
+            dir->offset++;
+            result = (int64_t)length;
+        }
+    }
+    kfree(e);
+    return result;
 }
 
 static int64_t sys_chdir(uint64_t path_address)
@@ -502,6 +619,15 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_STAT:
         result = sys_stat(frame->rdi, frame->rsi);
+        break;
+    case SYS_DUP:
+        result = sys_dup(frame->rdi);
+        break;
+    case SYS_READDIR:
+        result = sys_readdir(frame->rdi, frame->rsi, frame->rdx);
+        break;
+    case SYS_WRITE_AT:
+        result = sys_write_at(frame->rdi, frame->rsi, frame->rdx);
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;

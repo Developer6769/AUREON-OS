@@ -93,6 +93,12 @@ enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t 
 /* Replace a file's contents, or add to its end; made if missing. */
 enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append);
 
+/* Write `size` bytes at `offset`, over what is there, growing the file (a
+ * gap before `offset` reads as zeros). The file must exist. VFS_TOO_BIG if
+ * the end would pass VFS_WRITE_AT_MAX. */
+#define VFS_WRITE_AT_MAX (16u << 20)
+enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data, size_t size);
+
 enum vfs_error vfs_mkdir(const char *path);
 
 /* Remove a file or an empty directory; not `cwd` or a directory above it. */
