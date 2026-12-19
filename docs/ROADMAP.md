@@ -95,8 +95,10 @@ Dependencies are in brackets.
 5. **Memory:** `mmap`/`munmap` for anonymous memory with demand paging
    (done: 16 regions of up to 64 MiB, 32 MiB present per program,
    `memtest`); copy-on-write waits for `fork`. [P1.1]
-6. **Storage:** a block device interface with a request queue; ext2
-   (read first), NVMe. A driver registry with PCI matching. [P1.5]
+6. **Storage:** ext2 read-only is done (`lib/ext2.c`: a disk without FAT
+   that holds ext2 mounts at `/disk`, read-only; fuzzed in `test_ext2`).
+   Left: ext2 writes, a block device interface with a request queue,
+   NVMe, a driver registry with PCI matching. [P1.5]
 7. **Desktop in user space:** a framebuffer mapping and input events by
    system call; a window manager process. [P1.2, 2.1]
 

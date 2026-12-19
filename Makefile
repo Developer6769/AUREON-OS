@@ -116,6 +116,7 @@ KERNEL_SRCS := \
 	lib/line_style.c \
 	lib/format.c \
 	lib/elf.c \
+	lib/ext2.c \
 	lib/fat.c \
 	lib/path.c \
 	lib/net.c \
@@ -201,6 +202,7 @@ UNIT_TEST_LINK_test_aml := lib/aml.c
 UNIT_TEST_LINK_test_madt := lib/madt.c
 UNIT_TEST_LINK_test_byte_queue := lib/byte_queue.c
 UNIT_TEST_LINK_test_spinlock :=
+UNIT_TEST_LINK_test_ext2 := lib/ext2.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
@@ -469,6 +471,11 @@ $(HOST_OBJ_DIR)/%.o: %.c
 $(BUILD_DIR)/unit/%: $(HOST_OBJ_DIR)/tests/unit/%.o $$(call host_objs,$$(UNIT_TEST_LINK_$$*))
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(HOST_TEST_CFLAGS) $^ -o $@
+
+# test_ext2 reads images mke2fs makes (e2fsprogs).
+$(BUILD_DIR)/unit/test_ext2: | $(BUILD_DIR)/unit/ext2-1k.img
+$(BUILD_DIR)/unit/ext2-1k.img: tests/unit/make_ext2_images.sh
+	sh $< $(BUILD_DIR)/unit
 
 unit-test: $(UNIT_TEST_BINS)
 	@set -e; for test in $(UNIT_TEST_BINS); do ./$$test; done
