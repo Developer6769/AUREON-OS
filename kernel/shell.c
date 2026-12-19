@@ -2038,6 +2038,9 @@ static void command_unset(size_t argc, char **argv)
  * serial port (whose other input is dropped meanwhile). */
 static bool interrupted(void)
 {
+    if (sched_current_id() != 0) {
+        return sched_exit_requested(); /* a background job: only kill stops it */
+    }
     bool interrupt = keyboard_take_interrupt();
     char byte;
     while (uart16550_read(&byte)) {
@@ -2068,9 +2071,6 @@ static void command_run(size_t argc, char **argv)
     }
     void *data;
     size_t size;
-    if (sched_current_id() != 0) {
-        return sched_exit_requested(); /* a background job: only kill stops it */
-    }
     const enum vfs_error error = vfs_read_all(path, &data, &size);
     if (error != VFS_OK) {
         fs_error(argv[0], argv[1], error);
@@ -3352,6 +3352,12 @@ static void run_job(void *argument)
     kfree(job);
 }
 
+/* A job ended by force: free its arguments in its place. */
+static void release_job(void *argument)
+{
+    kfree(argument);
+}
+
 static void start_job(const struct command *command, size_t argc, char **argv)
 {
     struct job *job = kmalloc(sizeof *job);
@@ -3382,12 +3388,6 @@ static void start_job(const struct command *command, size_t argc, char **argv)
     format_dec_u64(number, sizeof number, id);
     console_write("[");
     console_write(number);
-/* A job ended by force: free its arguments in its place. */
-static void release_job(void *argument)
-{
-    kfree(argument);
-}
-
     console_write("] ");
     console_write(command->name);
     console_write(" started in the background\n");
