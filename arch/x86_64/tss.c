@@ -5,6 +5,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/gdt.h"
+#include "arch/x86_64/smp.h"
 #include "kernel/panic.h"
 
 #include <stddef.h>
@@ -59,6 +60,22 @@ void tss_init(void)
 
     gdt_install_tss((uint64_t)(uintptr_t)&tss, (uint32_t)(sizeof tss - 1));
     cpu_load_task_register(GDT_TSS_SELECTOR);
+}
+
+/* The other CPUs' TSSs (index 0 unused: the boot CPU has `tss`). */
+static struct tss cpu_tss[SMP_CPU_MAX] __attribute__((aligned(16)));
+
+void tss_init_cpu(unsigned int cpu, uint64_t kernel_stack_top,
+                  const uint64_t ist_tops[TSS_IST_STACK_COUNT])
+{
+    struct tss *t = &cpu_tss[cpu];
+    t->rsp[0] = kernel_stack_top;
+    for (unsigned int slot = 1; slot <= TSS_IST_STACK_COUNT; slot++) {
+        t->ist[slot - 1] = ist_tops[slot - 1];
+    }
+    t->iomap_base = (uint16_t)sizeof *t;
+    cpu_load_task_register(
+        gdt_install_cpu_tss(cpu, (uint64_t)(uintptr_t)t, (uint32_t)(sizeof *t - 1)));
 }
 
 void tss_set_ist_stack(unsigned int slot, uint64_t stack_top)

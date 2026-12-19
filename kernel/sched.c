@@ -4,6 +4,8 @@
 #include "kernel/sched.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/smp.h"
+#include "arch/x86_64/spinlock.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
@@ -49,8 +51,16 @@ static uint64_t switches;
 static bool initialized;
 static bool in_schedule; /* an interrupt while it waits must not re-enter it */
 
+/*
+ * Guards everything above. Held across context_switch(): the thread that
+ * takes it to switch away is not the one that lets go of it, which is the
+ * thread switched to (when it returns from its own schedule(), or in
+ * sched_thread_start() the first time). Order: before the process table's
+ * lock is never taken inside it; inside it, the heap, vmm and pmm locks.
+ */
+static struct spinlock sched_lock = SPINLOCK_INIT("sched: lock taken twice on one CPU");
+
 static void schedule(void);
-static struct thread *find_any(uint32_t id);
 
 __attribute__((noreturn)) static void panic_mutex(const char *what, const struct mutex *m)
 {
@@ -136,18 +146,21 @@ static struct thread *pick_next(void)
 }
 
 /*
- * Switch to the next ready thread; with interrupts disabled. If none is
- * ready (the current one sleeps), wait for an interrupt and look again: a
- * sleeper's tick, or a key that makes something runnable. Thread 0 never
- * exits, so this is only reached while it lives.
+ * Switch to the next ready thread; with sched_lock held (so interrupts
+ * off). If none is ready (the current one sleeps), let go of the lock,
+ * wait for an interrupt and look again: a sleeper's tick, or a key that
+ * makes something runnable. Thread 0 never exits, so this is only reached
+ * while it lives.
  */
 static void schedule(void)
 {
     in_schedule = true;
     struct thread *next = pick_next();
     while (next == NULL) {
+        spin_unlock_irqs_off(&sched_lock); /* the interrupt's handler may need it */
         cpu_enable_interrupts_and_wait();
         cpu_disable_interrupts();
+        spin_lock_irqs_off(&sched_lock);
         next = pick_next();
     }
     in_schedule = false;
@@ -171,6 +184,7 @@ static void schedule(void)
 
 __attribute__((noreturn)) void sched_thread_start(void (*entry)(void *), void *argument)
 {
+    spin_unlock_irqs_off(&sched_lock); /* taken by the thread that switched here */
     cpu_enable_interrupts();
     entry(argument);
     sched_exit();
@@ -181,24 +195,37 @@ uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argu
     return sched_spawn_in(0, name, entry, argument);
 }
 
+static struct thread *spawn_locked(uint64_t space, const char *name, void (*entry)(void *argument),
+                                   void *argument);
+
 uint32_t sched_spawn_owned(const char *name, void (*entry)(void *argument), void *argument,
                            void (*release)(void *argument))
 {
-    const bool enabled = cpu_interrupts_save();
-    const uint32_t id = sched_spawn_in(0, name, entry, argument);
-    struct thread *t = id == 0 ? NULL : find_any(id);
+    const bool enabled = spin_lock_irqsave(&sched_lock);
+    struct thread *t = spawn_locked(0, name, entry, argument);
     if (t != NULL) {
         t->release = release;
         t->release_argument = argument;
     }
-    cpu_interrupts_restore(enabled);
+    const uint32_t id = t != NULL ? t->id : 0;
+    spin_unlock_irqrestore(&sched_lock, enabled);
     return id;
 }
 
 uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *argument),
                         void *argument)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
+    const struct thread *t = spawn_locked(space, name, entry, argument);
+    const uint32_t id = t != NULL ? t->id : 0;
+    spin_unlock_irqrestore(&sched_lock, enabled);
+    return id;
+}
+
+/* A new ready thread, or NULL (no free slot, or no memory for a stack). */
+static struct thread *spawn_locked(uint64_t space, const char *name, void (*entry)(void *argument),
+                                   void *argument)
+{
     reap();
     struct thread *t = NULL;
     for (size_t i = 1; i < SCHED_MAX_THREADS && t == NULL; i++) {
@@ -208,8 +235,7 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
     }
     const uint64_t stack = t == NULL ? 0 : vmm_alloc_pages(STACK_PAGES);
     if (stack == 0) {
-        cpu_interrupts_restore(enabled);
-        return 0;
+        return NULL;
     }
     /* The first context_switch() into it pops six registers and returns to
      * context_switch_start, leaving RSP 16-byte aligned. */
@@ -240,31 +266,30 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
     }
     t->name[i] = '\0';
     t->state = SCHED_READY;
-    const uint32_t id = t->id;
-    cpu_interrupts_restore(enabled);
-    return id;
+    return t;
 }
 
 void sched_yield(void)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     schedule();
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
 }
 
 void sched_sleep(uint64_t ticks)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     reap(); /* free ended threads soon, not only at the next spawn */
     current->wake_tick = pit_ticks() + ticks;
     current->state = SCHED_SLEEPING;
     schedule();
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
 }
 
 __attribute__((noreturn)) void sched_exit(void)
 {
     cpu_disable_interrupts();
+    spin_lock_irqs_off(&sched_lock); /* never let go: the next thread does */
     if (current == &threads[0]) {
         panic("sched_exit: thread 0 cannot exit");
     }
@@ -288,17 +313,6 @@ static struct thread *find(uint32_t id)
     return NULL;
 }
 
-/* Any thread with this id that has not been reaped. */
-static struct thread *find_any(uint32_t id)
-{
-    for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        if (threads[i].state != SCHED_UNUSED && threads[i].id == id) {
-            return &threads[i];
-        }
-    }
-    return NULL;
-}
-
 /* Ask `t` to end. A sleeper that holds no lock is woken to notice; one
  * that holds a lock may be waiting for a device, so it sleeps on. */
 static void ask_to_end(struct thread *t)
@@ -311,18 +325,18 @@ static void ask_to_end(struct thread *t)
 
 void sched_wake(uint32_t id)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     struct thread *t = find(id);
     if (t != NULL && t->state == SCHED_SLEEPING) {
         t->wake_tick = 0;
         need_switch = true; /* let it run at the end of this interrupt */
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
 }
 
 bool sched_kill(uint32_t id)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     struct thread *t = find(id);
     const bool found = t != NULL && t != &threads[0] && t != current;
     if (found) {
@@ -338,7 +352,7 @@ bool sched_kill(uint32_t id)
          * release hook frees what it owns. */
         ask_to_end(t);
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
     return found;
 }
 
@@ -346,10 +360,10 @@ bool sched_kill(uint32_t id)
 
 void mutex_lock(struct mutex *m)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     if (current == NULL) {
         m->locked = true; /* before sched_init(): nothing else runs */
-        cpu_interrupts_restore(enabled);
+        spin_unlock_irqrestore(&sched_lock, enabled);
         return;
     }
     if (m->locked && m->owner == current->id) {
@@ -363,15 +377,15 @@ void mutex_lock(struct mutex *m)
     m->locked = true;
     m->owner = current->id;
     current->locks_held++;
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
 }
 
 void mutex_unlock(struct mutex *m)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     if (current == NULL) {
         m->locked = false;
-        cpu_interrupts_restore(enabled);
+        spin_unlock_irqrestore(&sched_lock, enabled);
         return;
     }
     if (!m->locked || m->owner != current->id) {
@@ -390,7 +404,7 @@ void mutex_unlock(struct mutex *m)
     /* A kernel thread asked to end goes once it holds nothing. */
     const bool end = current->locks_held == 0 && current->exit_requested && current->space == 0 &&
                      current != &threads[0];
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
     if (end) {
         sched_exit();
     }
@@ -398,9 +412,9 @@ void mutex_unlock(struct mutex *m)
 
 bool sched_alive(uint32_t id)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     const bool alive = find(id) != NULL;
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
     return alive;
 }
 
@@ -421,12 +435,12 @@ const char *sched_current_name(void)
 
 void sched_request_exit(uint32_t id)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     struct thread *t = find(id);
     if (t != NULL && t != &threads[0]) {
         ask_to_end(t);
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
 }
 
 bool sched_exit_requested(void)
@@ -448,7 +462,7 @@ void sched_wait(uint32_t id)
 
 size_t sched_list(struct sched_info *out, size_t max)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     size_t count = 0;
     for (size_t i = 0; i < SCHED_MAX_THREADS && count < max; i++) {
         const struct thread *t = &threads[i];
@@ -472,7 +486,7 @@ size_t sched_list(struct sched_info *out, size_t max)
             out[j - 1] = swap;
         }
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
     return count;
 }
 
@@ -481,6 +495,7 @@ void sched_tick(void)
     if (!initialized) {
         return;
     }
+    spin_lock_irqs_off(&sched_lock); /* from the timer's interrupt */
     current->ticks++;
     if (quantum_left > 0) {
         quantum_left--;
@@ -488,20 +503,27 @@ void sched_tick(void)
     if (quantum_left == 0) {
         need_switch = true;
     }
+    spin_unlock_irqs_off(&sched_lock);
 }
 
 void sched_irq_exit(void)
 {
-    if (initialized && need_switch && !in_schedule) {
+    /* Threads run on the boot CPU only: an AP's interrupt switches nothing. */
+    if (!initialized || smp_cpu_index() != 0) {
+        return;
+    }
+    spin_lock_irqs_off(&sched_lock); /* interrupts are off: an interrupt's end */
+    if (need_switch && !in_schedule) {
         schedule();
     }
+    spin_unlock_irqs_off(&sched_lock);
 }
 
 bool sched_others_ready(void)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     const struct thread *next = pick_next();
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
     return next != NULL && next != current;
 }
 
@@ -638,9 +660,9 @@ static void kill_frees_test(void)
     if (!wait_ended(stubborn, SCHED_KILL_GRACE_TICKS * 2)) {
         panic("sched self-test: a killed thread was not ended after its grace period");
     }
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     reap();
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
     if (releases != 1) {
         panic("sched self-test: the release hook ran the wrong number of times");
     }
@@ -666,9 +688,9 @@ void sched_self_test(void)
     }
     kill_self_test();
     kill_frees_test();
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&sched_lock);
     reap();
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&sched_lock, enabled);
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
     format_dec_u64(number, sizeof number, switches - switches_before);
     console_write("[sched] self-test: 2 threads ran, slept, were preempted and exited; ");

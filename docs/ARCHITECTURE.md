@@ -58,7 +58,7 @@ the gaps named), **Missing**.
 | ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
 | Scheduler and threads | `kernel/sched.c` | Implemented for one CPU: 16 threads, round robin, 50 ms slices, sleep, mutexes with owners, kill |
-| SMP | | Missing: one CPU; no spinlocks, per-CPU data or AP start-up |
+| SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Partial: APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). APs run no threads: no per-CPU run queues yet |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
 | System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 39 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP sockets; no `fork` or signals |
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
@@ -105,16 +105,25 @@ sockets and the network services, then the desktop.
 
 ## Concurrency
 
-One CPU. Shared data is protected in one of two ways:
+Threads run on the boot CPU only; the other CPUs, once started, run only
+work the kernel hands them (the SMP self-test) and IPIs. Shared data is
+protected in one of three ways:
 
-- **Interrupts off** for short critical sections: the page and heap
-  allocators, the scheduler's thread table, console output, the exit
-  records.
+- **Spinlocks** (`lib/spinlock.h`, ticket locks, taken with interrupts off
+  through `arch/x86_64/spinlock.h`): the scheduler's thread table, the
+  process table, console output, the page allocator, the heap, the address
+  spaces, each pipe, the TLB shootdown. A lock remembers its holder's CPU,
+  so taking it twice on one CPU panics with its name (`lock-twice`); a CPU
+  waiting for one answers TLB shootdowns meanwhile, because the holder may
+  be waiting for that answer. The scheduler's lock is held across a
+  context switch and let go by the thread switched to. Order: process
+  table, then scheduler, then heap, vmm, pmm; the console's is innermost,
+  and a panic, or an exception on the CPU that holds it, writes without it.
 - **Mutexes** (`kernel/sched.c`) with an owner for longer ones that may
   sleep: the VFS tree, the network stack.
 
-Neither is enough with more than one CPU: SMP needs spinlocks in place of
-"interrupts off", and per-CPU data for the scheduler. See
+Before threads can run on the other CPUs, the scheduler needs a current
+thread per CPU and per-CPU run queues, and user-page TLB shootdowns. See
 [ROADMAP.md](ROADMAP.md).
 
 ## Further reading

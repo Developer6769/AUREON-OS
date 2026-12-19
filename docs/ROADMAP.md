@@ -34,7 +34,7 @@ Each is its own commit, with a test where the fault can be produced.
 | # | Severity | Finding | Where |
 |---|---|---|---|
 | F3 | Fixed | The network cards were polled only while something waited on the network, so pings and connections went unanswered otherwise. A `net` thread now handles frames as they arrive: on the e1000e's MSI, other cards every 10 ms. The AHCI disk also completes commands by MSI (vector 0x32) | `drivers/net/`, `kernel/net.c` |
-| F4 | Medium | The I/O APIC routes only the ISA IRQs and SMP cannot start. MSI works (the e1000e); MSI-X does not | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
+| F4 | Medium | The I/O APIC routes only the ISA IRQs. MSI works (the e1000e, AHCI); MSI-X does not. The other CPUs start, but run no threads | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
 | F10 | Info | No access control at all: no users, no file permissions | design |
 
 ## Roadmap
@@ -66,13 +66,15 @@ Dependencies are in brackets.
 5. **Interrupt-driven network cards and disk** (F3, done): MSI on the
    e1000e (a 10 ms poll for other cards) and on the AHCI controller, whose
    commands now sleep instead of spinning. [4]
-6. **Spinlocks, atomics and per-CPU data**, replacing "interrupts off" in
-   the allocators and scheduler, still on one CPU. Started: ticket locks
+6. **Spinlocks, atomics and per-CPU data** (done), replacing "interrupts
+   off" in the allocators and scheduler. Ticket locks
    and atomics (`lib/spinlock.h`, unit-tested with four host threads),
    taken with interrupts off (`arch/x86_64/spinlock.h`, which panics on a
    lock taken twice); the page allocator, the heap, the address spaces and
-   each pipe use them (order: heap, then vmm, then pmm). Left: the
-   scheduler, processes, the console, and per-CPU data. [none]
+   each pipe use them (order: heap, then vmm, then pmm), and so do the
+   scheduler (its lock held across a context switch), the process table
+   and the console (skipped by a panic). Per-CPU data (`smp_cpus[]`, found
+   by LAPIC id) and per-CPU lock owners; `lock-twice` fault test. [none]
 7. **IOMMU (Intel VT-d):** DMAR parsing, a page table per device, a
    `dma_alloc_pages(device, ...)` API used by e1000, virtio-net and AHCI,
    translation on only once all three use it; DMA faults reported. QEMU
@@ -87,8 +89,10 @@ Dependencies are in brackets.
 2. **User-space utilities** (done: `ls`, `cat`, `echo`, `cp`, `mv`, `rm`,
    `mkdir`, `grep`, `wc`, `ps`, `top`, `env` in `/bin`, for `/bin/sh`; the
    kernel shell keeps its own built-ins, which it runs first). [2.1]
-3. **SMP:** AP start-up, per-CPU run queues, IPIs, TLB shootdowns; a
-   stress test. [P1.4, P1.6]
+3. **SMP:** AP start-up, IPIs, TLB shootdowns for kernel pages and a
+   4-CPU stress test are done (`make test-smp`). Left: per-CPU run queues
+   and threads on the APs (after P1.6's scheduler locking), user-page
+   shootdowns, device interrupts spread over CPUs. [P1.4, P1.6]
 4. **Sockets** for programs (TCP done: `connect`, `listen`, `accept`;
    `fetch` is an HTTP client in user space); left: UDP, and `httpd` in
    user space. [P1.2]

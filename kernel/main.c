@@ -20,6 +20,7 @@
 #include "arch/x86_64/irq.h"
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pic.h"
+#include "arch/x86_64/smp.h"
 #include "arch/x86_64/tss.h"
 #include "drivers/input/i8042.h"
 #include "drivers/input/keyboard.h"
@@ -139,6 +140,12 @@ LIMINE_REQUEST_IN(".limine_requests")
 static volatile struct limine_rsdp_request rsdp_request = {
     .id = LIMINE_RSDP_REQUEST_ID,
     .revision = 0,
+};
+
+/* The other CPUs: Limine starts and parks them (arch/x86_64/smp.c). */
+LIMINE_REQUEST_IN(".limine_requests")
+static volatile struct limine_mp_request mp_request = {
+    .id = LIMINE_MP_REQUEST_ID, .revision = 0, .flags = 0, /* xAPIC: x2APIC is not supported */
 };
 
 LIMINE_REQUEST_IN(".limine_requests_end")
@@ -262,7 +269,7 @@ static void init_idt(void)
     if (!idt_is_loaded()) {
         panic("IDTR does not point at the kernel IDT");
     }
-    console_write("[idt] loaded: 32 exception gates, 19 IRQ gates, limit=0x0fff\n");
+    console_write("[idt] loaded: 32 exception gates, 20 IRQ gates, limit=0x0fff\n");
 }
 
 /*
@@ -725,9 +732,12 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     const struct limine_executable_file_response *kernel_file = executable_file_request.response;
     boot_files_capture(kernel_file != NULL ? kernel_file->executable_file : NULL,
                        module_request.response);
-    pmm_reclaim_bootloader_memory(memmap_request.response);
-
+    /* The parked CPUs run from bootloader memory: start them first. */
     init_lapic();
+    if (smp_start(mp_request.response)) {
+        pmm_reclaim_bootloader_memory(memmap_request.response);
+    }
+
     init_timer();
     timer_self_test();
     sched_init("shell");
@@ -756,6 +766,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     const uint64_t lapic_rate = lapic_timer_calibrate(10);
     report_lapic_timer(lapic_rate);
     use_lapic_timer(lapic_rate);
+    smp_self_test(); /* before other threads allocate: it counts the heap */
     battery_init();
     net_start_receiver();
     ahci_use_interrupts();

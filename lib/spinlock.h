@@ -12,6 +12,7 @@
 #define AUREON_LIB_SPINLOCK_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* ---- Atomics: sequentially consistent, the simplest to reason about ---- */
@@ -52,22 +53,34 @@ static inline bool atomic_compare_exchange_u32(volatile uint32_t *p, uint32_t ex
 struct spinlock {
     volatile uint32_t next;    /* the ticket the next asker gets */
     volatile uint32_t serving; /* the ticket that holds the lock */
+    volatile uint32_t owner;   /* the kernel's: the holder's CPU index + 1, 0 if free */
     const char *name;          /* for panic messages */
 };
 
 #define SPINLOCK_INIT(text)                                                                        \
     {                                                                                              \
-        0, 0, (text)                                                                               \
+        0, 0, 0, (text)                                                                            \
     }
 
-static inline void spinlock_acquire(struct spinlock *lock)
+/* Take the lock in turn, calling `poll` (if not NULL) while waiting: the
+ * kernel answers other CPUs' requests there (TLB shootdowns), which they
+ * may be waiting on while they hold this lock. */
+static inline void spinlock_acquire_polling(struct spinlock *lock, void (*poll)(void))
 {
     const uint32_t ticket = atomic_fetch_add_u32(&lock->next, 1);
     while (__atomic_load_n(&lock->serving, __ATOMIC_ACQUIRE) != ticket) {
+        if (poll != NULL) {
+            poll();
+        }
 #if defined(__x86_64__)
         __asm__ volatile("pause");
 #endif
     }
+}
+
+static inline void spinlock_acquire(struct spinlock *lock)
+{
+    spinlock_acquire_polling(lock, NULL);
 }
 
 /* Take it only if free; whether it was taken. */

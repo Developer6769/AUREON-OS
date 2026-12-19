@@ -4,6 +4,7 @@
 #include "kernel/panic.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/smp.h"
 #include "kernel/console.h"
 
 #include <stdbool.h>
@@ -25,6 +26,7 @@ __attribute__((noreturn)) void panic(const char *reason)
         cpu_halt_forever();
     }
     panic_in_progress = true;
+    smp_stop_others();
 
     console_set_alert(true);
     console_write("\n[panic] KERNEL PANIC: ");
@@ -32,6 +34,11 @@ __attribute__((noreturn)) void panic(const char *reason)
     console_write("\n[panic] system halted\n");
 
     cpu_halt_forever();
+}
+
+bool panic_running(void)
+{
+    return panic_in_progress;
 }
 
 /* The stack protector's canary (-mstack-protector-guard=global). Set from

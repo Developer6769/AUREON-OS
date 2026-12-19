@@ -21,6 +21,7 @@
 #ifndef AUREON_ARCH_X86_64_LAPIC_H
 #define AUREON_ARCH_X86_64_LAPIC_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /*
@@ -29,6 +30,15 @@
  * mode, or does not take the configuration.
  */
 void lapic_init(void);
+
+/* On an application processor, after lapic_init() on the boot CPU: the
+ * same setup, but LINT0 masked (the PIC talks to the boot CPU only).
+ * False if this CPU's LAPIC is not where the boot CPU's is, or is off. */
+bool lapic_init_ap(void);
+
+/* Send interrupt `vector` to the CPU whose LAPIC id is `destination`
+ * (fixed delivery). False if the previous command never went out. */
+bool lapic_send_ipi(uint8_t destination, uint8_t vector);
 
 /* The physical and virtual address of the LAPIC registers (after init). */
 uint64_t lapic_physical_base(void);

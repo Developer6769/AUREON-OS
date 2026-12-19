@@ -6,6 +6,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/cpuid.h"
+#include "arch/x86_64/spinlock.h"
 #include "kernel/console.h"
 
 #include <stdbool.h>
@@ -17,6 +18,7 @@
 static uint64_t state;
 static bool seeded;
 static bool hardware;
+static struct spinlock random_lock = SPINLOCK_INIT("random: lock taken twice on one CPU");
 
 /* SplitMix64: steps the state and returns a well-mixed 64-bit value. */
 static uint64_t splitmix(void)
@@ -54,9 +56,9 @@ static void seed(void)
 
 void random_init(void)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&random_lock);
     seed();
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&random_lock, enabled);
     console_write(hardware ? "[random] RDRAND in use for network identifiers\n"
                            : "[random] no RDRAND: network identifiers from TSC timing "
                              "(not cryptographic)\n");
@@ -69,7 +71,7 @@ bool random_hardware(void)
 
 uint64_t random_u64(void)
 {
-    const bool enabled = cpu_interrupts_save();
+    const bool enabled = spin_lock_irqsave(&random_lock);
     if (!seeded) {
         seed();
     }
@@ -81,7 +83,7 @@ uint64_t random_u64(void)
     if (hardware && rdrand(&extra)) {
         value ^= extra;
     }
-    cpu_interrupts_restore(enabled);
+    spin_unlock_irqrestore(&random_lock, enabled);
     return value;
 }
 

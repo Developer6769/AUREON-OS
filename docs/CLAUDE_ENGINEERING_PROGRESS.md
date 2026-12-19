@@ -13,7 +13,8 @@ Builds and tests run in WSL (Ubuntu 24.04, clang 18):
 
 ```
 make check-format && make unit-test && make      # ~20 s
-make test-faults                                 # 21 cases, ~4.5 min
+make test-faults                                 # 22 cases, ~5 min
+make test-smp                                    # four CPUs, ~2 min
 make test                                        # one long boot session, 10-20 min
 ```
 
@@ -98,9 +99,16 @@ Known issues (ROADMAP.md, open findings):
 - [x] P2.1/P2.2: `/bin/sh` (pipes, redirection, `&`, `;`, quotes,
   variables, `$?`, builtins) and `/sbin/init`; `echo cat ls cp mv rm mkdir
   grep wc ps top` in `/bin`. Boot test steps for each.
-- [~] P1.6: ticket spinlocks and atomics (`lib/spinlock.h`, threaded unit
-  test with a mutation check); pmm, heap, vmm and pipes converted. Left:
-  sched, process table, console, per-CPU data.
+- [x] P1.6: ticket spinlocks and atomics (`lib/spinlock.h`, threaded unit
+  test with a mutation check); pmm, heap, vmm, pipes, scheduler (lock held
+  across context_switch), process table and console converted; per-CPU
+  data and per-CPU lock owners; waits poll for shootdowns; `lock-twice`
+  fault case.
+- [~] P2.3 SMP (branch `feature/aureon-kernel-evolution`): APs started
+  via Limine MP (before bootloader memory is reclaimed), own stacks/TSS/
+  LAPIC, idle with interrupts on; IPIs on 0x33; TLB shootdown of kernel
+  pages; stop on panic. `make test-smp` (4 CPUs: stress, shootdown; a
+  mutation without the shootdown fails it). Left: threads on APs.
 - [x] F3 / P1.5 (network): `net` receiver thread; MSI (`pci_enable_msi`,
   vector 0x31) on the e1000e, 10 ms polling otherwise; `sched_wake`;
   `netstat` counts interrupts. AHCI: MSI on vector 0x32, a command's
