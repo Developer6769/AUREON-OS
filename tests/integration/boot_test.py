@@ -1001,6 +1001,16 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("HTTP 200, 16 bytes saved to /tmp/hello.txt")]),
     (keys_for("cat /tmp/hello.txt") + ("ret",), [
         lit(f"{PROMPT}cat /tmp/hello.txt"), lit("Hello over TCP!")]),
+    # The same from a program, through the socket calls: a page, a 404, a
+    # 200000-byte body through a pipe, and a refused connection.
+    (keys_for(f"fetch {HTTP_URL}/hello.txt") + ("ret",), [
+        lit(f"{PROMPT}fetch {HTTP_URL}/hello.txt"), lit("Hello over TCP!")]),
+    (keys_for(f"fetch {HTTP_URL}/nope") + ("ret",), [
+        lit(f"{PROMPT}fetch {HTTP_URL}/nope"), lit("fetch: HTTP/1.0 404 Not Found")]),
+    (keys_for(f'sh -c "fetch {HTTP_URL}/big.bin | wc"') + ("ret",), [
+        lit(f'{PROMPT}sh -c "fetch {HTTP_URL}/big.bin | wc"'), r" +[0-9]+ +[0-9]+ +200000"]),
+    (keys_for("fetch http://10.0.2.2:1/") + ("ret",), [
+        lit(f"{PROMPT}fetch http://10.0.2.2:1/"), lit("fetch: 10.0.2.2: connection refused")]),
     (keys_for(f"wget {HTTP_URL}/big.bin /disk") + ("ret",), [
         lit(f"{PROMPT}wget {HTTP_URL}/big.bin /disk"),
         lit(f"connecting to {HTTP_URL[7:]}"),

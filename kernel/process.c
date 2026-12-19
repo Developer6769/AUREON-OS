@@ -10,6 +10,7 @@
 #include "kernel/random.h"
 #include "kernel/sched.h"
 #include "kernel/shell.h"
+#include "kernel/tcp.h"
 #include "lib/elf.h"
 #include "lib/format.h"
 #include "lib/path.h"
@@ -168,7 +169,7 @@ static struct process *find(uint32_t id)
     return NULL;
 }
 
-static void close_all(struct process *p);
+static void close_all(struct process *p, bool sockets);
 
 /* A free slot; else the one whose program ended longest ago unwaited (or
  * whose thread is gone without an exit, which should not happen). NULL if
@@ -182,7 +183,11 @@ static struct process *claim(void)
             return p;
         }
         if (!p->exited && !sched_alive(p->id)) {
-            close_all(p);
+            /* shortcut: its sockets stay open (closing one needs
+             * interrupts, which are off here). Every way a program ends
+             * goes through process_record_exit(), so this should not
+             * happen; if it does, reap such slots from a thread. */
+            close_all(p, false);
             return p;
         }
         if (p->exited && (oldest == NULL || p->exit_order < oldest->exit_order)) {
@@ -194,12 +199,19 @@ static struct process *claim(void)
 
 bool process_file_readable(const struct process_file *f)
 {
-    return f->open && (f->mode == PROCESS_FILE_READ || f->mode == PROCESS_FILE_PIPE_READ);
+    return f->open && (f->mode == PROCESS_FILE_READ || f->mode == PROCESS_FILE_PIPE_READ ||
+                       f->mode == PROCESS_FILE_SOCKET);
 }
 
 bool process_file_writable(const struct process_file *f)
 {
-    return f->open && (f->mode == PROCESS_FILE_WRITE || f->mode == PROCESS_FILE_PIPE_WRITE);
+    return f->open && (f->mode == PROCESS_FILE_WRITE || f->mode == PROCESS_FILE_PIPE_WRITE ||
+                       f->mode == PROCESS_FILE_SOCKET);
+}
+
+bool process_file_is_socket(const struct process_file *f)
+{
+    return f->open && (f->mode == PROCESS_FILE_SOCKET || f->mode == PROCESS_FILE_LISTENER);
 }
 
 void process_file_copy(struct process_file *to, const struct process_file *from)
@@ -215,16 +227,26 @@ void process_file_close(struct process_file *f)
     if (f->open && f->pipe != NULL) {
         pipe_release(f->pipe, f->mode == PROCESS_FILE_PIPE_WRITE);
     }
+    if (process_file_is_socket(f)) {
+        /* tcp_close() takes the network's lock and may wait for the
+         * peer's acknowledgment: with interrupts on. */
+        const bool enabled = cpu_interrupts_save();
+        cpu_enable_interrupts();
+        tcp_close(f->socket);
+        cpu_interrupts_restore(enabled);
+    }
     f->open = false;
     f->pipe = NULL;
 }
 
 /* Close everything a program has open: its pipes' other ends then see the
  * end, or a broken pipe. */
-static void close_all(struct process *p)
+static void close_all(struct process *p, bool sockets)
 {
     for (size_t f = 0; f < PROCESS_FILES; f++) {
-        process_file_close(&p->files[f]);
+        if (sockets || !process_file_is_socket(&p->files[f])) {
+            process_file_close(&p->files[f]);
+        }
     }
     process_file_close(&p->std_in);
     process_file_close(&p->std_out);
@@ -232,13 +254,18 @@ static void close_all(struct process *p)
 
 void process_record_exit(uint32_t id, int status)
 {
+    /* First close what it has open: only its own thread touches its
+     * files, and a socket may wait for its peer, which needs interrupts. */
+    struct process *mine = find(id);
+    if (mine != NULL && !mine->exited) {
+        close_all(mine, true);
+    }
     const bool enabled = cpu_interrupts_save();
     struct process *p = find(id);
     if (p != NULL && !p->exited) {
         p->exited = true;
         p->status = status;
         p->exit_order = ++exits_so_far;
-        close_all(p);
     }
     cpu_interrupts_restore(enabled);
 }

@@ -16,7 +16,8 @@ virtio-net. It has not been tested on real network hardware.
 | DNS | `lib/dns.c`, `net_lookup()` | Unit-tested; A records, following CNAMEs |
 | HTTP | `lib/http.c`; `wget` and `httpd` in `kernel/shell.c` | HTTP/1.0, no TLS |
 | Random identifiers | `kernel/random.c` | RDRAND where present, otherwise TSC timing |
-| IPv6, TLS, sockets for programs | | Not implemented |
+| TCP sockets for programs (`connect`, `listen`, `accept`, then `read`, `write_fd`, `close`) | `kernel/syscall.c` over `kernel/tcp.c` | Implemented; `fetch` (user/fetch.c) uses them; boot test |
+| IPv6, TLS, UDP sockets for programs | | Not implemented |
 
 ## Cards
 
@@ -77,9 +78,10 @@ times the replies.
 
 ## UDP
 
-There is no socket table: `net_udp_receive()` binds a port for as long as
-it waits (4 slots, `UDP_SLOTS`) and keeps one datagram per slot; others
-that arrive for the port meanwhile are dropped. A datagram's checksum is
+There is no socket table: `net_udp_receive()` and `net_udp_send()` bind
+a port (4 slots, `UDP_SLOTS`) until 5 s after the last of them, and keep
+one datagram per slot; others that arrive for the port meanwhile are
+dropped. A datagram's checksum is
 checked when the sender set one.
 
 ## DHCP
@@ -185,8 +187,9 @@ result is not checked, only that the desktop goes on working.
   acknowledgement, no out-of-order buffering on receive.
 - **No TIME-WAIT:** a closed connection's slot is reused at once.
 - **No IP fragment reassembly**, and no IP options are interpreted.
-- **No sockets for user programs:** only the kernel and the shell use the
-  network; programs have no network system calls.
+- **TCP only for user programs:** `connect`, `listen` and `accept` give
+  descriptors; a socket has one (no `dup`, not passed to a child), and
+  programs have no UDP calls.
 - **No IPv6, no TLS.**
 - **DHCP leases are not renewed.**
 - **One card.** Interrupts on the e1000e only (MSI); the others are

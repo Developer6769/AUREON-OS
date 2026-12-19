@@ -89,7 +89,9 @@ Dependencies are in brackets.
    kernel shell keeps its own built-ins, which it runs first). [2.1]
 3. **SMP:** AP start-up, per-CPU run queues, IPIs, TLB shootdowns; a
    stress test. [P1.4, P1.6]
-4. **Sockets** for programs, then `httpd` and `wget` in user space. [P1.2]
+4. **Sockets** for programs (TCP done: `connect`, `listen`, `accept`;
+   `fetch` is an HTTP client in user space); left: UDP, and `httpd` in
+   user space. [P1.2]
 5. **Memory:** `mmap`/`munmap` for anonymous memory with demand paging
    (done: 16 regions of up to 64 MiB, 32 MiB present per program,
    `memtest`); copy-on-write waits for `fork`. [P1.1]

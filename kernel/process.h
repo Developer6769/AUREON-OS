@@ -94,6 +94,8 @@ enum process_file_mode {
     PROCESS_FILE_DIRECTORY,
     PROCESS_FILE_PIPE_READ,
     PROCESS_FILE_PIPE_WRITE,
+    PROCESS_FILE_SOCKET,   /* a TCP connection (kernel/tcp.h) */
+    PROCESS_FILE_LISTENER, /* a TCP port listened on */
 };
 struct pipe;
 struct process_file {
@@ -101,12 +103,17 @@ struct process_file {
     enum process_file_mode mode;
     uint64_t offset; /* where the next read starts; a directory's next entry */
     struct pipe *pipe;
+    int socket; /* the TCP connection or listener's number */
     char path[PATH_MAX_LENGTH + 1];
 };
 
 /* Whether `f` can be read from, or written to (a file or a pipe's end). */
 bool process_file_readable(const struct process_file *f);
 bool process_file_writable(const struct process_file *f);
+
+/* Whether `f` is a TCP connection or listener: those have one descriptor
+ * only (no dup, not passed to a child). */
+bool process_file_is_socket(const struct process_file *f);
 
 /* `*to` becomes another descriptor on what `from` is open on. */
 void process_file_copy(struct process_file *to, const struct process_file *from);

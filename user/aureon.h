@@ -47,6 +47,9 @@
 #define SYS_MKDIR       33
 #define SYS_MMAP        34
 #define SYS_MUNMAP      35
+#define SYS_CONNECT     36
+#define SYS_LISTEN      37
+#define SYS_ACCEPT      38
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
@@ -59,6 +62,8 @@
 #define ERR_NO_FD       (-7)
 #define ERR_BROKEN_PIPE (-8)
 #define ERR_NO_MEMORY   (-9)
+#define ERR_NETWORK     (-10)
+#define ERR_REFUSED     (-11)
 #define ERR_NOT_FOUND   (-101)
 #define ERR_EXISTS      (-102)
 #define ERR_NOT_DIR     (-103)
@@ -348,6 +353,25 @@ static inline long mmap(unsigned long length)
     return syscall3(SYS_MMAP, (long)length, 0, 0);
 }
 
+/* A TCP connection to `host` (a name or a dotted address) and `port`:
+ * a descriptor for read, write_fd and close. */
+static inline long connect(const char *host, unsigned int port)
+{
+    return syscall3(SYS_CONNECT, (long)host, (long)port, 0);
+}
+
+/* Listen on TCP `port`: a descriptor for accept and close. */
+static inline long listen(unsigned int port)
+{
+    return syscall3(SYS_LISTEN, (long)port, 0, 0);
+}
+
+/* Wait for the next connection to a listened port: its descriptor. */
+static inline long accept(long fd)
+{
+    return syscall3(SYS_ACCEPT, fd, 0, 0);
+}
+
 /* Give back a whole region from mmap, with the length given there. */
 static inline long munmap(void *address, unsigned long length)
 {
@@ -451,6 +475,10 @@ static inline const char *error_name(long error)
         return "broken pipe";
     case ERR_NO_MEMORY:
         return "out of memory regions";
+    case ERR_NETWORK:
+        return "network error";
+    case ERR_REFUSED:
+        return "connection refused";
     case ERR_NOT_CHILD:
         return "not a child";
     case ERR_BAD_ADDRESS:

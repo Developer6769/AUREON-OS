@@ -54,16 +54,21 @@
 #define SYS_MKDIR    33 /* mkdir(path) */
 #define SYS_MMAP     34 /* mmap(length): zeroed memory, its pages given on first touch */
 #define SYS_MUNMAP   35 /* munmap(address, length): give a whole mmap region back */
+#define SYS_CONNECT  36 /* connect(host, port): a TCP connection, as a descriptor */
+#define SYS_LISTEN   37 /* listen(port): a descriptor to accept connections on */
+#define SYS_ACCEPT   38 /* accept(fd): the next connection to a listened port */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
-#define SYSCALL_ERROR_ARGUMENTS   (-3) /* spawn: no argv[0], too many or too long */
-#define SYSCALL_ERROR_CANNOT_RUN  (-4) /* spawn: not an ELF file, or no room */
-#define SYSCALL_ERROR_NOT_CHILD   (-5) /* wait: not a child of the caller, or waited */
-#define SYSCALL_ERROR_BAD_FD      (-6) /* not an open descriptor, or the wrong mode */
-#define SYSCALL_ERROR_NO_FD       (-7) /* open: all descriptors in use */
-#define SYSCALL_ERROR_BROKEN_PIPE (-8) /* write to a pipe that no one reads */
-#define SYSCALL_ERROR_NO_MEMORY   (-9) /* mmap: all 16 regions in use */
+#define SYSCALL_ERROR_ARGUMENTS   (-3)  /* spawn: no argv[0], too many or too long */
+#define SYSCALL_ERROR_CANNOT_RUN  (-4)  /* spawn: not an ELF file, or no room */
+#define SYSCALL_ERROR_NOT_CHILD   (-5)  /* wait: not a child of the caller, or waited */
+#define SYSCALL_ERROR_BAD_FD      (-6)  /* not an open descriptor, or the wrong mode */
+#define SYSCALL_ERROR_NO_FD       (-7)  /* open: all descriptors in use */
+#define SYSCALL_ERROR_BROKEN_PIPE (-8)  /* write to a pipe that no one reads */
+#define SYSCALL_ERROR_NO_MEMORY   (-9)  /* mmap: all 16 regions in use */
+#define SYSCALL_ERROR_NETWORK     (-10) /* no network, no such host, timed out, port in use */
+#define SYSCALL_ERROR_REFUSED     (-11) /* connect: refused; read/write: reset by the peer */
 #define SYSCALL_ERROR_FILE        (-100)
 
 /* Handle the system call in `frame`, called from interrupt_dispatch(). */
