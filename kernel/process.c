@@ -33,8 +33,16 @@ struct start {
     uint64_t argv;
 };
 
+/* Guards the process table (below). Taken before the scheduler's lock. */
+static struct spinlock process_lock = SPINLOCK_INIT("process: lock taken twice on one CPU");
+
 static void run(void *argument)
 {
+    /* Another CPU may start it while process_spawn() still fills its slot
+     * (standard input and output, directory) under process_lock: wait for
+     * that, or its first writes would find no slot and go to the console. */
+    const bool enabled = spin_lock_irqsave(&process_lock);
+    spin_unlock_irqrestore(&process_lock, enabled);
     /* Its address space is already loaded (see schedule()). */
     struct start start = *(struct start *)argument;
     kfree(argument);
@@ -159,7 +167,6 @@ static struct process {
     uint64_t mmap_base;                     /* region 0's address (ASLR) */
 } processes[PROCESS_MAX];
 static uint64_t exits_so_far;
-static struct spinlock process_lock = SPINLOCK_INIT("process: lock taken twice on one CPU");
 
 static struct process *find(uint32_t id)
 {
