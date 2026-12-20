@@ -88,6 +88,7 @@ Ordered by impact. Each was confirmed by reading the code named.
 | A10 | Concurrency | `wait` polls every tick (`sched_sleep(1)` in a loop) instead of sleeping until the child exits; there are no condition variables or wait queues. | `kernel/syscall.c: sys_wait()`, `kernel/sched.c` |
 | A11 | Interrupts | MSI only; MSI-X (virtio) is not supported, so virtio-net is polled every 10 ms. | `drivers/pci`, `drivers/net/virtio_net.c` |
 | A12 | Executables | Programs load at a fixed address (`ET_EXEC` only, no PIE), so their code is not randomized. | `lib/elf.c` |
+| A13 | Security / FPU | The kernel neither saves FPU/SSE state on a switch nor stops programs from using it: it never sets CR4.OSFXSR or CR0.EM/TS itself, so whatever the firmware left decides. Programs are built with `-mno-sse`, but a program that runs SSE or x87 instructions anyway shares those registers with every other program (one could read what another left there) | `arch/x86_64/`, `kernel/sched.c`, `Makefile` (`-mno-sse`) |
 
 Checked and found sound (no change needed): user-pointer validation
 (`kernel/usercopy.c`: range, overflow, `PTE_USER` and write bit per page,
