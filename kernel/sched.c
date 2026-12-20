@@ -343,6 +343,9 @@ static void schedule(void)
     next->on_cpu = cpu + 1;
     c->current = next;
     switches++;
+    if (previous->state == SCHED_READY && previous != &c->idle) {
+        kick(previous); /* preempted: an idle CPU may take it at once */
+    }
     /* A user thread enters the kernel on its own kernel stack (this CPU's
      * TSS), and runs in its own address space. */
     if (next->stack != 0) {
@@ -669,18 +672,46 @@ size_t sched_list(struct sched_info *out, size_t max)
     return count;
 }
 
+/*
+ * Whether CPU `cpu` may find work: a ready thread running nowhere that may
+ * run there, or a sleeper whose time has come. Read without sched_lock, so
+ * it may be wrong for an instant: a false yes costs one schedule(), and a
+ * false no is put right at the next tick (or sooner by the IPI that
+ * kick() sends when a thread becomes ready).
+ */
+static bool work_visible(unsigned int cpu)
+{
+    const uint64_t now = pit_ticks();
+    for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        const struct thread *t = &threads[i];
+        const enum sched_state state = __atomic_load_n(&t->state, __ATOMIC_RELAXED);
+        if (state == SCHED_READY && __atomic_load_n(&t->on_cpu, __ATOMIC_RELAXED) == 0 &&
+            allowed_on(t, cpu)) {
+            return true;
+        }
+        if (state == SCHED_SLEEPING && now >= __atomic_load_n(&t->wake_tick, __ATOMIC_RELAXED)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* From the timer's interrupt, interrupts off. Takes no lock: everything
+ * it changes belongs to this CPU, and only this CPU changes `current`. */
 void sched_tick(void)
 {
     if (!initialized) {
         return;
     }
-    spin_lock_irqs_off(&sched_lock); /* from the timer's interrupt */
-    struct cpu_sched *c = this_cpu();
+    const unsigned int cpu = smp_cpu_index();
+    struct cpu_sched *c = &cpus[cpu];
     if (c->active) {
         c->current->ticks++;
         if (c->current == &c->idle) {
             c->idle_ticks++;
-            c->need_switch = true; /* idle: look for a woken sleeper */
+            if (work_visible(cpu)) {
+                c->need_switch = true;
+            }
         } else {
             c->busy_ticks++;
             if (c->quantum_left > 0) {
@@ -691,7 +722,6 @@ void sched_tick(void)
             }
         }
     }
-    spin_unlock_irqs_off(&sched_lock);
 }
 
 void sched_irq_exit(void)
@@ -699,9 +729,14 @@ void sched_irq_exit(void)
     if (!initialized) {
         return;
     }
-    spin_lock_irqs_off(&sched_lock); /* interrupts are off: an interrupt's end */
+    /* Only this CPU clears need_switch; another sets it under sched_lock
+     * and then sends an IPI, whose own interrupt exit sees it. */
     const struct cpu_sched *c = this_cpu();
-    if (c->active && c->need_switch) {
+    if (!c->active || !c->need_switch) {
+        return;
+    }
+    spin_lock_irqs_off(&sched_lock); /* interrupts are off: an interrupt's end */
+    if (c->need_switch) {
         schedule();
     }
     spin_unlock_irqs_off(&sched_lock);
