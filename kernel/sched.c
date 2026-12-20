@@ -54,6 +54,8 @@ struct cpu_sched {
     volatile bool active; /* takes threads */
     size_t cursor;        /* its round-robin search goes on after this slot */
     uint64_t switches_in; /* threads other than idle switched to */
+    uint64_t busy_ticks;  /* timer ticks with a thread other than idle running */
+    uint64_t idle_ticks;  /* timer ticks spent idle */
 };
 
 void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
@@ -213,13 +215,21 @@ unsigned int sched_active_cpus(void)
     return count;
 }
 
-bool sched_cpu_stats(unsigned int cpu, uint64_t *switches_in)
+bool sched_cpu_stats(unsigned int cpu, struct sched_cpu_stats *out)
 {
     if (cpu >= SMP_CPU_MAX || !cpus[cpu].active) {
         return false;
     }
-    *switches_in = cpus[cpu].switches_in;
+    out->switches_in = cpus[cpu].switches_in;
+    out->busy_ticks = cpus[cpu].busy_ticks;
+    out->idle_ticks = cpus[cpu].idle_ticks;
     return true;
+}
+
+void sched_lock_stats(uint64_t *acquired, uint64_t *contended)
+{
+    *acquired = sched_lock.acquired;
+    *contended = sched_lock.contended;
 }
 
 /* End a killed kernel thread that did not end itself within the grace
@@ -669,8 +679,10 @@ void sched_tick(void)
     if (c->active) {
         c->current->ticks++;
         if (c->current == &c->idle) {
+            c->idle_ticks++;
             c->need_switch = true; /* idle: look for a woken sleeper */
         } else {
+            c->busy_ticks++;
             if (c->quantum_left > 0) {
                 c->quantum_left--;
             }

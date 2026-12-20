@@ -55,11 +55,14 @@ struct spinlock {
     volatile uint32_t serving; /* the ticket that holds the lock */
     volatile uint32_t owner;   /* the kernel's: the holder's CPU index + 1, 0 if free */
     const char *name;          /* for panic messages */
+    /* Statistics, changed only by the holder: */
+    uint64_t acquired;  /* times taken */
+    uint64_t contended; /* times the taker had to wait */
 };
 
 #define SPINLOCK_INIT(text)                                                                        \
     {                                                                                              \
-        0, 0, 0, (text)                                                                            \
+        0, 0, 0, (text), 0, 0                                                                      \
     }
 
 /* Take the lock in turn, calling `poll` (if not NULL) while waiting: the
@@ -68,7 +71,9 @@ struct spinlock {
 static inline void spinlock_acquire_polling(struct spinlock *lock, void (*poll)(void))
 {
     const uint32_t ticket = atomic_fetch_add_u32(&lock->next, 1);
+    bool waited = false;
     while (__atomic_load_n(&lock->serving, __ATOMIC_ACQUIRE) != ticket) {
+        waited = true;
         if (poll != NULL) {
             poll();
         }
@@ -76,6 +81,8 @@ static inline void spinlock_acquire_polling(struct spinlock *lock, void (*poll)(
         __asm__ volatile("pause");
 #endif
     }
+    lock->acquired++;
+    lock->contended += waited ? 1 : 0;
 }
 
 static inline void spinlock_acquire(struct spinlock *lock)
@@ -87,7 +94,11 @@ static inline void spinlock_acquire(struct spinlock *lock)
 static inline bool spinlock_try_acquire(struct spinlock *lock)
 {
     const uint32_t serving = __atomic_load_n(&lock->serving, __ATOMIC_ACQUIRE);
-    return atomic_compare_exchange_u32(&lock->next, serving, serving + 1);
+    if (!atomic_compare_exchange_u32(&lock->next, serving, serving + 1)) {
+        return false;
+    }
+    lock->acquired++;
+    return true;
 }
 
 static inline void spinlock_release(struct spinlock *lock)

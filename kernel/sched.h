@@ -86,9 +86,17 @@ __attribute__((noreturn)) void sched_run_this_cpu(void);
 /* CPUs that run threads. */
 unsigned int sched_active_cpus(void);
 
-/* Threads (not counting idle) switched to on CPU `cpu`; false if that CPU
- * runs no threads. */
-bool sched_cpu_stats(unsigned int cpu, uint64_t *switches_in);
+struct sched_cpu_stats {
+    uint64_t switches_in; /* threads (not idle) switched to */
+    uint64_t busy_ticks;  /* timer ticks with a thread running */
+    uint64_t idle_ticks;  /* timer ticks idle */
+};
+
+/* CPU `cpu`'s counts; false if that CPU runs no threads. */
+bool sched_cpu_stats(unsigned int cpu, struct sched_cpu_stats *out);
+
+/* The scheduler lock: times taken, and times the taker had to wait. */
+void sched_lock_stats(uint64_t *acquired, uint64_t *contended);
 
 /* With more than one CPU running threads: threads pinned to each CPU and
  * free ones allocate, yield, sleep and start children at once; logged.

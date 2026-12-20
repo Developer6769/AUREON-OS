@@ -150,18 +150,45 @@ static void cpuinfo(struct text *t)
     }
     /* Per CPU running threads: what ran there. */
     for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
-        uint64_t switches_in;
-        if (!sched_cpu_stats(i, &switches_in)) {
+        struct sched_cpu_stats s;
+        if (!sched_cpu_stats(i, &s)) {
             continue;
         }
         add(t, "cpu ");
         add_number(t, i);
         add(t, ":     ");
-        add_number(t, switches_in);
+        add_number(t, s.switches_in);
         add(t, " thread switches, ");
         add_number(t, smp_cpus[i].user_calls);
         add(t, " system calls from programs\n");
     }
+}
+
+/* The scheduler per CPU, and its lock. */
+static void sched(struct text *t)
+{
+    add(t, "cpu switches busy-ticks idle-ticks\n");
+    for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
+        struct sched_cpu_stats s;
+        if (!sched_cpu_stats(i, &s)) {
+            continue;
+        }
+        add_number(t, i);
+        add(t, " ");
+        add_number(t, s.switches_in);
+        add(t, " ");
+        add_number(t, s.busy_ticks);
+        add(t, " ");
+        add_number(t, s.idle_ticks);
+        add(t, "\n");
+    }
+    uint64_t acquired, contended;
+    sched_lock_stats(&acquired, &contended);
+    add(t, "lock taken ");
+    add_number(t, acquired);
+    add(t, ", waited ");
+    add_number(t, contended);
+    add(t, "\n");
 }
 
 static void threads(struct text *t)
@@ -259,8 +286,9 @@ static const struct {
     const char *name;
     void (*write)(struct text *t);
 } files[] = {
-    {"version", version}, {"uptime", uptime}, {"meminfo", meminfo}, {"cpuinfo", cpuinfo},
-    {"threads", threads}, {"net", net},       {"arp", arp},         {"tcp", tcp},
+    {"version", version}, {"uptime", uptime},   {"meminfo", meminfo},
+    {"cpuinfo", cpuinfo}, {"threads", threads}, {"net", net},
+    {"arp", arp},         {"tcp", tcp},         {"sched", sched},
 };
 
 #define FILE_COUNT (sizeof files / sizeof files[0])
