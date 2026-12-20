@@ -61,7 +61,7 @@ tested in QEMU only, never on real hardware.
 | Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; the LAPIC timer as the tick; MSI for the e1000e and AHCI; no MSI-X |
 | ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
-| Scheduler and threads | `kernel/sched.c` | Implemented on every CPU (milestone 1 of [SMP_DESIGN.md](SMP_DESIGN.md)): 16 threads in one table under one lock, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs. No per-CPU run queues yet |
+| Scheduler and threads | `kernel/sched.c` | Implemented on every CPU ([SMP_DESIGN.md](SMP_DESIGN.md), [SMP_MILESTONE_2.md](SMP_MILESTONE_2.md)): 16 threads in one table (identity and lifecycle, under its own lock), a run queue per CPU with its own lock, work stealing by CPUs with nothing to run, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs, statistics in `/proc/sched`. No priorities |
 | SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Experimental (four CPUs in QEMU, `make test-smp`): APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
 | System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 39 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP sockets; no `fork` or signals |
@@ -130,7 +130,7 @@ this CPU only. Shared data is protected in one of three ways:
 - **Mutexes** (`kernel/sched.c`) with an owner for longer ones that may
   sleep: the VFS tree, the network stack.
 
-Left for later milestones: per-CPU run queues, device interrupts spread
+Left for later milestones: device interrupts spread
 over CPUs, threads per process (see [SMP_DESIGN.md](SMP_DESIGN.md)).
 
 ## Further reading

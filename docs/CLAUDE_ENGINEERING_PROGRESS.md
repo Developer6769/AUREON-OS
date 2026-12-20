@@ -108,7 +108,10 @@ Known issues (ROADMAP.md, open findings):
   via Limine MP (before bootloader memory is reclaimed), own stacks/TSS/
   LAPIC, idle with interrupts on; IPIs on 0x33; TLB shootdown of kernel
   pages; stop on panic. `make test-smp` (4 CPUs: stress, shootdown; a
-  mutation without the shootdown fails it). Left: per-CPU run queues.
+  mutation without the shootdown fails it).
+- [x] SMP milestone 2 ([SMP_MILESTONE_2.md](SMP_MILESTONE_2.md)): no global
+  lock per tick; a run queue per CPU with work stealing; `/proc/sched`;
+  `make test-smp8`.
 - [x] F3 / P1.5 (network): `net` receiver thread; MSI (`pci_enable_msi`,
   vector 0x31) on the e1000e, 10 ms polling otherwise; `sched_wake`;
   `netstat` counts interrupts. AHCI: MSI on vector 0x32, a command's
@@ -129,6 +132,6 @@ Known issues (ROADMAP.md, open findings):
   fuzzed images; a removed bounds check is caught. Tried in QEMU on a
   mke2fs disk. Left: ext2 writes, block queue, NVMe.
 - [ ] P1.7 IOMMU.
-- [ ] P2: per-CPU run queues, copy-on-write, block layer, ext2 writes,
+- [ ] P2: copy-on-write, block layer, ext2 writes,
   NVMe, desktop in user space. P3: IPv6, TLS, USB, audio, users and
   permissions (F10).

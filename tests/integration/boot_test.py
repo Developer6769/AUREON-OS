@@ -1845,7 +1845,7 @@ def expected_lines(case: str) -> list[str]:
                       rf"{SMP_PINNED if SMP_CPUS == SMP_PINNED else '[0-9]+'} "
                       rf"CPUs; {(SMP_PINNED + 3) * 4} child threads started and ended; "
                       rf"{(SMP_PINNED + 3) * 200} locked increments, none lost; [0-3] of 3 free "
-                      r"threads moved between CPUs$"]
+                      r"threads moved between CPUs; [0-9]+ stolen from other run queues$"]
         lines += [lit("[boot] early initialization complete"),
                   lit("[shell] AUREON OS shell; type 'help' for commands")]
         for _keys, step_lines in session_for(case):

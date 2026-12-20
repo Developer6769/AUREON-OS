@@ -112,7 +112,8 @@ IPIs are sent with `sched_lock` held; sending takes no lock.
 ## Later milestones
 
 2. Per-CPU run queues, each with its own lock; the thread table keeps
-   identity and state. Work stealing by idle CPUs.
+   identity and lifecycle. Work stealing by idle CPUs. **Done:** see
+   [SMP_MILESTONE_2.md](SMP_MILESTONE_2.md).
 3. Device interrupts spread over CPUs (I/O APIC destinations, MSI
    address), with the keyboard kept on the CPU that runs thread 0 or
    thread 0's waits turned into sleeps.

@@ -34,6 +34,16 @@ static inline void spin_unlock_irqs_off(struct spinlock *lock)
 }
 
 /* Take the lock; whether interrupts were on, for spin_unlock_irqrestore. */
+/* Take `lock` if it is free; never waits. Interrupts must be off. */
+static inline bool spin_trylock_irqs_off(struct spinlock *lock)
+{
+    if (!spinlock_try_acquire(lock)) {
+        return false;
+    }
+    atomic_store_u32(&lock->owner, smp_cpu_index() + 1);
+    return true;
+}
+
 static inline bool spin_lock_irqsave(struct spinlock *lock)
 {
     const bool enabled = cpu_interrupts_save();
