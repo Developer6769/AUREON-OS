@@ -11,9 +11,8 @@
 #include <stddef.h>
 
 /*
- * Set on the first panic. Only the boot CPU runs today, so a plain flag is
- * enough; with more CPUs this must become an atomic exchange, and the other
- * CPUs must be stopped.
+ * Set on the first panic, by an atomic exchange: of CPUs that panic at once,
+ * one reports and stops the others.
  */
 static volatile bool panic_in_progress = false;
 
@@ -22,10 +21,10 @@ __attribute__((noreturn)) void panic(const char *reason)
     /* No interrupt may run kernel code on top of a failed state. */
     __asm__ volatile("cli" : : : "memory");
 
-    if (panic_in_progress) {
+    /* One CPU reports; another that panics meanwhile just stops. */
+    if (__atomic_exchange_n(&panic_in_progress, true, __ATOMIC_SEQ_CST)) {
         cpu_halt_forever();
     }
-    panic_in_progress = true;
     smp_stop_others();
 
     console_set_alert(true);
