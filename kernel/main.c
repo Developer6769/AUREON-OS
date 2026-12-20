@@ -733,6 +733,33 @@ static void ap_run_threads(void *argument)
 
 /* Every CPU online runs threads, if each can have a tick of its own (the
  * LAPIC timer); else they stay idle and threads run on the boot CPU. */
+/* smpstress=SEED:ROUNDS (default 1:150) runs sched_smp_stress(). */
+static uint64_t parse_decimal(const char **text, const char *end)
+{
+    uint64_t value = 0;
+    for (; *text < end && **text >= '0' && **text <= '9'; (*text)++) {
+        value = value * 10 + (uint64_t)(**text - '0');
+    }
+    return value;
+}
+
+static void smp_stress_requested(void)
+{
+    uint64_t seed = 1;
+    uint64_t rounds = 150;
+    const char *value;
+    size_t length;
+    if (cmdline_find(kernel_cmdline, "smpstress", &value, &length)) {
+        const char *end = value + length;
+        seed = parse_decimal(&value, end);
+        if (value < end && *value == ':') {
+            value++;
+            rounds = parse_decimal(&value, end);
+        }
+    }
+    sched_smp_stress(seed, rounds > 100000 ? 100000 : (unsigned int)rounds);
+}
+
 static void start_threads_on_other_cpus(uint32_t timer_count)
 {
     const unsigned int online = smp_cpu_count();
@@ -819,6 +846,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     smp_self_test(); /* before other threads allocate: it counts the heap */
     start_threads_on_other_cpus(timer_count);
     sched_smp_self_test(); /* also counts the heap */
+    smp_stress_requested();
     battery_init();
     net_start_receiver();
     ahci_use_interrupts();

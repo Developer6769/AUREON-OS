@@ -43,6 +43,33 @@ static void *worker(void *argument)
     return NULL;
 }
 
+/* A clock that moves one unit per reading, and a deadlock report. */
+static uint64_t fake_now;
+static uint64_t fake_clock(void)
+{
+    return fake_now++;
+}
+
+static volatile uint32_t too_long_calls;
+static volatile uint32_t release_now;
+static void count_too_long(const struct spinlock *l)
+{
+    (void)l;
+    too_long_calls++;
+    atomic_store_u32(&release_now, 1); /* the holder may let go now */
+}
+
+static struct spinlock watched = SPINLOCK_INIT("watched");
+
+static void *watched_holder(void *argument)
+{
+    (void)argument;
+    while (atomic_load_u32(&release_now) == 0) {
+    }
+    spinlock_release(&watched);
+    return NULL;
+}
+
 int main(void)
 {
     CHECK_EQ(spinlock_held(&lock), false);
@@ -70,6 +97,22 @@ int main(void)
     CHECK_EQ(spinlock_held(&lock), false);
 
     uint32_t v = 5;
+    /* A wait past the limit is reported once, then goes on to the lock. */
+    spinlock_acquire(&watched); /* held until the report */
+    pthread_t holder;
+    pthread_create(&holder, NULL, watched_holder, NULL);
+    spinlock_acquire_watched(&watched, NULL, fake_clock, 5000, count_too_long);
+    pthread_join(holder, NULL);
+    CHECK_EQ(too_long_calls, 1u);
+    CHECK_EQ(spinlock_held(&watched), true);
+    CHECK_EQ(watched.contended, 1u);
+    spinlock_release(&watched);
+    /* A free lock is taken without reading the clock. */
+    const uint64_t clock_before = fake_now;
+    spinlock_acquire_watched(&watched, NULL, fake_clock, 5000, count_too_long);
+    CHECK_EQ(fake_now, clock_before);
+    spinlock_release(&watched);
+
     CHECK_EQ(atomic_compare_exchange_u32(&v, 4, 9), false);
     CHECK_EQ(v, 5);
     CHECK_EQ(atomic_compare_exchange_u32(&v, 5, 9), true);

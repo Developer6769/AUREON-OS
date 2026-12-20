@@ -68,21 +68,44 @@ struct spinlock {
 /* Take the lock in turn, calling `poll` (if not NULL) while waiting: the
  * kernel answers other CPUs' requests there (TLB shootdowns), which they
  * may be waiting on while they hold this lock. */
-static inline void spinlock_acquire_polling(struct spinlock *lock, void (*poll)(void))
+/*
+ * Take `lock`, calling poll() (if not NULL) while waiting. If clock is not
+ * NULL and the wait lasts more than `limit` units of clock(), too_long()
+ * is called, once: the kernel panics there (a wait that long is a
+ * deadlock, or a CPU stuck holding the lock); if it returns, the wait goes
+ * on. A ticket, once taken, cannot be given back.
+ */
+static inline void spinlock_acquire_watched(struct spinlock *lock, void (*poll)(void),
+                                            uint64_t (*clock)(void), uint64_t limit,
+                                            void (*too_long)(const struct spinlock *lock))
 {
     const uint32_t ticket = atomic_fetch_add_u32(&lock->next, 1);
     bool waited = false;
+    uint64_t start = 0;
+    uint32_t spins = 0;
     while (__atomic_load_n(&lock->serving, __ATOMIC_ACQUIRE) != ticket) {
-        waited = true;
+        if (!waited) {
+            waited = true;
+            start = clock != NULL ? clock() : 0;
+        }
         if (poll != NULL) {
             poll();
         }
 #if defined(__x86_64__)
         __asm__ volatile("pause");
 #endif
+        if (clock != NULL && ++spins % 1024 == 0 && clock() - start > limit) {
+            clock = NULL;
+            too_long(lock);
+        }
     }
     lock->acquired++;
     lock->contended += waited ? 1 : 0;
+}
+
+static inline void spinlock_acquire_polling(struct spinlock *lock, void (*poll)(void))
+{
+    spinlock_acquire_watched(lock, poll, NULL, 0, NULL);
 }
 
 static inline void spinlock_acquire(struct spinlock *lock)

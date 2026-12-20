@@ -218,6 +218,29 @@ static void trigger_lock_twice(void)
     spin_unlock_irqrestore(&lock, enabled);
 }
 
+/* CPU 0 keeps a spinlock; a thread on CPU 1 waits for it until the
+ * deadlock check reports. */
+static struct spinlock deadlock_lock = SPINLOCK_INIT("selftest: deadlock lock");
+
+static void deadlock_waiter(void *argument)
+{
+    (void)argument;
+    const bool enabled = spin_lock_irqsave(&deadlock_lock);
+    spin_unlock_irqrestore(&deadlock_lock, enabled);
+}
+
+static void trigger_lock_deadlock(void)
+{
+    const bool enabled = spin_lock_irqsave(&deadlock_lock);
+    cpu_interrupts_restore(enabled); /* held for good; CPU 0 goes on */
+    if (sched_spawn_on(1, "deadlock", deadlock_waiter, NULL) == 0) {
+        panic("selftest: lock-deadlock needs a second CPU");
+    }
+    for (;;) {
+        sched_sleep(100);
+    }
+}
+
 static void trigger_heap_bad_free(void)
 {
     uint64_t on_stack[4] __attribute__((aligned(16))) = {0};
@@ -298,6 +321,7 @@ static const struct selftest_case cases[] = {
     {"fb-fault", trigger_framebuffer_fault},
     {"mutex-not-owner", trigger_mutex_not_owner},
     {"lock-twice", trigger_lock_twice},
+    {"lock-deadlock", trigger_lock_deadlock},
     {"smep", trigger_smep},
     {"smap", trigger_smap},
     {"stack-smash", trigger_stack_smash},

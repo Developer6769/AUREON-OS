@@ -94,7 +94,13 @@ struct sched_cpu_stats {
     uint64_t lock_taken;  /* its run queue lock: times taken */
     uint64_t lock_waited; /* ... and times the taker had to wait */
     unsigned int queued;  /* threads ready on its queue, not running */
+    /* Scheduling latency: from becoming ready (spawned, woken, preempted)
+     * to running here, over latency_count switches. */
+    uint64_t latency_count, latency_total_us, latency_max_us;
 };
+
+/* TSC cycles in microseconds, at the rate measured since sched_init(). */
+uint64_t sched_cycles_to_us(uint64_t cycles);
 
 /* CPU `cpu`'s counts; false if that CPU runs no threads. */
 bool sched_cpu_stats(unsigned int cpu, struct sched_cpu_stats *out);
@@ -105,6 +111,14 @@ void sched_lock_stats(uint64_t *acquired, uint64_t *contended);
 /* With more than one CPU running threads: threads pinned to each CPU and
  * free ones allocate, yield, sleep and start children at once; logged.
  * Panics on a failure. Before other threads use the heap: it counts it. */
+/* Randomized stress on every CPU, `rounds` per worker, from `seed` (the
+ * same seed gives each worker the same actions; their interleaving still
+ * varies): kernel mappings (shootdowns), heap blocks, user address spaces
+ * made, run by a child (pinned to a random CPU half the time) and
+ * destroyed, wake-ups of sleepers asked to end meanwhile, a contended lock.
+ * Panics if anything is lost or ran where it should not. */
+void sched_smp_stress(uint64_t seed, unsigned int rounds);
+
 void sched_smp_self_test(void);
 
 /* Sleep for at least `ticks` timer ticks. */
