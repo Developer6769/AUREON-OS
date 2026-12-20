@@ -76,8 +76,8 @@ Ordered by impact. Each was confirmed by reading the code named.
 
 | # | Area | Finding | Where |
 |---|---|---|---|
-| A1 | Security | Randomness is not cryptographic. `random_u64()` is SplitMix64 over a TSC-stirred state, XORed with RDRAND when present. Without RDRAND every value (stack canary, ASLR offsets, TCP initial sequence numbers, DNS ids, ports) follows from the time stamp counter. | `kernel/random.c` |
-| A2 | Security / concurrency | `/dev/random` has its own generator: its own RDRAND loop and an xorshift fallback whose `static state` starts at 0, is never seeded and is changed without a lock. | `kernel/devfs.c: next_random()` |
+| A1 | Security | Randomness is not cryptographic. `random_u64()` is SplitMix64 over a TSC-stirred state, XORed with RDRAND when present. Without RDRAND every value (stack canary, ASLR offsets, TCP initial sequence numbers, DNS ids, ports) follows from the time stamp counter. **Fixed:** ChaCha20 (RFC 8439, `lib/chacha20.c`, test vectors in `test_chacha20`) with fast key erasure, seeded by SHA-256 over RDRAND and TSC samples, reseeded from RDRAND every 1024 calls. Without RDRAND it is still seeded from the TSC only, and the boot log says it is not cryptographic. | `kernel/random.c` |
+| A2 | Security / concurrency | `/dev/random` has its own generator: its own RDRAND loop and an xorshift fallback whose `static state` starts at 0, is never seeded and is changed without a lock. **Fixed:** `/dev/random` now reads `random_bytes()`, the locked kernel generator. | `kernel/devfs.c: next_random()` |
 | A3 | SMP | Threads run only on the boot CPU; the other CPUs idle. The scheduler has one global `current`, `quantum_left` and `need_switch`, so it cannot run on more than one CPU as written. | `kernel/sched.c` |
 | A4 | Drivers | No driver model: every driver is a fixed call in `kmain()`, each scans PCI itself, and nothing records which driver owns which device. | `kernel/main.c`, `drivers/*` |
 | A5 | Storage | No block-device layer: the VFS calls `ahci_read()`/`ahci_write()` directly, so only one AHCI disk can ever be mounted and no other controller (virtio-blk, NVMe) can be added without editing the VFS. | `kernel/vfs.c` |
@@ -133,10 +133,10 @@ DMA allocation API (needed before an IOMMU, A8); a CSPRNG (A1).
 
 ## Recommended order
 
-1. **One cryptographic random generator (A1, A2).** Small, contained,
+1. **One cryptographic random generator (A1, A2; done).** Small, contained,
    and every later security feature (canary, ASLR, TCP sequence numbers,
    future TLS) depends on it. ChaCha20 (RFC 8439, with its test vectors),
-   seeded from RDSEED/RDRAND and TSC jitter, reseeded from RDRAND; used
+   seeded from RDRAND and TSC jitter, reseeded from RDRAND; used
    by `/dev/random` too.
 2. **Block-device layer and a driver registry (A5, A4).** Removes the
    VFS's hard link to AHCI and the fixed init calls, without changing
