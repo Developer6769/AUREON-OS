@@ -64,6 +64,9 @@ int main(void)
     CHECK_EQ(atomic_count, (uint32_t)THREADS * ROUNDS);
     CHECK_EQ(overlaps, 0);
     CHECK_EQ(polls > 0, true); /* the polling threads waited, and polled */
+    /* Every acquisition counted, under the lock; four threads did wait. */
+    CHECK_EQ(lock.acquired, (uint64_t)THREADS * ROUNDS + 1);
+    CHECK_EQ(lock.contended > 0 && lock.contended <= lock.acquired, true);
     CHECK_EQ(spinlock_held(&lock), false);
 
     uint32_t v = 5;
