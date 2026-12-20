@@ -1753,7 +1753,7 @@ def expected_lines(case: str) -> list[str]:
         r"threads freed their heap memory",
         lit("[pipe] self-test: 12288 bytes through a 4096-byte pipe in order; the end "
             "seen when the writer left; a write with no reader failed"),
-        lit("[random] RDRAND in use for network identifiers"),
+        lit("[random] ChaCha20, seeded and reseeded from RDRAND"),
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
         # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,
         # SATA and SMBus controllers, the standard VGA and the e1000e NIC.
@@ -1859,7 +1859,7 @@ def build_command(args: argparse.Namespace) -> list[str]:
         *shlex.split(args.qemu),
         "-machine", "q35",
         # QEMU's default processor, plus SMEP and SMAP, which the kernel
-        # turns on, and RDRAND, for network identifiers.
+        # turns on, and RDRAND, to seed the random generator.
         "-cpu", "qemu64,+smep,+smap,+rdrand",
         "-m", "256M",
         *(["-smp", str(SMP_CPUS)] if args.case == "smp" else []),

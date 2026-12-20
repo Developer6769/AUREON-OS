@@ -15,7 +15,7 @@ virtio-net. It has not been tested on real network hardware.
 | DHCP | `lib/dhcp.c`, `net_dhcp()` | Unit-tested; run once at boot |
 | DNS | `lib/dns.c`, `net_lookup()` | Unit-tested; A records, following CNAMEs |
 | HTTP | `lib/http.c`; `wget` and `httpd` in `kernel/shell.c` | HTTP/1.0, no TLS |
-| Random identifiers | `kernel/random.c` | RDRAND where present, otherwise TSC timing |
+| Random identifiers | `kernel/random.c` | ChaCha20 seeded from RDRAND where present, otherwise TSC timing |
 | TCP sockets for programs (`connect`, `listen`, `accept`, then `read`, `write_fd`, `close`) | `kernel/syscall.c` over `kernel/tcp.c` | Implemented; `fetch` (user/fetch.c) uses them; boot test |
 | IPv6, TLS, UDP sockets for programs | | Not implemented |
 
@@ -136,14 +136,14 @@ included, each with a 64 KiB receive ring.
 
 The numbers that other hosts must not guess (TCP initial sequence numbers
 and local ports, DNS ids and ports, DHCP transaction ids) come from
-`random_u32()` in `kernel/random.c`. Where the processor has RDRAND, every
-number mixes in its output. Without it, they come from the time-stamp
-counter, sampled at boot and at each call and stirred into a SplitMix64
-state: hard to predict from the network, but not cryptographic. The boot
-log says which is in use:
+`random_u32()` in `kernel/random.c`: a ChaCha20 generator (RFC 8439, fast
+key erasure) seeded by SHA-256 over RDRAND output and time-stamp counter
+samples, and reseeded from RDRAND every 1024 calls. Without RDRAND only the
+TSC samples seed it: hard to predict from the network, but not
+cryptographic. The boot log says which is in use:
 
 ```
-[random] RDRAND in use for network identifiers
+[random] ChaCha20, seeded and reseeded from RDRAND
 ```
 
 ## HTTP
