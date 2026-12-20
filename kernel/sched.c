@@ -6,6 +6,7 @@
 #include "kernel/sched.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/paging.h"
 #include "arch/x86_64/smp.h"
 #include "arch/x86_64/spinlock.h"
 #include "arch/x86_64/tss.h"
@@ -1210,6 +1211,104 @@ static void write_number(uint64_t value)
     console_write(number);
 }
 
+/* ---- User-space TLB shootdown ------------------------------------------ */
+
+#define UTLB_ADDRESS   0x400000ull /* a user-half page of the test's space */
+#define UTLB_OLD_VALUE 0x4f4c442d55534552ull
+#define UTLB_NEW_VALUE 0x4e45572d55534552ull
+
+static volatile uint64_t utlb_seen[2];
+static volatile uint32_t utlb_ready;
+static volatile uint32_t utlb_go;
+
+/* Runs on CPU 1 in the test's address space: reads the user page (its
+ * translation is then in CPU 1's TLB), waits, and reads it again. */
+static void utlb_reader(void *argument)
+{
+    (void)argument;
+    volatile const uint64_t *page = (volatile const uint64_t *)UTLB_ADDRESS;
+    cpu_stac(); /* SMAP: the kernel reads a user page on purpose */
+    utlb_seen[0] = *page;
+    cpu_clac();
+    atomic_store_u32(&utlb_ready, 1);
+    while (atomic_load_u32(&utlb_go) == 0) {
+        cpu_pause();
+    }
+    cpu_stac();
+    utlb_seen[1] = *page;
+    cpu_clac();
+}
+
+/*
+ * A user page of an address space loaded on CPU 1 is unmapped and freed
+ * from CPU 0, and a new page mapped in its place: CPU 1 must read the new
+ * one, which only a shootdown makes sure of (vmm_space_unmap_free()). The
+ * space is then destroyed by reap() once its thread has ended there.
+ */
+static void user_tlb_test(void)
+{
+    const uint64_t free_before = pmm_free_page_count();
+    const uint64_t space = vmm_space_create();
+    volatile uint64_t *old_page =
+        space != 0 ? (volatile uint64_t *)vmm_space_map_new(space, UTLB_ADDRESS, PTE_NO_EXECUTE)
+                   : NULL;
+    if (old_page == NULL) {
+        panic("sched user TLB test: no memory");
+    }
+    *old_page = UTLB_OLD_VALUE;
+    uint64_t old_frame = 0, flags = 0;
+    vmm_space_translate(space, UTLB_ADDRESS, &old_frame, &flags);
+
+    const bool enabled = spin_lock_irqsave(&sched_lock);
+    const struct thread *t = spawn_locked(space, "utlb-reader", utlb_reader, NULL, 1);
+    const uint32_t id = t != NULL ? t->id : 0;
+    spin_unlock_irqrestore(&sched_lock, enabled);
+    if (id == 0) {
+        panic("sched user TLB test: cannot start the reader");
+    }
+    const uint64_t deadline = pit_ticks() + 10 * 100;
+    while (atomic_load_u32(&utlb_ready) == 0 && pit_ticks() < deadline) {
+        sched_sleep(1);
+    }
+    if (atomic_load_u32(&utlb_ready) == 0) {
+        panic("sched user TLB test: the reader did not run on CPU 1");
+    }
+
+    const uint64_t shootdowns_before = smp_shootdown_count();
+    if (!vmm_space_unmap_free(space, UTLB_ADDRESS)) {
+        panic("sched user TLB test: the page was not mapped");
+    }
+    /* Hold the freed frame, so the new page is another one: a stale
+     * translation then reads the held frame, not the new value. */
+    const uint64_t held = pmm_alloc_page();
+    volatile uint64_t *new_page =
+        (volatile uint64_t *)vmm_space_map_new(space, UTLB_ADDRESS, PTE_NO_EXECUTE);
+    uint64_t new_frame = 0;
+    if (held == 0 || new_page == NULL ||
+        !vmm_space_translate(space, UTLB_ADDRESS, &new_frame, &flags) || new_frame == old_frame) {
+        panic("sched user TLB test: could not map a different page");
+    }
+    *new_page = UTLB_NEW_VALUE;
+    const uint64_t shootdowns = smp_shootdown_count() - shootdowns_before;
+    atomic_store_u32(&utlb_go, 1);
+    if (!wait_ended(id, 10 * 100)) {
+        panic("sched user TLB test: the reader did not end");
+    }
+    pmm_free_page(held);
+    const bool again = spin_lock_irqsave(&sched_lock);
+    reap(); /* destroys the space: its thread ended on CPU 1 */
+    spin_unlock_irqrestore(&sched_lock, again);
+    if (utlb_seen[0] != UTLB_OLD_VALUE || utlb_seen[1] != UTLB_NEW_VALUE) {
+        panic("sched user TLB test: CPU 1 kept a stale user translation");
+    }
+    if (pmm_free_page_count() != free_before) {
+        panic("sched user TLB test: the address space's pages were not all freed");
+    }
+    console_write("[sched] user TLB shootdown: CPU 1 read the remapped user page (");
+    write_number(shootdowns);
+    console_write(" shootdown); the space was freed after its thread ended there\n");
+}
+
 void sched_smp_self_test(void)
 {
     const unsigned int cpu_count = sched_active_cpus();
@@ -1294,4 +1393,5 @@ void sched_smp_self_test(void)
     }
     write_number(steals);
     console_write(" stolen from other run queues\n");
+    user_tlb_test();
 }
