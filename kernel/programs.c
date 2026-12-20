@@ -36,6 +36,7 @@ DECLARE(ps);
 DECLARE(top);
 DECLARE(memtest);
 DECLARE(fetch);
+DECLARE(filetest);
 
 #define PROGRAM(name)                                                                              \
     {                                                                                              \
@@ -43,12 +44,12 @@ DECLARE(fetch);
     }
 
 const struct program programs[] = {
-    PROGRAM(hello),    PROGRAM(tree),  PROGRAM(worm), PROGRAM(note),  PROGRAM(life),
-    PROGRAM(starfall), PROGRAM(fault), PROGRAM(spin), PROGRAM(churn), PROGRAM(spawn),
-    PROGRAM(copy),     PROGRAM(env),   PROGRAM(sh),   PROGRAM(init),  PROGRAM(echo),
-    PROGRAM(cat),      PROGRAM(ls),    PROGRAM(cp),   PROGRAM(mv),    PROGRAM(rm),
-    PROGRAM(mkdir),    PROGRAM(grep),  PROGRAM(wc),   PROGRAM(ps),    PROGRAM(top),
-    PROGRAM(memtest),  PROGRAM(fetch),
+    PROGRAM(hello),    PROGRAM(tree),  PROGRAM(worm),     PROGRAM(note),  PROGRAM(life),
+    PROGRAM(starfall), PROGRAM(fault), PROGRAM(spin),     PROGRAM(churn), PROGRAM(spawn),
+    PROGRAM(copy),     PROGRAM(env),   PROGRAM(sh),       PROGRAM(init),  PROGRAM(echo),
+    PROGRAM(cat),      PROGRAM(ls),    PROGRAM(cp),       PROGRAM(mv),    PROGRAM(rm),
+    PROGRAM(mkdir),    PROGRAM(grep),  PROGRAM(wc),       PROGRAM(ps),    PROGRAM(top),
+    PROGRAM(memtest),  PROGRAM(fetch), PROGRAM(filetest),
 };
 
 const size_t program_count = sizeof programs / sizeof programs[0];

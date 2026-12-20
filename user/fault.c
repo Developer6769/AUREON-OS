@@ -99,16 +99,16 @@ static int bad_files(void)
     wrong += agrees ? 0 : 1;
     wrong += expect_error("stat into the kernel", stat("hello", (struct file_stat *)KERNEL_ADDRESS),
                           ERR_BAD_ADDRESS);
-    /* dup: a second descriptor reads the same file from where it was. */
+    /* dup: a second descriptor on the same open file, sharing its offset. */
     const long first = open("/bin/hello", OPEN_READ);
     char a[4] = {0}, b[4] = {0}, c[4] = {0};
     read(first, a, 2); /* "\x7fE" */
     const long second = dup(first);
-    read(second, b, 2);           /* "LF": the copy goes on from where the first was */
-    const long more = read(first, c, 2); /* "LF" again: the first's offset is its own */
+    read(second, b, 2);                  /* "LF": the copy goes on from where the first was */
+    const long more = read(first, c, 2); /* 2, 1 (64-bit, little-endian): the offset is shared */
     const int dupped = second > first && more == 2 && a[0] == 0x7f && b[0] == 'L' && b[1] == 'F' &&
-                       c[0] == 'L' && c[1] == 'F';
-    print(dupped ? "dup: a second descriptor, its own offset\n" : "dup: WRONG\n");
+                       c[0] == 2 && c[1] == 1;
+    print(dupped ? "dup: a second descriptor, one shared offset\n" : "dup: WRONG\n");
     wrong += dupped ? 0 : 1;
     close(second);
     close(first);
@@ -128,13 +128,13 @@ static int bad_files(void)
     const long again = open("/bin", OPEN_DIRECTORY);
     wrong += expect_error("readdir into 1 byte", readdir(again, small, 1), ERR_ARGUMENTS);
     close(again);
-    wrong += expect_error("open a file as a directory", open("/bin/hello", OPEN_DIRECTORY),
-                          ERR_NOT_DIR);
+    wrong +=
+        expect_error("open a file as a directory", open("/bin/hello", OPEN_DIRECTORY), ERR_NOT_DIR);
     /* write_at: "abcdef", then "XY" at 2 and "Z" at 8 (past a 2-byte hole). */
     const long w = open("/tmp/at", OPEN_WRITE);
     write_fd(w, "abcdef", 6);
-    const long placed = seek(w, 2) == 2 && write_at(w, "XY", 2) == 2 && seek(w, 8) == 8 &&
-                        write_at(w, "Z", 1) == 1;
+    const long placed =
+        seek(w, 2) == 2 && write_at(w, "XY", 2) == 2 && seek(w, 8) == 8 && write_at(w, "Z", 1) == 1;
     close(w);
     char at[16] = {0};
     const long size = read_file("/tmp/at", at, sizeof at);

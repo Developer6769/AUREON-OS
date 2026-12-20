@@ -27,6 +27,7 @@ PROGRAM spawn
 PROGRAM copy
 PROGRAM env
 PROGRAM memtest
+PROGRAM filetest
 PROGRAM fetch
 PROGRAM top
 PROGRAM ps

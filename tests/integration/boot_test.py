@@ -910,7 +910,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("chdir /bin, then open hello: found"),
         lit("stat: /bin a directory, hello's size its bytes"),
         lit("stat into the kernel: refused"),
-        lit("dup: a second descriptor, its own offset"),
+        lit("dup: a second descriptor, one shared offset"),
         lit("dup a closed descriptor: refused"),
         lit("readdir /bin: every entry once, hello among them"),
         lit("read from a directory: refused"),
@@ -1126,6 +1126,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("memtest") + ("ret",), [
         lit(f"{PROMPT}memtest"),
         lit("memtest: 20 rounds of 8 MiB zeroed, kept and freed; no page lost; 16 regions")]),
+    # Open-file descriptions: dup and a child's standard input share one
+    # offset with the original (docs/VFS_DESIGN.md).
+    (keys_for("filetest") + ("ret",), [
+        lit(f"{PROMPT}filetest"),
+        lit("filetest: dup and a child share one offset; close leaves the other open")]),
     (keys_for("memtest after") + ("ret",), [
         lit(f"{PROMPT}memtest after"),
         r"\[process\] memtest: page fault at rip=0x[0-9a-f]+, address 0x00001[0-9a-f]{11}; "

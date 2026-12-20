@@ -330,7 +330,8 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # the kernel image by kernel/programs.asm. No SSE: the kernel does not save
 # FPU state when it switches threads.
 USER_PROGRAMS := hello fault spin churn tree worm note life starfall spawn copy env \
-                 sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch
+                 sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
+                 filetest
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
