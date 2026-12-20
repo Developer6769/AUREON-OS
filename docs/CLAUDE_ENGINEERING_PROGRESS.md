@@ -47,13 +47,12 @@ On `d1ea719` every target was run and passed: check-format, unit-test
 `make test-power`, `make test-install`, `make test-virtio`,
 `make test-fallback`.
 
-## Outstanding, in order
+## Outstanding
 
-From [ROADMAP.md](ROADMAP.md), P1:
-
-1. `dup`, `readdir`, writing at an offset (rest of P1.2).
-2. Interrupt-driven network cards and disk (P1.5, F3).
-3. Spinlocks, atomics and per-CPU data on one CPU (P1.6); only then SMP.
+The items once listed here (`dup`, `readdir`, `write_at`; interrupt-driven
+cards and disk; spinlocks and per-CPU data) are done: see the checklist
+below. What is open is in [ENGINEERING_AUDIT.md](ENGINEERING_AUDIT.md) and
+[ROADMAP.md](ROADMAP.md).
 
 Known limits of what was added:
 
@@ -62,8 +61,8 @@ Known limits of what was added:
   another program's included.
 - F7 has no test that measures the memory coming back.
 
-Not started: everything in P2 and P3 (user-space shell and init, SMP,
-sockets, mmap, ext2/NVMe, user-space desktop, IPv6, TLS, audio).
+Not started: block layer and NVMe, the desktop in user space, IPv6, TLS,
+audio, users and permissions.
 
 ## Mission checklist (second mission, from 2026-12-19)
 
@@ -104,11 +103,12 @@ Known issues (ROADMAP.md, open findings):
   across context_switch), process table and console converted; per-CPU
   data and per-CPU lock owners; waits poll for shootdowns; `lock-twice`
   fault case.
-- [~] P2.3 SMP (branch `feature/aureon-kernel-evolution`): APs started
+- [x] P2.3 SMP milestone 1 (`1e0025c`, [SMP_DESIGN.md](SMP_DESIGN.md)):
+  threads and programs on every CPU. Earlier: APs started
   via Limine MP (before bootloader memory is reclaimed), own stacks/TSS/
   LAPIC, idle with interrupts on; IPIs on 0x33; TLB shootdown of kernel
   pages; stop on panic. `make test-smp` (4 CPUs: stress, shootdown; a
-  mutation without the shootdown fails it). Left: threads on APs.
+  mutation without the shootdown fails it). Left: per-CPU run queues.
 - [x] F3 / P1.5 (network): `net` receiver thread; MSI (`pci_enable_msi`,
   vector 0x31) on the e1000e, 10 ms polling otherwise; `sched_wake`;
   `netstat` counts interrupts. AHCI: MSI on vector 0x32, a command's
@@ -129,6 +129,6 @@ Known issues (ROADMAP.md, open findings):
   fuzzed images; a removed bounds check is caught. Tried in QEMU on a
   mke2fs disk. Left: ext2 writes, block queue, NVMe.
 - [ ] P1.7 IOMMU.
-- [ ] P2: SMP, sockets for programs, mmap/demand paging/COW, block layer,
-  ext2, NVMe, desktop in user space. P3: IPv6, TLS, USB, audio, users and
+- [ ] P2: per-CPU run queues, copy-on-write, block layer, ext2 writes,
+  NVMe, desktop in user space. P3: IPv6, TLS, USB, audio, users and
   permissions (F10).

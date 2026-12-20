@@ -16,7 +16,7 @@ see [ROADMAP.md](ROADMAP.md).
  │  In-kernel applications   kernel/shell.c (shell, ~80 commands, pipes, scripts)      │
  │                           kernel/desktop.c (framebuffer desktop)  kernel/edit.c     │
  │                                                                                     │
- │  Services   kernel/vfs.c ── lib/ramfs.c, kernel/procfs.c, kernel/devfs.c, lib/fat.c │
+ │  Services   kernel/vfs.c ── lib/ramfs.c, procfs.c, devfs.c, lib/fat.c, lib/ext2.c    │
  │             kernel/net.c, kernel/tcp.c ── lib/net.c, dhcp.c, dns.c, http.c         │
  │             kernel/acpi.c ── lib/aml.c (battery, embedded controller)               │
  │             kernel/process.c, syscall.c, usercopy.c   kernel/random.c   console.c   │
@@ -31,8 +31,9 @@ see [ROADMAP.md](ROADMAP.md).
  │             mouse, PIT, RTC, PCI, AHCI (SATA), e1000/e1000e, virtio-net             │
  └───────────────────────────────────── int 0x80 ──────────────────────────────────────┘
  ┌──────────────────────────────── ring 3: programs ───────────────────────────────────┐
- │  user/*.c: static ELF64, built into the kernel image, installed in /bin at boot     │
- │  (hello, fault, spin, churn, note, tree, life, worm, starfall); user/aureon.h       │
+ │  user/*.c: static ELF64, built into the kernel image, installed at boot:            │
+ │  /sbin/init, /bin/sh, utilities (ls cat cp mv rm mkdir grep wc echo env ps top      │
+ │  fetch ...), tests and games; user/aureon.h is their system-call library            │
  └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -43,8 +44,11 @@ AddressSanitizer and UBSan (`tests/unit/`).
 
 ## Subsystem inventory
 
-Status: **Implemented** (works and is tested), **Partial** (works, with
-the gaps named), **Missing**.
+Status: **Implemented** (works, and a test named in
+[TESTING.md](TESTING.md) fails without it), **Partial** (works and is
+tested, with the gaps named), **Experimental** (works in the tests, but
+new and tested in one configuration only), **Missing**. Everything is
+tested in QEMU only, never on real hardware.
 
 | Subsystem | Files | Status |
 |---|---|---|
@@ -58,7 +62,7 @@ the gaps named), **Missing**.
 | ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
 | Scheduler and threads | `kernel/sched.c` | Implemented on every CPU (milestone 1 of [SMP_DESIGN.md](SMP_DESIGN.md)): 16 threads in one table under one lock, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs. No per-CPU run queues yet |
-| SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Partial: APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
+| SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Experimental (four CPUs in QEMU, `make test-smp`): APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
 | System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 39 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP sockets; no `fork` or signals |
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
@@ -67,22 +71,25 @@ the gaps named), **Missing**.
 | ext2 | `lib/ext2.c` | Partial: read-only (files, directories, holes, indirect blocks); mounted at `/disk` when the disk holds no FAT; no writes, links or ext3/4 features |
 | Block storage | `drivers/storage/ahci.c` | Partial: one AHCI port, completed by MSI (polled without it), a one-page bounce buffer; no request queue |
 | PCI | `drivers/pci/` | Partial: bus scan by port I/O; no driver registration or matching |
-| Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`, polled |
+| Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`; frames handled by the `net` thread, on the e1000e's MSI, the others polled every 10 ms (no MSI-X) |
 | Network stack | `kernel/net.c`, `kernel/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |
-| Console and shell | `kernel/console.c`, `kernel/shell.c` | Implemented in the kernel |
+| Console and shell | `kernel/console.c`, `kernel/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |
+| User-space shell and init | `user/sh.c`, `user/init.c`, `user/*.c` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |
 | Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel, fixed windows, PS/2 mouse; no window manager or GUI programs |
 | Driver framework | | Missing: each driver is found and started by name from `kmain()` |
 | IOMMU | | Missing |
-| Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers, mtools interop, QEMU boot tests on two network cards, install, power, 21 fault-injection boots |
+| Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers (47 suites), mtools interop, QEMU boot tests on two network cards, install, power, the PIC/PIT fallback, four CPUs, 22 fault-injection boots |
 
 ## Boot sequence
 
 `kmain()` in `kernel/main.c`, in order: serial, GDT, TSS, IDT, the
 PICs, the memory map, physical memory, the kernel's own page tables (W^X),
 SMEP, SMAP, guarded IST stacks, heap, framebuffer console; then, on the
-guarded kernel stack: reclaim the bootloader's memory, LAPIC, PIT,
-scheduler, random source, keyboard, PCI, AHCI, network card, DHCP, VFS and
-`/disk`, ACPI and the battery, then the shell. See [BOOT_PROCESS.md](BOOT_PROCESS.md).
+guarded kernel stack: LAPIC, the other CPUs (started, then idle), reclaim
+the bootloader's memory, PIT, scheduler, random source, keyboard, PCI,
+AHCI, network card, DHCP, VFS and `/disk`, ACPI, the I/O APIC, the LAPIC
+timer as the tick, the SMP self-test, threads on the other CPUs, the
+battery, the network receiver thread, then the shell. See [BOOT_PROCESS.md](BOOT_PROCESS.md).
 
 ## Kernel and user space
 
@@ -93,8 +100,8 @@ ring 3, through 39 system calls; among them a shell (`/bin/sh`, started by
 
 | To move to user space | Missing first |
 |---|---|
-| The shell | Pipes and `dup`; descriptors for the console; a console read and terminal control call; directory listing by descriptor; environment passing |
-| Utilities (`ls`, `cat`, `cp`, ...) | Directory listing by descriptor; `copy` (user/copy.c) already shows the file calls are enough for simple ones |
+| The shell that boots | `/bin/sh` exists; left: line editing and completion in user space (a terminal control call), job control (Ctrl+C reaching a child), and the kernel shell's ~80 built-ins as programs |
+| Utilities | The basic ones are in `/bin`; the kernel shell's own versions are still what it runs first |
 | Network services (`httpd`, `wget`) | The TCP socket calls exist (`fetch` uses them); left: the programs themselves, and UDP |
 | The desktop | Mapping the framebuffer (or a shared buffer) into a process, and mouse and keyboard events by system call |
 
