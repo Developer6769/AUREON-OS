@@ -354,6 +354,25 @@ static void free_level(uint64_t table, unsigned int level, unsigned int entries)
     tables_used--;
 }
 
+/* The root each CPU has loaded (vmm_space_switch()), so that a change to
+ * an address space reaches the TLBs that may hold it. */
+static uint64_t loaded_root[SMP_CPU_MAX];
+
+/* Whether a CPU other than this one has `root` loaded. Interrupts are off. */
+static bool loaded_elsewhere(uint64_t root)
+{
+    /* After the page table change: a CPU that loads `root` from here on
+     * reads the changed tables, and one that loaded it before is seen. */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    const unsigned int self = smp_cpu_index();
+    for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
+        if (i != self && __atomic_load_n(&loaded_root[i], __ATOMIC_SEQ_CST) == root) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool vmm_space_unmap_free(uint64_t root, uint64_t virtual_address)
 {
     if (virtual_address >= VMM_USER_END) {
@@ -364,9 +383,11 @@ bool vmm_space_unmap_free(uint64_t root, uint64_t virtual_address)
     uint64_t physical = 0;
     const bool unmapped = page_table_unmap(&context, virtual_address, &physical) == PAGE_TABLE_OK;
     if (unmapped) {
-        /* shortcut: only the boot CPU runs programs, so only its TLB can
-         * hold user translations; shoot down here once APs run threads. */
-        if ((cpu_read_cr3() & PTE_ADDRESS_MASK) == root) {
+        /* Only CPUs with the space loaded can hold the translation: a CR3
+         * load drops every user one (no PCIDs, no global user pages). */
+        if (loaded_elsewhere(root)) {
+            smp_tlb_flush(virtual_address); /* here too */
+        } else if ((cpu_read_cr3() & PTE_ADDRESS_MASK) == root) {
             cpu_invlpg(virtual_address);
         }
         pmm_free_page(physical);
@@ -381,7 +402,11 @@ void vmm_space_destroy(uint64_t root)
         return;
     }
     const bool enabled = spin_lock_irqsave(&vmm_lock);
+    if (loaded_elsewhere(root)) {
+        panic("vmm: an address space was destroyed while another CPU has it loaded");
+    }
     if ((cpu_read_cr3() & PTE_ADDRESS_MASK) == root) {
+        __atomic_store_n(&loaded_root[smp_cpu_index()], kernel_space.root, __ATOMIC_SEQ_CST);
         cpu_write_cr3(kernel_space.root);
     }
     /* Only the user half: the kernel half's tables are shared. */
@@ -394,9 +419,13 @@ void vmm_space_switch(uint64_t root)
     if (root == 0) {
         root = kernel_space.root;
     }
+    const bool enabled = cpu_interrupts_save(); /* stay on this CPU */
+    /* Recorded before the load: see loaded_elsewhere(). */
+    __atomic_store_n(&loaded_root[smp_cpu_index()], root, __ATOMIC_SEQ_CST);
     if ((cpu_read_cr3() & PTE_ADDRESS_MASK) != root) {
         cpu_write_cr3(root);
     }
+    cpu_interrupts_restore(enabled);
 }
 
 uint64_t vmm_kernel_root(void)

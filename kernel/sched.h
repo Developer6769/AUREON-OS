@@ -8,9 +8,12 @@
  * interrupt returns. Threads can also give up the CPU (sched_yield()),
  * sleep for a number of ticks, and exit.
  *
- * Data shared between threads needs protecting: with interrupts disabled,
- * no other thread can run (there is one CPU). The kernel heap and the
- * console are protected that way.
+ * Threads run on every CPU that sched_run_this_cpu() was called on (the
+ * boot CPU from sched_init()); a thread runs on one CPU at a time, and may
+ * move between CPUs unless it was pinned (sched_spawn_on(); thread 0 is
+ * pinned to the boot CPU). Data shared between threads needs a lock:
+ * turning interrupts off keeps other threads off this CPU only. See
+ * docs/SMP_DESIGN.md.
  */
 #ifndef AUREON_KERNEL_SCHED_H
 #define AUREON_KERNEL_SCHED_H
@@ -71,6 +74,26 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
 
 /* Let the next ready thread run, if there is one. */
 void sched_yield(void);
+
+/* Like sched_spawn(), but the thread only ever runs on CPU `cpu`. */
+uint32_t sched_spawn_on(unsigned int cpu, const char *name, void (*entry)(void *argument),
+                        void *argument);
+
+/* On an AP, with its timer ticking: from now on this CPU runs threads.
+ * The code calling it becomes the CPU's idle thread; never returns. */
+__attribute__((noreturn)) void sched_run_this_cpu(void);
+
+/* CPUs that run threads. */
+unsigned int sched_active_cpus(void);
+
+/* Threads (not counting idle) switched to on CPU `cpu`; false if that CPU
+ * runs no threads. */
+bool sched_cpu_stats(unsigned int cpu, uint64_t *switches_in);
+
+/* With more than one CPU running threads: threads pinned to each CPU and
+ * free ones allocate, yield, sleep and start children at once; logged.
+ * Panics on a failure. Before other threads use the heap: it counts it. */
+void sched_smp_self_test(void);
 
 /* Sleep for at least `ticks` timer ticks. */
 void sched_sleep(uint64_t ticks);

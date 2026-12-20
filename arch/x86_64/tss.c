@@ -88,7 +88,13 @@ void tss_set_ist_stack(unsigned int slot, uint64_t stack_top)
 
 void tss_set_kernel_stack(uint64_t stack_top)
 {
-    tss.rsp[0] = stack_top;
+    /* This CPU's TSS: interrupts are off, so the CPU cannot change. */
+    const unsigned int cpu = smp_cpu_index();
+    if (cpu == 0) {
+        tss.rsp[0] = stack_top;
+    } else {
+        cpu_tss[cpu].rsp[0] = stack_top;
+    }
 }
 
 uint64_t tss_ist_stack(unsigned int slot)

@@ -215,9 +215,12 @@ POWER_EXIT_SECONDS = 10
 # Ends turning the machine off.
 FALLBACK_CMDLINE = "ioapic=off lapictimer=off"
 # SMP: four CPUs. The APs start, every CPU allocates at once, a TLB
-# shootdown reaches them all; then programs still run. Ends turning the
+# shootdown reaches them all; then every CPU runs threads: pinned and free
+# kernel threads at once, then four programs at once, after which every
+# CPU must have handled system calls from programs. Ends turning the
 # machine off.
 SMP_CPUS = 4
+SMP_BUSY = "; ".join(["spin 3 > /dev/null &"] * SMP_CPUS)
 SESSION_CASES = ("install", "installed", "fallback", "smp")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
@@ -1671,6 +1674,18 @@ SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("sleep 1") + ("ret",), [lit(f"{PROMPT}sleep 1")]),
     (keys_for('sh -c "echo four cpus | wc"') + ("ret",), [
         lit(f'{PROMPT}sh -c "echo four cpus | wc"'), r"^ +1 +2 +10$"]),
+    # Four programs at once (busy, with a system call per loop), then
+    # memtest alone: no page was lost while they ran on every CPU.
+    (keys_for(f'sh -c "{SMP_BUSY}; wait"') + ("ret",), [
+        lit(f'{PROMPT}sh -c "{SMP_BUSY}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(4)]]),
+    (keys_for("memtest") + ("ret",), [
+        lit(f"{PROMPT}memtest"),
+        lit("memtest: 20 rounds of 8 MiB zeroed, kept and freed; no page lost; 16 regions")]),
+    (keys_for("grep cpu /proc/cpuinfo") + ("ret",), [
+        lit(f"{PROMPT}grep cpu /proc/cpuinfo"),
+        r"^cpu 0: +[0-9]+ thread switches, [0-9]+ system calls from programs$",
+        *[rf"^cpu {i}: +[1-9][0-9]* thread switches, [1-9][0-9]* system calls from programs$"
+          for i in range(1, SMP_CPUS)]]),
     SHUTDOWN_STEP,
 ]
 FALLBACK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
@@ -1816,7 +1831,14 @@ def expected_lines(case: str) -> list[str]:
             lines += [lit(f"[smp] stress: {SMP_CPUS} CPUs x 3000 rounds of kmalloc, kfree and "
                           f"page allocation; {SMP_CPUS * 3000} locked increments, none lost"),
                       lit(f"[smp] TLB shootdown: {SMP_CPUS - 1} of {SMP_CPUS - 1} other CPUs "
-                          "read the remapped page (1 shootdown)")]
+                          "read the remapped page (1 shootdown)"),
+                      lit(f"[sched] threads run on {SMP_CPUS} CPUs, each with its own LAPIC "
+                          "timer tick"),
+                      rf"^\[sched\] SMP self-test: {SMP_CPUS + 3} threads \({SMP_CPUS} pinned, "
+                      rf"one per CPU\) x 200 rounds of kmalloc, kfree and pages on {SMP_CPUS} "
+                      rf"CPUs; {(SMP_CPUS + 3) * 4} child threads started and ended; "
+                      rf"{(SMP_CPUS + 3) * 200} locked increments, none lost; [0-3] of 3 free "
+                      r"threads moved between CPUs$"]
         lines += [lit("[boot] early initialization complete"),
                   lit("[shell] AUREON OS shell; type 'help' for commands")]
         for _keys, step_lines in session_for(case):

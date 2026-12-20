@@ -5,6 +5,7 @@
 
 #include "arch/x86_64/cpuid.h"
 #include "arch/x86_64/cpuid_decode.h"
+#include "arch/x86_64/smp.h"
 #include "drivers/timer/pit.h"
 #include "kernel/net.h"
 #include "kernel/sched.h"
@@ -146,6 +147,20 @@ static void cpuinfo(struct text *t)
         add(t, "\nfeatures:  ");
         add(t, features);
         add(t, "\n");
+    }
+    /* Per CPU running threads: what ran there. */
+    for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
+        uint64_t switches_in;
+        if (!sched_cpu_stats(i, &switches_in)) {
+            continue;
+        }
+        add(t, "cpu ");
+        add_number(t, i);
+        add(t, ":     ");
+        add_number(t, switches_in);
+        add(t, " thread switches, ");
+        add_number(t, smp_cpus[i].user_calls);
+        add(t, " system calls from programs\n");
     }
 }
 
