@@ -304,7 +304,7 @@ make run-gui  # the same, with a window: type there to use the shell
 make test     # boot in QEMU and verify the expected serial output
 make test-power   # boot, type shutdown or reboot, verify QEMU exits
 make test-fallback # boot on the PICs and the PIT, the fallbacks of the APICs
-make test-smp      # boot on four CPUs: start-up, stress, TLB shootdown
+make test-smp      # boot on four CPUs: stress, TLB shootdown, threads and programs on all
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 make test-virtio  # the network on a virtio-net card
 make test-install # install on a blank disk, then boot that disk alone
@@ -320,15 +320,17 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | Path | Contents |
 |------|----------|
 | `boot/` | Limine bootloader configuration |
-| `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception and IRQ entry and dispatch, PICs, local APIC, port I/O, CPU control |
-| `kernel/` | Kernel entry point, version information, panic, command line parsing, fault-injection self-tests, shell, console |
+| `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception and IRQ entry and dispatch, PICs, local and I/O APICs, SMP start-up and IPIs, spinlocks, context switch, CPU control |
+| `kernel/` | Entry point, scheduler, processes and system calls, VFS with `/proc` and `/dev`, network stack, ACPI, random numbers, console, the kernel shell, desktop and editor, self-tests |
 | `mm/` | Memory map, page bitmap, physical memory manager, page tables, virtual memory manager, kernel heap |
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `drivers/timer/` | 8254 PIT driver |
 | `drivers/input/` | i8042 PS/2 controller, keyboard driver, scancode decoder |
-| `drivers/pci/` | PCI bus scan through the configuration ports, class names |
+| `drivers/pci/` | PCI bus scan through the configuration ports, class names, MSI |
+| `drivers/net/`, `drivers/storage/`, `drivers/rtc/` | e1000/e1000e and virtio-net, AHCI (SATA), the CMOS clock |
 | `drivers/video/` | Framebuffer, bitmap font, text grid and the text console on screen |
-| `lib/` | Freestanding runtime support (`memcpy`, `strlen` and friends, number formatting, a ring buffer, argument splitting, a line editor with history and completion) |
+| `lib/` | Code with no hardware dependencies, unit-tested on the host: string and number helpers, line editor, ELF checker, FAT and ext2, RAM filesystem, packet and protocol parsers, AML interpreter, SHA-256, ChaCha20, spinlocks |
+| `user/` | The programs that run in ring 3 (`init`, `sh`, utilities, tests, games) and `aureon.h`, their system-call library |
 | `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
@@ -338,7 +340,9 @@ image the way `checkfs` does, both with the OS's own FAT code.
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Audit and roadmap](docs/ROADMAP.md)
+- [Audit and roadmap](docs/ROADMAP.md), [engineering audit](docs/ENGINEERING_AUDIT.md)
+- [System calls](docs/SYSCALL_ABI.md)
+- [SMP design](docs/SMP_DESIGN.md)
 - [Building](docs/BUILDING.md)
 - [Boot process](docs/BOOT_PROCESS.md)
 - [Descriptor tables and interrupts](docs/INTERRUPTS.md)
@@ -367,7 +371,9 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | 0.7 | Threads, scheduler, synchronization | **Done** (preemptive round robin, sleep, kill that never ends a thread holding a lock, background jobs) |
 | 0.8 | User mode, system calls | **Done** (ELF64 programs in ring 3 with their own address spaces, `int 0x80`) |
 | 0.9 | VFS, filesystems, disk | **Done** (RAM filesystem, AHCI SATA driver, FAT12/16/32 with long names at `/disk`, checkfs, install) |
-| 0.10 | Init, shell, utilities | Planned (a kernel shell exists; this is the user-mode one) |
+| 0.10 | Init, shell, utilities | **Done** in user space (`/sbin/init`, `/bin/sh`, `ls cat cp mv rm mkdir grep wc echo env ps top fetch`); the kernel shell still boots first |
+| 0.12 | SMP | **Experimental**: threads and programs on every CPU (four in QEMU, `make test-smp`); one global run list; device interrupts on CPU 0 |
+| 0.13 | Storage and memory | ext2 read-only **done**; `mmap` with demand paging **done**; ext2 writes, block layer, NVMe planned |
 | 0.11 | Networking, hardening | Networking **done** (e1000, virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening **in progress** (SMEP, SMAP, W^X programs, checked user copies, crash-ordered FAT writes done; see [docs/ROADMAP.md](docs/ROADMAP.md)) |
 | 1.0 | Experimental release | Planned |
 

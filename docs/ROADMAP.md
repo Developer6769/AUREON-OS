@@ -28,12 +28,12 @@ Each is its own commit, with a test where the fault can be produced.
 | A kernel thread killed while it held heap memory leaked it: it was marked dead at once (F6) | `kernel/sched.c`: `sched_kill()` | Asked to end; it frees what it holds and returns, or after 1 s is ended by force and its `sched_spawn_owned()` release hook frees what it owns; boot self-test measures the heap |
 | The AML interpreter nested terms and blocks without limit (a crafted table ran off the kernel stack), and nested `While` loops and `Sleep` multiplied their limits (F9) | `lib/aml.c` | 64 levels of nesting in all; one loop and sleep budget per table load or call; unit test with 6000 mutated tables under ASan/UBSan |
 | AML `SystemMemory` regions could read and write any physical page, the kernel's own memory included; the RSDT/XSDT and FADT were used unchecked (F9) | `kernel/acpi.c`, `mm/pmm.c` | Accesses to RAM the kernel uses refused (`pmm_is_kernel_ram()`); root table signature and checksums, FADT checksum checked |
+| The network cards were polled only while something waited on the network, so pings and connections went unanswered otherwise (F3) | `drivers/net/`, `kernel/net.c` | A `net` thread handles frames as they arrive: on the e1000e's MSI, other cards every 10 ms; AHCI commands complete by MSI |
 
 ## Open findings
 
 | # | Severity | Finding | Where |
 |---|---|---|---|
-| F3 | Fixed | The network cards were polled only while something waited on the network, so pings and connections went unanswered otherwise. A `net` thread now handles frames as they arrive: on the e1000e's MSI, other cards every 10 ms. The AHCI disk also completes commands by MSI (vector 0x32) | `drivers/net/`, `kernel/net.c` |
 | F4 | Medium | The I/O APIC routes only the ISA IRQs. MSI works (the e1000e, AHCI); MSI-X does not. Every device interrupt goes to CPU 0 | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
 | F10 | Info | No access control at all: no users, no file permissions | design |
 
