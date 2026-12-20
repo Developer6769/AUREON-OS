@@ -309,11 +309,30 @@ void sched_lock_stats(uint64_t *acquired, uint64_t *contended)
  * period is over (they hold no mutex; their release hook frees what they
  * own). A thread's run queue lock shows that it has switched away for good.
  */
+/* Set when reap() may have work: a thread ended, or a kernel thread was
+ * killed. sched_sleep() takes sched_lock to reap only then (measured: the
+ * lock was waited for at 41% of its takings on 8 CPUs when every sleep
+ * reaped; docs/SCHEDULER_BENCHMARKS.md). */
+static volatile uint32_t reap_wanted;
+
+/* What reap() took from dead threads, freed by free_reaped() after
+ * sched_lock is let go: freeing a stack sends a TLB shootdown and waits for
+ * every CPU, too long to hold the table's lock (measured). Under sched_lock. */
+#define REAPED_MAX (2 * SCHED_MAX_THREADS)
+static struct {
+    uint64_t space, stack;
+} reaped[REAPED_MAX];
+static size_t reaped_count;
+
 static void reap(void)
 {
+    __atomic_store_n(&reap_wanted, 0, __ATOMIC_SEQ_CST); /* set again by what it leaves */
     const uint64_t now = pit_ticks();
     for (size_t i = 1; i < SCHED_MAX_THREADS; i++) {
         struct thread *t = &threads[i];
+        if (t->killed && t->space == 0 && t->state != SCHED_UNUSED && t->state != SCHED_DEAD) {
+            __atomic_store_n(&reap_wanted, 1, __ATOMIC_RELAXED); /* not ended yet */
+        }
         if (t->killed && t->space == 0 && t->locks_held == 0 && now >= t->kill_deadline &&
             (t->state == SCHED_READY || t->state == SCHED_SLEEPING)) {
             struct spinlock *home = lock_home(t);
@@ -335,13 +354,37 @@ static void reap(void)
         struct spinlock *home = lock_home(t);
         const bool gone = t->on_cpu == 0;
         spin_unlock_irqs_off(home);
-        if (gone) {
-            vmm_space_destroy(t->space);
+        if (!gone || reaped_count == REAPED_MAX) {
+            __atomic_store_n(&reap_wanted, 1, __ATOMIC_RELAXED); /* next time */
+        } else {
+            reaped[reaped_count].space = t->space;
+            reaped[reaped_count].stack = t->stack;
+            reaped_count++;
             t->space = 0;
-            vmm_free_pages(t->stack, STACK_PAGES);
             t->stack = 0;
-            t->state = SCHED_UNUSED;
+            t->state = SCHED_UNUSED; /* the slot may be reused at once */
         }
+    }
+}
+
+/* Free the stacks and address spaces reap() took; sched_lock not held. */
+static void free_reaped(void)
+{
+    for (;;) {
+        const bool enabled = spin_lock_irqsave(&sched_lock);
+        const bool any = reaped_count > 0;
+        uint64_t space = 0, stack = 0;
+        if (any) {
+            reaped_count--;
+            space = reaped[reaped_count].space;
+            stack = reaped[reaped_count].stack;
+        }
+        spin_unlock_irqrestore(&sched_lock, enabled);
+        if (!any) {
+            return;
+        }
+        vmm_space_destroy(space);
+        vmm_free_pages(stack, STACK_PAGES);
     }
 }
 
@@ -553,6 +596,7 @@ uint32_t sched_spawn_on(unsigned int cpu, const char *name, void (*entry)(void *
     const struct thread *t = spawn_locked(0, name, entry, argument, (int)cpu);
     const uint32_t id = t != NULL ? t->id : 0;
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
     return id;
 }
 
@@ -567,6 +611,7 @@ uint32_t sched_spawn_owned(const char *name, void (*entry)(void *argument), void
     }
     const uint32_t id = t != NULL ? t->id : 0;
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
     return id;
 }
 
@@ -577,6 +622,7 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
     const struct thread *t = spawn_locked(space, name, entry, argument, ANY_CPU);
     const uint32_t id = t != NULL ? t->id : 0;
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
     return id;
 }
 
@@ -627,9 +673,13 @@ void sched_yield(void)
 
 void sched_sleep(uint64_t ticks)
 {
-    const bool enabled = spin_lock_irqsave(&sched_lock);
-    reap(); /* free ended threads soon, not only at the next spawn */
-    spin_unlock_irqs_off(&sched_lock);
+    const bool enabled = cpu_interrupts_save();
+    if (__atomic_load_n(&reap_wanted, __ATOMIC_SEQ_CST) != 0) {
+        spin_lock_irqs_off(&sched_lock);
+        reap(); /* free ended threads soon, not only at the next spawn */
+        spin_unlock_irqs_off(&sched_lock);
+        free_reaped();
+    }
     lock_own();
     struct thread *self = this_cpu()->current;
     self->wake_tick = pit_ticks() + ticks;
@@ -652,6 +702,7 @@ __attribute__((noreturn)) void sched_exit(void)
     }
     self->release = NULL; /* ended by itself: it freed what it owns */
     self->state = SCHED_DEAD;
+    __atomic_store_n(&reap_wanted, 1, __ATOMIC_SEQ_CST);
     schedule();
     panic("sched_exit: a dead thread ran again");
 }
@@ -708,6 +759,7 @@ bool sched_kill(uint32_t id)
             t->kill_deadline = pit_ticks() + SCHED_KILL_GRACE_TICKS;
         }
         t->killed = true;
+        __atomic_store_n(&reap_wanted, 1, __ATOMIC_SEQ_CST);
         /* A user program ends at its next return to user mode (see
          * syscall_dispatch() and irq_dispatch()), on whichever CPU it runs.
          * A kernel thread ends when it lets go of its last mutex
@@ -1092,6 +1144,7 @@ static void kill_frees_test(void)
     const bool enabled = spin_lock_irqsave(&sched_lock);
     reap();
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
     if (releases != 1) {
         panic("sched self-test: the release hook ran the wrong number of times");
     }
@@ -1120,6 +1173,7 @@ void sched_self_test(void)
     const bool enabled = spin_lock_irqsave(&sched_lock);
     reap();
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
     format_dec_u64(number, sizeof number, switches - switches_before);
     console_write("[sched] self-test: 2 threads ran, slept, were preempted and exited; ");
@@ -1290,6 +1344,7 @@ static void user_tlb_test(void)
     const struct thread *t = spawn_locked(space, "utlb-reader", utlb_reader, NULL, 1);
     const uint32_t id = t != NULL ? t->id : 0;
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
     if (id == 0) {
         panic("sched user TLB test: cannot start the reader");
     }
@@ -1325,6 +1380,7 @@ static void user_tlb_test(void)
     const bool again = spin_lock_irqsave(&sched_lock);
     reap(); /* destroys the space: its thread ended on CPU 1 */
     spin_unlock_irqrestore(&sched_lock, again);
+    free_reaped();
     if (utlb_seen[0] != UTLB_OLD_VALUE || utlb_seen[1] != UTLB_NEW_VALUE) {
         panic("sched user TLB test: CPU 1 kept a stale user translation");
     }
@@ -1414,6 +1470,7 @@ static void stress_space(struct stress_worker *w)
         spawn_locked(space, "stress-child", stress_child_run, &child, child.pinned);
     const uint32_t id = t != NULL ? t->id : 0;
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
     if (id == 0) {
         vmm_space_destroy(space); /* no free slot: never loaded anywhere */
         return;
@@ -1556,6 +1613,7 @@ void sched_smp_stress(uint64_t seed, unsigned int rounds)
     const bool enabled = spin_lock_irqsave(&sched_lock);
     reap();
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
     if (stress_counter != increments) {
         panic("sched SMP stress: a locked increment was lost");
     }
@@ -1626,6 +1684,7 @@ void sched_smp_self_test(void)
     const bool enabled = spin_lock_irqsave(&sched_lock);
     reap();
     spin_unlock_irqrestore(&sched_lock, enabled);
+    free_reaped();
 
     const unsigned int children_each =
         (SMP_TEST_ROUNDS + SMP_TEST_CHILD_EVERY - 1) / SMP_TEST_CHILD_EVERY;
