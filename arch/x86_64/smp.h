@@ -5,12 +5,11 @@
  * The bootloader (Limine's MP request) starts the application processors
  * (APs) and parks them; smp_start() hands each one a stack and sends it to
  * smp_ap_main(), which loads the kernel's page tables, GDT, its own TSS and
- * the IDT, sets up its LAPIC, and then idles with interrupts on. APs run no
- * threads yet: the scheduler, the process table and the console are still
- * the boot CPU's alone (sched_irq_exit() does nothing on an AP). They run
- * work they are given with smp_run(), which the boot self-test uses to
- * stress the shared allocators from every CPU at once, and they answer
- * TLB shootdowns.
+ * the IDT, sets up its LAPIC, and then idles with interrupts on. They run
+ * work they are given with smp_run(): the boot self-test's stress of the
+ * shared allocators, and then sched_run_this_cpu(), after which each AP
+ * runs threads like the boot CPU (kernel/sched.c). They answer TLB
+ * shootdowns throughout.
  *
  * Per-CPU data is found by the LAPIC id, not by GS: the kernel's entry
  * paths do no SWAPGS, and a program can load GS itself, so a GS base could
@@ -35,7 +34,8 @@ struct smp_cpu {
     volatile uint32_t tlb_pending; /* a shootdown waits for this CPU */
     void (*volatile work)(void *argument);
     void *volatile work_argument;
-    volatile uint64_t ipis; /* IPIs taken */
+    volatile uint64_t ipis;       /* IPIs taken */
+    volatile uint64_t user_calls; /* system calls from programs handled here */
 };
 
 extern struct smp_cpu smp_cpus[SMP_CPU_MAX];
@@ -71,6 +71,10 @@ void smp_stop_others(void);
  * online or still busy. smp_wait() waits until it has returned. */
 bool smp_run(unsigned int cpu, void (*work)(void *argument), void *argument);
 void smp_wait(unsigned int cpu);
+
+/* End CPU `cpu`'s halt (an IPI), so that it looks for a thread to run.
+ * False if the IPI could not be sent. */
+bool smp_wake(unsigned int cpu);
 
 /* TLB shootdowns done so far. */
 uint64_t smp_shootdown_count(void);

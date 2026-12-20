@@ -272,10 +272,11 @@ boot log:
   network card and the AHCI disk controller signal with MSI; other network
   cards (virtio-net: MSI-X only) are polled every 10 ms. The keyboard is
   PS/2 only, US layout.
-- The other CPUs start (up to 16, through Limine) and answer IPIs and TLB
-  shootdowns; a boot self-test stresses the allocators from all of them at
-  once. They run no threads yet: the scheduler, the processes and the
-  console are the boot CPU's alone.
+- The other CPUs start (up to 16, through Limine) and run threads and
+  programs, each on its own LAPIC timer tick (tested on four CPUs in QEMU
+  only); the kernel shell and desktop stay on CPU 0, which takes every
+  device interrupt. One thread table under one lock: no per-CPU run queues
+  yet.
 - The shell, the desktop and the network services run in the kernel; only
   the programs in `user/` run in user mode, with 39 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP

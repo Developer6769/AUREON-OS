@@ -681,24 +681,30 @@ static void report_lapic_timer(uint64_t counts_per_second)
 static void lapic_timer_irq(struct interrupt_frame *frame)
 {
     (void)frame;
-    pit_count_tick();
+    /* Every CPU running threads ticks; only the boot CPU's tick is the
+     * system's clock. */
+    if (smp_cpu_index() == 0) {
+        pit_count_tick();
+    } else {
+        sched_tick();
+    }
 }
 
 /* The LAPIC timer takes over the system's tick from the PIT, at the same
  * period, unless lapictimer=off is on the command line. */
-static void use_lapic_timer(uint64_t counts_per_second)
+static uint32_t use_lapic_timer(uint64_t counts_per_second)
 {
     if (counts_per_second == 0) {
-        return; /* not calibrated: reported already */
+        return 0; /* not calibrated: reported already */
     }
     if (cmdline_value_equals(kernel_cmdline, "lapictimer", "off")) {
         console_write("[lapic] lapictimer=off: the PIT keeps the tick\n");
-        return;
+        return 0;
     }
     const uint64_t count = counts_per_second * pit_tick_length_ns() / 1000000000ull;
     if (count == 0 || count > UINT32_MAX) {
         console_write("[lapic] timer rate out of range: the PIT keeps the tick\n");
-        return;
+        return 0;
     }
     irq_register(IDT_IRQ_LAPIC_TIMER, lapic_timer_irq);
     /* Interrupts off: no tick is counted twice, or lost, in between. */
@@ -711,6 +717,50 @@ static void use_lapic_timer(uint64_t counts_per_second)
     console_write("[lapic] timer drives the clock and the scheduler: ");
     console_write(number);
     console_write(" counts a tick; PIT IRQ masked\n");
+    return (uint32_t)count;
+}
+
+/* The count each AP's LAPIC timer starts with: the boot CPU's. */
+static uint32_t ap_timer_count;
+
+/* On an AP (smp_run()): tick, then run threads from now on. */
+static void ap_run_threads(void *argument)
+{
+    (void)argument;
+    lapic_timer_start_periodic(IDT_IRQ_BASE + IDT_IRQ_LAPIC_TIMER, ap_timer_count);
+    sched_run_this_cpu();
+}
+
+/* Every CPU online runs threads, if each can have a tick of its own (the
+ * LAPIC timer); else they stay idle and threads run on the boot CPU. */
+static void start_threads_on_other_cpus(uint32_t timer_count)
+{
+    const unsigned int online = smp_cpu_count();
+    if (online <= 1) {
+        return;
+    }
+    if (timer_count == 0) {
+        console_write("[sched] threads stay on the boot CPU: the others have no timer\n");
+        return;
+    }
+    ap_timer_count = timer_count;
+    for (unsigned int i = 1; i < SMP_CPU_MAX; i++) {
+        if (smp_cpus[i].online != 0 && !smp_run(i, ap_run_threads, NULL)) {
+            panic("sched: a CPU could not be sent to run threads");
+        }
+    }
+    const uint64_t deadline = pit_ticks() + 100;
+    while (sched_active_cpus() < online && pit_ticks() < deadline) {
+        sched_sleep(1);
+    }
+    if (sched_active_cpus() < online) {
+        panic("sched: a CPU did not start running threads within 1 s");
+    }
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, online);
+    console_write("[sched] threads run on ");
+    console_write(number);
+    console_write(" CPUs, each with its own LAPIC timer tick\n");
 }
 
 __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
@@ -765,8 +815,10 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     }
     const uint64_t lapic_rate = lapic_timer_calibrate(10);
     report_lapic_timer(lapic_rate);
-    use_lapic_timer(lapic_rate);
+    const uint32_t timer_count = use_lapic_timer(lapic_rate);
     smp_self_test(); /* before other threads allocate: it counts the heap */
+    start_threads_on_other_cpus(timer_count);
+    sched_smp_self_test(); /* also counts the heap */
     battery_init();
     net_start_receiver();
     ahci_use_interrupts();

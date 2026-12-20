@@ -163,6 +163,14 @@ bool smp_run(unsigned int cpu, void (*work)(void *argument), void *argument)
     return lapic_send_ipi((uint8_t)c->lapic_id, IPI_VECTOR);
 }
 
+bool smp_wake(unsigned int cpu)
+{
+    if (cpu >= SMP_CPU_MAX || atomic_load_u32(&smp_cpus[cpu].online) == 0) {
+        return false;
+    }
+    return lapic_send_ipi((uint8_t)smp_cpus[cpu].lapic_id, IPI_VECTOR);
+}
+
 void smp_wait(unsigned int cpu)
 {
     if (cpu == 0 || cpu >= SMP_CPU_MAX) {

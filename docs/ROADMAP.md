@@ -34,7 +34,7 @@ Each is its own commit, with a test where the fault can be produced.
 | # | Severity | Finding | Where |
 |---|---|---|---|
 | F3 | Fixed | The network cards were polled only while something waited on the network, so pings and connections went unanswered otherwise. A `net` thread now handles frames as they arrive: on the e1000e's MSI, other cards every 10 ms. The AHCI disk also completes commands by MSI (vector 0x32) | `drivers/net/`, `kernel/net.c` |
-| F4 | Medium | The I/O APIC routes only the ISA IRQs. MSI works (the e1000e, AHCI); MSI-X does not. The other CPUs start, but run no threads | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
+| F4 | Medium | The I/O APIC routes only the ISA IRQs. MSI works (the e1000e, AHCI); MSI-X does not. Every device interrupt goes to CPU 0 | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
 | F10 | Info | No access control at all: no users, no file permissions | design |
 
 ## Roadmap
@@ -89,10 +89,12 @@ Dependencies are in brackets.
 2. **User-space utilities** (done: `ls`, `cat`, `echo`, `cp`, `mv`, `rm`,
    `mkdir`, `grep`, `wc`, `ps`, `top`, `env` in `/bin`, for `/bin/sh`; the
    kernel shell keeps its own built-ins, which it runs first). [2.1]
-3. **SMP:** AP start-up, IPIs, TLB shootdowns for kernel pages and a
-   4-CPU stress test are done (`make test-smp`). Left: per-CPU run queues
-   and threads on the APs (after P1.6's scheduler locking), user-page
-   shootdowns, device interrupts spread over CPUs. [P1.4, P1.6]
+3. **SMP:** AP start-up, IPIs, TLB shootdowns, a 4-CPU stress test, and
+   threads and programs on every CPU (per-CPU current and idle threads,
+   pinning, wake-up IPIs, a LAPIC timer tick per CPU, user-page shootdowns
+   when another CPU has the space loaded) are done (`make test-smp`; see
+   [SMP_DESIGN.md](SMP_DESIGN.md)). Left: per-CPU run queues, device
+   interrupts spread over CPUs. [P1.4, P1.6]
 4. **Sockets** for programs (TCP done: `connect`, `listen`, `accept`;
    `fetch` is an HTTP client in user space); left: UDP, and `httpd` in
    user space. [P1.2]

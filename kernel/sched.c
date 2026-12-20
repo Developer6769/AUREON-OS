@@ -1,5 +1,6 @@
 /*
- * kernel/sched.c - Kernel threads and a round-robin scheduler. See sched.h.
+ * kernel/sched.c - Kernel threads and a round-robin scheduler on every CPU.
+ * See sched.h and docs/SMP_DESIGN.md.
  */
 #include "kernel/sched.h"
 
@@ -12,23 +13,28 @@
 #include "kernel/panic.h"
 #include "lib/format.h"
 #include "mm/kheap.h"
+#include "mm/pmm.h"
 #include "mm/vmm.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define STACK_PAGES 4 /* 16 KiB */
+#define STACK_PAGES 4          /* 16 KiB */
+#define IDLE_ID     UINT32_MAX /* never a real thread's id */
+#define ANY_CPU     (-1)
 
 struct thread {
     enum sched_state state;
     uint32_t id;
     char name[SCHED_NAME_MAX + 1];
     uint64_t rsp;       /* saved while not running */
-    uint64_t stack;     /* bottom, from vmm_alloc_pages(); 0 for thread 0 */
+    uint64_t stack;     /* bottom, from vmm_alloc_pages(); 0 for thread 0 and APs' idle */
     uint64_t wake_tick; /* while sleeping */
     uint64_t space;     /* user address space (PML4), or 0: the kernel's */
     uint64_t ticks;
+    uint32_t on_cpu;                 /* CPU index + 1 while running there; 0: not running */
+    int cpu_allowed;                 /* the one CPU it may run on, or ANY_CPU */
     bool exit_requested;             /* end at the next return to user mode */
     unsigned int locks_held;         /* mutexes it holds */
     const struct mutex *waiting_for; /* while blocked */
@@ -38,38 +44,122 @@ struct thread {
     void *release_argument;
 };
 
+/* One per CPU; changed only by that CPU, under sched_lock (need_switch also
+ * by others that wake a thread for it). */
+struct cpu_sched {
+    struct thread *current;
+    struct thread idle; /* runs when nothing else may: halts until an interrupt */
+    unsigned int quantum_left;
+    volatile bool need_switch;
+    volatile bool active; /* takes threads */
+    size_t cursor;        /* its round-robin search goes on after this slot */
+    uint64_t switches_in; /* threads other than idle switched to */
+};
+
 void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
 void context_switch_start(void);
 __attribute__((noreturn)) void sched_thread_start(void (*entry)(void *), void *argument);
 
 static struct thread threads[SCHED_MAX_THREADS];
-static struct thread *current;
+static struct cpu_sched cpus[SMP_CPU_MAX];
 static uint32_t next_id;
-static unsigned int quantum_left;
-static volatile bool need_switch;
 static uint64_t switches;
 static bool initialized;
-static bool in_schedule; /* an interrupt while it waits must not re-enter it */
 
 /*
  * Guards everything above. Held across context_switch(): the thread that
  * takes it to switch away is not the one that lets go of it, which is the
  * thread switched to (when it returns from its own schedule(), or in
- * sched_thread_start() the first time). Order: before the process table's
- * lock is never taken inside it; inside it, the heap, vmm and pmm locks.
+ * sched_thread_start() the first time), on the same CPU. So a thread
+ * switched away from cannot be picked by another CPU before its registers
+ * are saved. Order: the process table's lock is never taken inside it;
+ * inside it, the heap, vmm and pmm locks.
  */
 static struct spinlock sched_lock = SPINLOCK_INIT("sched: lock taken twice on one CPU");
 
 static void schedule(void);
+
+/* This CPU's scheduler state; interrupts must be off. */
+static struct cpu_sched *this_cpu(void)
+{
+    return &cpus[smp_cpu_index()];
+}
+
+/* The thread running this code, or NULL before sched_init(). Interrupts are
+ * off while it is read, so the thread cannot move to another CPU between
+ * finding the CPU and reading its current thread. */
+static struct thread *running(void)
+{
+    const bool enabled = cpu_interrupts_save();
+    struct thread *t = this_cpu()->current;
+    cpu_interrupts_restore(enabled);
+    return t;
+}
 
 __attribute__((noreturn)) static void panic_mutex(const char *what, const struct mutex *m)
 {
     console_write("[sched] mutex ");
     console_write(m->name != NULL ? m->name : "(unnamed)");
     console_write(" in thread ");
-    console_write(current->name);
+    console_write(running()->name);
     console_write("\n");
     panic(what);
+}
+
+static void set_name(struct thread *t, const char *name)
+{
+    size_t i = 0;
+    for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
+        t->name[i] = name[i];
+    }
+    t->name[i] = '\0';
+}
+
+/* A stack whose first context_switch() pops six registers and returns to
+ * context_switch_start, which calls entry(argument) with RSP 16-byte
+ * aligned. False if there is no memory for it. */
+static bool make_stack(struct thread *t, void (*entry)(void *argument), void *argument)
+{
+    const uint64_t stack = vmm_alloc_pages(STACK_PAGES);
+    if (stack == 0) {
+        return false;
+    }
+    uint64_t *top = (uint64_t *)(stack + STACK_PAGES * 0x1000ull);
+    uint64_t *sp = top - 3;
+    *sp = (uint64_t)(uintptr_t)context_switch_start;
+    *--sp = 0;                             /* rbp */
+    *--sp = 0;                             /* rbx */
+    *--sp = (uint64_t)(uintptr_t)entry;    /* r12 */
+    *--sp = (uint64_t)(uintptr_t)argument; /* r13 */
+    *--sp = 0;                             /* r14 */
+    *--sp = 0;                             /* r15 */
+    t->rsp = (uint64_t)(uintptr_t)sp;
+    t->stack = stack;
+    return true;
+}
+
+static void idle_loop(void *argument)
+{
+    (void)argument;
+    for (;;) {
+        cpu_enable_interrupts_and_wait(); /* a tick or an IPI ends the wait */
+    }
+}
+
+/* CPU `cpu`'s idle thread, running (or about to run) there. */
+static void init_idle(struct thread *t, unsigned int cpu)
+{
+    char name[SCHED_NAME_MAX + 1] = "idle";
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, cpu);
+    for (size_t i = 0; number[i] != '\0' && 4 + i < SCHED_NAME_MAX; i++) {
+        name[4 + i] = number[i];
+        name[5 + i] = '\0';
+    }
+    set_name(t, name);
+    t->state = SCHED_READY;
+    t->id = IDLE_ID;
+    t->cpu_allowed = (int)cpu;
 }
 
 void sched_init(const char *name)
@@ -77,14 +167,59 @@ void sched_init(const char *name)
     struct thread *t = &threads[0];
     t->state = SCHED_READY;
     t->id = next_id++;
-    size_t i = 0;
-    for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
-        t->name[i] = name[i];
+    set_name(t, name);
+    /* Its waits halt for interrupts that go to the boot CPU only. */
+    t->cpu_allowed = 0;
+    t->on_cpu = 1;
+    struct cpu_sched *c = &cpus[0];
+    init_idle(&c->idle, 0);
+    if (!make_stack(&c->idle, idle_loop, NULL)) {
+        panic("sched_init: no memory for the idle thread's stack");
     }
-    t->name[i] = '\0';
-    current = t;
-    quantum_left = SCHED_QUANTUM_TICKS;
+    c->current = t;
+    c->quantum_left = SCHED_QUANTUM_TICKS;
+    c->active = true;
     initialized = true;
+}
+
+void sched_run_this_cpu(void)
+{
+    cpu_disable_interrupts();
+    spin_lock_irqs_off(&sched_lock);
+    const unsigned int cpu = smp_cpu_index();
+    struct cpu_sched *c = &cpus[cpu];
+    if (!initialized || c->active) {
+        panic("sched_run_this_cpu: called before sched_init(), or twice");
+    }
+    /* The code running now becomes the idle thread: its stack is the CPU's
+     * own (smp.c), and its registers are saved when it is switched away. */
+    init_idle(&c->idle, cpu);
+    c->idle.on_cpu = cpu + 1;
+    c->current = &c->idle;
+    c->quantum_left = SCHED_QUANTUM_TICKS;
+    c->need_switch = true; /* look for work at once */
+    c->active = true;
+    spin_unlock_irqs_off(&sched_lock);
+    idle_loop(NULL);
+    __builtin_unreachable(); /* idle_loop() never returns */
+}
+
+unsigned int sched_active_cpus(void)
+{
+    unsigned int count = 0;
+    for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
+        count += cpus[i].active ? 1 : 0;
+    }
+    return count;
+}
+
+bool sched_cpu_stats(unsigned int cpu, uint64_t *switches_in)
+{
+    if (cpu >= SMP_CPU_MAX || !cpus[cpu].active) {
+        return false;
+    }
+    *switches_in = cpus[cpu].switches_in;
+    return true;
 }
 
 /* End a killed kernel thread that did not end itself within the grace
@@ -99,18 +234,18 @@ static void force_end(struct thread *t)
     }
 }
 
-/* Free the stacks of threads that exited (never the running one's), first
- * forcing out killed kernel threads whose grace period is over. */
+/* Free the stacks of threads that exited and run on no CPU, first forcing
+ * out killed kernel threads whose grace period is over. */
 static void reap(void)
 {
     const uint64_t now = pit_ticks();
     for (size_t i = 1; i < SCHED_MAX_THREADS; i++) {
         struct thread *t = &threads[i];
-        if (t->killed && t->space == 0 && t->locks_held == 0 && t != current &&
+        if (t->killed && t->space == 0 && t->locks_held == 0 && t->on_cpu == 0 &&
             (t->state == SCHED_READY || t->state == SCHED_SLEEPING) && now >= t->kill_deadline) {
             force_end(t);
         }
-        if (t->state == SCHED_DEAD && t != current) {
+        if (t->state == SCHED_DEAD && t->on_cpu == 0) {
             vmm_space_destroy(t->space);
             t->space = 0;
             vmm_free_pages(t->stack, STACK_PAGES);
@@ -131,55 +266,81 @@ static void wake_sleepers(void)
     }
 }
 
-/* The next ready thread after the current one, or NULL. */
-static struct thread *pick_next(void)
+static bool allowed_on(const struct thread *t, unsigned int cpu)
 {
-    wake_sleepers();
-    const size_t at = (size_t)(current - threads);
-    for (size_t step = 1; step <= SCHED_MAX_THREADS; step++) {
-        struct thread *t = &threads[(at + step) % SCHED_MAX_THREADS];
-        if (t->state == SCHED_READY) {
-            return t;
-        }
-    }
-    return NULL;
+    return t->cpu_allowed == ANY_CPU || (unsigned int)t->cpu_allowed == cpu;
 }
 
 /*
- * Switch to the next ready thread; with sched_lock held (so interrupts
- * off). If none is ready (the current one sleeps), let go of the lock,
- * wait for an interrupt and look again: a sleeper's tick, or a key that
- * makes something runnable. Thread 0 never exits, so this is only reached
- * while it lives.
+ * `t` became ready: if a CPU that may run it is idle, have it look now
+ * (an IPI ends its halt). True if one was told. A lost IPI only delays the
+ * thread: an idle CPU also looks at each of its timer ticks.
+ */
+static bool kick(const struct thread *t)
+{
+    const unsigned int self = smp_cpu_index();
+    for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
+        struct cpu_sched *c = &cpus[i];
+        if (!c->active || c->current != &c->idle || !allowed_on(t, i)) {
+            continue;
+        }
+        c->need_switch = true;
+        if (i != self) {
+            smp_wake(i);
+        }
+        return true;
+    }
+    return false;
+}
+
+/* The next thread CPU `cpu` runs: a ready one, not running elsewhere, that
+ * may run here, after the last one picked; else the current one if it
+ * still may run; else the idle thread. */
+static struct thread *pick_next(struct cpu_sched *c, unsigned int cpu)
+{
+    wake_sleepers();
+    for (size_t step = 1; step <= SCHED_MAX_THREADS; step++) {
+        struct thread *t = &threads[(c->cursor + step) % SCHED_MAX_THREADS];
+        if (t->state == SCHED_READY && (t->on_cpu == 0 || t == c->current) && allowed_on(t, cpu)) {
+            return t;
+        }
+    }
+    return &c->idle;
+}
+
+/*
+ * Switch this CPU to the next thread; with sched_lock held (so interrupts
+ * off). Always switches at once, to the idle thread if nothing else may
+ * run: a thread that sleeps or exits never waits on its own stack, which
+ * another CPU may free as soon as the lock is let go.
  */
 static void schedule(void)
 {
-    in_schedule = true;
-    struct thread *next = pick_next();
-    while (next == NULL) {
-        spin_unlock_irqs_off(&sched_lock); /* the interrupt's handler may need it */
-        cpu_enable_interrupts_and_wait();
-        cpu_disable_interrupts();
-        spin_lock_irqs_off(&sched_lock);
-        next = pick_next();
-    }
-    in_schedule = false;
-    quantum_left = SCHED_QUANTUM_TICKS;
-    need_switch = false;
-    if (next == current) {
+    const unsigned int cpu = smp_cpu_index();
+    struct cpu_sched *c = &cpus[cpu];
+    struct thread *next = pick_next(c, cpu);
+    c->quantum_left = SCHED_QUANTUM_TICKS;
+    c->need_switch = false;
+    if (next == c->current) {
         return;
     }
-    struct thread *previous = current;
-    current = next;
+    if (next != &c->idle) {
+        c->cursor = (size_t)(next - threads);
+        c->switches_in++;
+    }
+    struct thread *previous = c->current;
+    previous->on_cpu = 0;
+    next->on_cpu = cpu + 1;
+    c->current = next;
     switches++;
-    /* A user thread enters the kernel on its own kernel stack, and runs
-     * in its own address space. */
+    /* A user thread enters the kernel on its own kernel stack (this CPU's
+     * TSS), and runs in its own address space. */
     if (next->stack != 0) {
         tss_set_kernel_stack(next->stack + STACK_PAGES * 0x1000ull);
     }
     vmm_space_switch(next->space);
     context_switch(&previous->rsp, next->rsp);
-    /* Back in `previous`, some time later. */
+    /* Back in `previous`, some time later, perhaps on another CPU. */
 }
 
 __attribute__((noreturn)) void sched_thread_start(void (*entry)(void *), void *argument)
@@ -190,19 +351,32 @@ __attribute__((noreturn)) void sched_thread_start(void (*entry)(void *), void *a
     sched_exit();
 }
 
+static struct thread *spawn_locked(uint64_t space, const char *name, void (*entry)(void *argument),
+                                   void *argument, int cpu_allowed);
+
 uint32_t sched_spawn(const char *name, void (*entry)(void *argument), void *argument)
 {
     return sched_spawn_in(0, name, entry, argument);
 }
 
-static struct thread *spawn_locked(uint64_t space, const char *name, void (*entry)(void *argument),
-                                   void *argument);
+uint32_t sched_spawn_on(unsigned int cpu, const char *name, void (*entry)(void *argument),
+                        void *argument)
+{
+    if (cpu >= SMP_CPU_MAX) {
+        return 0;
+    }
+    const bool enabled = spin_lock_irqsave(&sched_lock);
+    const struct thread *t = spawn_locked(0, name, entry, argument, (int)cpu);
+    const uint32_t id = t != NULL ? t->id : 0;
+    spin_unlock_irqrestore(&sched_lock, enabled);
+    return id;
+}
 
 uint32_t sched_spawn_owned(const char *name, void (*entry)(void *argument), void *argument,
                            void (*release)(void *argument))
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
-    struct thread *t = spawn_locked(0, name, entry, argument);
+    struct thread *t = spawn_locked(0, name, entry, argument, ANY_CPU);
     if (t != NULL) {
         t->release = release;
         t->release_argument = argument;
@@ -216,7 +390,7 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
                         void *argument)
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
-    const struct thread *t = spawn_locked(space, name, entry, argument);
+    const struct thread *t = spawn_locked(space, name, entry, argument, ANY_CPU);
     const uint32_t id = t != NULL ? t->id : 0;
     spin_unlock_irqrestore(&sched_lock, enabled);
     return id;
@@ -224,7 +398,7 @@ uint32_t sched_spawn_in(uint64_t space, const char *name, void (*entry)(void *ar
 
 /* A new ready thread, or NULL (no free slot, or no memory for a stack). */
 static struct thread *spawn_locked(uint64_t space, const char *name, void (*entry)(void *argument),
-                                   void *argument)
+                                   void *argument, int cpu_allowed)
 {
     reap();
     struct thread *t = NULL;
@@ -233,26 +407,14 @@ static struct thread *spawn_locked(uint64_t space, const char *name, void (*entr
             t = &threads[i];
         }
     }
-    const uint64_t stack = t == NULL ? 0 : vmm_alloc_pages(STACK_PAGES);
-    if (stack == 0) {
+    if (t == NULL || !make_stack(t, entry, argument)) {
         return NULL;
     }
-    /* The first context_switch() into it pops six registers and returns to
-     * context_switch_start, leaving RSP 16-byte aligned. */
-    uint64_t *top = (uint64_t *)(stack + STACK_PAGES * 0x1000ull);
-    uint64_t *sp = top - 3;
-    *sp = (uint64_t)(uintptr_t)context_switch_start;
-    *--sp = 0;                             /* rbp */
-    *--sp = 0;                             /* rbx */
-    *--sp = (uint64_t)(uintptr_t)entry;    /* r12 */
-    *--sp = (uint64_t)(uintptr_t)argument; /* r13 */
-    *--sp = 0;                             /* r14 */
-    *--sp = 0;                             /* r15 */
-    t->rsp = (uint64_t)(uintptr_t)sp;
-    t->stack = stack;
     t->space = space;
     t->id = next_id++;
     t->ticks = 0;
+    t->on_cpu = 0;
+    t->cpu_allowed = cpu_allowed;
     t->exit_requested = false; /* the slot may be a stopped thread's */
     t->locks_held = 0;
     t->waiting_for = NULL;
@@ -260,12 +422,9 @@ static struct thread *spawn_locked(uint64_t space, const char *name, void (*entr
     t->kill_deadline = 0;
     t->release = NULL;
     t->release_argument = NULL;
-    size_t i = 0;
-    for (; name[i] != '\0' && i < SCHED_NAME_MAX; i++) {
-        t->name[i] = name[i];
-    }
-    t->name[i] = '\0';
+    set_name(t, name);
     t->state = SCHED_READY;
+    kick(t);
     return t;
 }
 
@@ -280,8 +439,9 @@ void sched_sleep(uint64_t ticks)
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
     reap(); /* free ended threads soon, not only at the next spawn */
-    current->wake_tick = pit_ticks() + ticks;
-    current->state = SCHED_SLEEPING;
+    struct thread *self = this_cpu()->current;
+    self->wake_tick = pit_ticks() + ticks;
+    self->state = SCHED_SLEEPING;
     schedule();
     spin_unlock_irqrestore(&sched_lock, enabled);
 }
@@ -290,14 +450,15 @@ __attribute__((noreturn)) void sched_exit(void)
 {
     cpu_disable_interrupts();
     spin_lock_irqs_off(&sched_lock); /* never let go: the next thread does */
-    if (current == &threads[0]) {
-        panic("sched_exit: thread 0 cannot exit");
+    struct thread *self = this_cpu()->current;
+    if (self == &threads[0] || self->id == IDLE_ID) {
+        panic("sched_exit: thread 0 and the idle threads cannot exit");
     }
-    if (current->locks_held != 0) {
+    if (self->locks_held != 0) {
         panic("sched_exit: the thread holds a mutex");
     }
-    current->release = NULL; /* ended by itself: it freed what it owns */
-    current->state = SCHED_DEAD;
+    self->release = NULL; /* ended by itself: it freed what it owns */
+    self->state = SCHED_DEAD;
     schedule();
     panic("sched_exit: a dead thread ran again");
 }
@@ -328,8 +489,10 @@ void sched_wake(uint32_t id)
     const bool enabled = spin_lock_irqsave(&sched_lock);
     struct thread *t = find(id);
     if (t != NULL && t->state == SCHED_SLEEPING) {
-        t->wake_tick = 0;
-        need_switch = true; /* let it run at the end of this interrupt */
+        t->state = SCHED_READY;
+        if (!kick(t)) {
+            this_cpu()->need_switch = true; /* let it run at the end of this interrupt */
+        }
     }
     spin_unlock_irqrestore(&sched_lock, enabled);
 }
@@ -338,17 +501,18 @@ bool sched_kill(uint32_t id)
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
     struct thread *t = find(id);
-    const bool found = t != NULL && t != &threads[0] && t != current;
+    const bool found = t != NULL && t != &threads[0] && t != this_cpu()->current;
     if (found) {
         if (!t->killed) { /* a second kill does not extend the grace period */
             t->kill_deadline = pit_ticks() + SCHED_KILL_GRACE_TICKS;
         }
         t->killed = true;
         /* A user program ends at its next return to user mode (see
-         * syscall_dispatch() and irq_dispatch()). A kernel thread ends when
-         * it lets go of its last mutex (mutex_unlock()), or by itself once
-         * it sees sched_exit_requested(), freeing what it holds; one that
-         * does neither within the grace period is ended by reap(), and its
+         * syscall_dispatch() and irq_dispatch()), on whichever CPU it runs.
+         * A kernel thread ends when it lets go of its last mutex
+         * (mutex_unlock()), or by itself once it sees
+         * sched_exit_requested(), freeing what it holds; one that does
+         * neither within the grace period is ended by reap(), and its
          * release hook frees what it owns. */
         ask_to_end(t);
     }
@@ -361,49 +525,52 @@ bool sched_kill(uint32_t id)
 void mutex_lock(struct mutex *m)
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
-    if (current == NULL) {
+    struct thread *self = initialized ? this_cpu()->current : NULL;
+    if (self == NULL) {
         m->locked = true; /* before sched_init(): nothing else runs */
         spin_unlock_irqrestore(&sched_lock, enabled);
         return;
     }
-    if (m->locked && m->owner == current->id) {
+    if (m->locked && m->owner == self->id) {
         panic_mutex("mutex_lock: already held by this thread", m);
     }
     while (m->locked) {
-        current->state = SCHED_BLOCKED;
-        current->waiting_for = m;
+        self->state = SCHED_BLOCKED;
+        self->waiting_for = m;
         schedule();
     }
     m->locked = true;
-    m->owner = current->id;
-    current->locks_held++;
+    m->owner = self->id;
+    self->locks_held++;
     spin_unlock_irqrestore(&sched_lock, enabled);
 }
 
 void mutex_unlock(struct mutex *m)
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
-    if (current == NULL) {
+    struct thread *self = initialized ? this_cpu()->current : NULL;
+    if (self == NULL) {
         m->locked = false;
         spin_unlock_irqrestore(&sched_lock, enabled);
         return;
     }
-    if (!m->locked || m->owner != current->id) {
+    if (!m->locked || m->owner != self->id) {
         panic_mutex("mutex_unlock: not held by this thread", m);
     }
     m->locked = false;
     m->owner = 0;
-    current->locks_held--;
+    self->locks_held--;
     /* Wake every waiter: each looks again, and one takes it. */
     for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
         if (threads[i].state == SCHED_BLOCKED && threads[i].waiting_for == m) {
             threads[i].state = SCHED_READY;
             threads[i].waiting_for = NULL;
+            kick(&threads[i]);
         }
     }
     /* A kernel thread asked to end goes once it holds nothing. */
-    const bool end = current->locks_held == 0 && current->exit_requested && current->space == 0 &&
-                     current != &threads[0];
+    const bool end =
+        self->locks_held == 0 && self->exit_requested && self->space == 0 && self != &threads[0];
     spin_unlock_irqrestore(&sched_lock, enabled);
     if (end) {
         sched_exit();
@@ -420,17 +587,17 @@ bool sched_alive(uint32_t id)
 
 uint32_t sched_current_id(void)
 {
-    return current->id;
+    return running()->id;
 }
 
 uint64_t sched_current_space(void)
 {
-    return current->space;
+    return running()->space;
 }
 
 const char *sched_current_name(void)
 {
-    return current->name;
+    return running()->name;
 }
 
 void sched_request_exit(uint32_t id)
@@ -445,12 +612,14 @@ void sched_request_exit(uint32_t id)
 
 bool sched_exit_requested(void)
 {
-    return current != NULL && current->exit_requested;
+    const struct thread *self = running();
+    return self != NULL && self->exit_requested;
 }
 
 bool sched_current_killed(void)
 {
-    return current != NULL && current->killed;
+    const struct thread *self = running();
+    return self != NULL && self->killed;
 }
 
 void sched_wait(uint32_t id)
@@ -475,7 +644,7 @@ size_t sched_list(struct sched_info *out, size_t max)
             info->name[j] = t->name[j];
         }
         info->state = t->state;
-        info->current = t == current;
+        info->current = t->on_cpu != 0;
         info->ticks = t->ticks;
     }
     /* Slots are reused, so sort by id. */
@@ -496,24 +665,31 @@ void sched_tick(void)
         return;
     }
     spin_lock_irqs_off(&sched_lock); /* from the timer's interrupt */
-    current->ticks++;
-    if (quantum_left > 0) {
-        quantum_left--;
-    }
-    if (quantum_left == 0) {
-        need_switch = true;
+    struct cpu_sched *c = this_cpu();
+    if (c->active) {
+        c->current->ticks++;
+        if (c->current == &c->idle) {
+            c->need_switch = true; /* idle: look for a woken sleeper */
+        } else {
+            if (c->quantum_left > 0) {
+                c->quantum_left--;
+            }
+            if (c->quantum_left == 0) {
+                c->need_switch = true;
+            }
+        }
     }
     spin_unlock_irqs_off(&sched_lock);
 }
 
 void sched_irq_exit(void)
 {
-    /* Threads run on the boot CPU only: an AP's interrupt switches nothing. */
-    if (!initialized || smp_cpu_index() != 0) {
+    if (!initialized) {
         return;
     }
     spin_lock_irqs_off(&sched_lock); /* interrupts are off: an interrupt's end */
-    if (need_switch && !in_schedule) {
+    const struct cpu_sched *c = this_cpu();
+    if (c->active && c->need_switch) {
         schedule();
     }
     spin_unlock_irqs_off(&sched_lock);
@@ -522,9 +698,12 @@ void sched_irq_exit(void)
 bool sched_others_ready(void)
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
-    const struct thread *next = pick_next();
+    const unsigned int cpu = smp_cpu_index();
+    struct cpu_sched *c = &cpus[cpu];
+    const struct thread *next = pick_next(c, cpu);
+    const bool others = next != c->current && next != &c->idle;
     spin_unlock_irqrestore(&sched_lock, enabled);
-    return next != NULL && next != current;
+    return others;
 }
 
 uint64_t sched_switch_count(void)
@@ -697,4 +876,191 @@ void sched_self_test(void)
     console_write(number);
     console_write(" switches; a thread killed holding a mutex ended when it let go; killed "
                   "threads freed their heap memory\n");
+}
+
+/* ---- The SMP self-test ------------------------------------------------- */
+
+#define SMP_TEST_PINNED_MAX  4 /* one per CPU, on the first four */
+#define SMP_TEST_FREE        3 /* may run anywhere */
+#define SMP_TEST_ROUNDS      200
+#define SMP_TEST_CHILD_EVERY 50 /* rounds between children */
+
+struct smp_worker {
+    int pinned;             /* its CPU, or -1 */
+    volatile uint32_t cpus; /* bit n: it ran on CPU n */
+    volatile uint32_t failures;
+    volatile uint32_t children_ended;
+};
+
+static struct smp_worker smp_workers[SMP_TEST_PINNED_MAX + SMP_TEST_FREE];
+static struct spinlock smp_test_lock = SPINLOCK_INIT("sched: SMP test lock taken twice");
+static uint64_t smp_test_counter; /* plain: only smp_test_lock keeps it right */
+
+static uint32_t cpu_bit(void)
+{
+    const bool enabled = cpu_interrupts_save();
+    const uint32_t bit = 1u << smp_cpu_index();
+    cpu_interrupts_restore(enabled);
+    return bit;
+}
+
+static void smp_child(void *argument)
+{
+    struct smp_worker *w = argument;
+    __atomic_fetch_or(&w->cpus, cpu_bit(), __ATOMIC_RELAXED);
+    __atomic_fetch_add(&w->children_ended, 1, __ATOMIC_RELAXED);
+}
+
+static void smp_worker_run(void *argument)
+{
+    struct smp_worker *w = argument;
+    uint32_t seed = (uint32_t)(uintptr_t)argument * 2654435761u + 7;
+    for (unsigned int round = 0; round < SMP_TEST_ROUNDS; round++) {
+        const uint32_t bit = cpu_bit();
+        if (w->pinned >= 0 && bit != 1u << w->pinned) {
+            w->failures++; /* a pinned thread ran elsewhere */
+        }
+        __atomic_fetch_or(&w->cpus, bit, __ATOMIC_RELAXED);
+        seed = seed * 1103515245u + 12345u;
+        const size_t size = 16 + (seed >> 8) % 2000;
+        const uint8_t mark = (uint8_t)(seed >> 16);
+        uint8_t *bytes = kmalloc(size);
+        const uint64_t page = pmm_alloc_page();
+        if (bytes == NULL || page == PMM_NO_PAGE) {
+            w->failures++;
+        } else {
+            for (size_t i = 0; i < size; i++) {
+                bytes[i] = mark;
+            }
+            uint8_t *in_page = pmm_physical_to_virtual(page);
+            in_page[0] = mark;
+            in_page[4095] = mark;
+            if (sched_switch_count() % 2 == 0) {
+                sched_yield(); /* let another thread touch the allocators meanwhile */
+            }
+            for (size_t i = 0; i < size; i++) {
+                if (bytes[i] != mark) {
+                    w->failures++;
+                    break;
+                }
+            }
+            if (in_page[0] != mark || in_page[4095] != mark) {
+                w->failures++;
+            }
+        }
+        kfree(bytes);
+        if (page != PMM_NO_PAGE) {
+            pmm_free_page(page);
+        }
+        const bool enabled = spin_lock_irqsave(&smp_test_lock);
+        smp_test_counter++;
+        spin_unlock_irqrestore(&smp_test_lock, enabled);
+        if (round % SMP_TEST_CHILD_EVERY == 0) {
+            /* A thread made and ended from whichever CPU this one is on. */
+            const uint32_t child =
+                w->pinned >= 0 ? sched_spawn_on((unsigned int)w->pinned, "smp-child", smp_child, w)
+                               : sched_spawn("smp-child", smp_child, w);
+            if (child == 0) {
+                w->failures++;
+            } else {
+                sched_wait(child);
+            }
+        }
+        if (round % 31 == 0) {
+            sched_sleep(1);
+        }
+    }
+}
+
+static unsigned int bits_set(uint32_t value)
+{
+    unsigned int count = 0;
+    for (; value != 0; value &= value - 1) {
+        count++;
+    }
+    return count;
+}
+
+static void write_number(uint64_t value)
+{
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(number, sizeof number, value);
+    console_write(number);
+}
+
+void sched_smp_self_test(void)
+{
+    const unsigned int cpu_count = sched_active_cpus();
+    if (cpu_count <= 1) {
+        return;
+    }
+    const unsigned int pinned = cpu_count < SMP_TEST_PINNED_MAX ? cpu_count : SMP_TEST_PINNED_MAX;
+    const unsigned int workers = pinned + SMP_TEST_FREE;
+    const size_t heap_before = kheap_stats().allocation_count;
+    uint32_t ids[SMP_TEST_PINNED_MAX + SMP_TEST_FREE];
+    for (unsigned int i = 0; i < workers; i++) {
+        struct smp_worker *w = &smp_workers[i];
+        w->pinned = i < pinned ? (int)i : -1;
+        ids[i] = w->pinned >= 0 ? sched_spawn_on(i, "smp-pinned", smp_worker_run, w)
+                                : sched_spawn("smp-free", smp_worker_run, w);
+        if (ids[i] == 0) {
+            panic("sched SMP self-test: cannot start a thread");
+        }
+    }
+    for (unsigned int i = 0; i < workers; i++) {
+        if (!wait_ended(ids[i], 30 * 100)) {
+            panic("sched SMP self-test: a thread did not end within 30 s");
+        }
+    }
+    /* The children: every worker waited for each of its own. */
+    const bool enabled = spin_lock_irqsave(&sched_lock);
+    reap();
+    spin_unlock_irqrestore(&sched_lock, enabled);
+
+    const unsigned int children_each =
+        (SMP_TEST_ROUNDS + SMP_TEST_CHILD_EVERY - 1) / SMP_TEST_CHILD_EVERY;
+    uint32_t ran_on = 0;
+    unsigned int migrated = 0;
+    for (unsigned int i = 0; i < workers; i++) {
+        const struct smp_worker *w = &smp_workers[i];
+        if (w->failures != 0) {
+            panic("sched SMP self-test: a thread saw an allocation or placement failure");
+        }
+        if (w->children_ended != children_each) {
+            panic("sched SMP self-test: a child thread did not run to its end");
+        }
+        if (w->pinned >= 0 && w->cpus != 1u << w->pinned) {
+            panic("sched SMP self-test: a pinned thread ran on another CPU");
+        }
+        if (w->pinned < 0 && bits_set(w->cpus) > 1) {
+            migrated++;
+        }
+        ran_on |= w->cpus;
+    }
+    if (bits_set(ran_on) < pinned) {
+        panic("sched SMP self-test: a CPU ran none of the threads");
+    }
+    if (smp_test_counter != (uint64_t)workers * SMP_TEST_ROUNDS) {
+        panic("sched SMP self-test: a locked increment was lost");
+    }
+    if (kheap_stats().allocation_count != heap_before) {
+        panic("sched SMP self-test: heap memory was not given back");
+    }
+    console_write("[sched] SMP self-test: ");
+    write_number(workers);
+    console_write(" threads (");
+    write_number(pinned);
+    console_write(" pinned, one per CPU) x ");
+    write_number(SMP_TEST_ROUNDS);
+    console_write(" rounds of kmalloc, kfree and pages on ");
+    write_number(bits_set(ran_on));
+    console_write(" CPUs; ");
+    write_number(workers * children_each);
+    console_write(" child threads started and ended; ");
+    write_number(smp_test_counter);
+    console_write(" locked increments, none lost; ");
+    write_number(migrated);
+    console_write(" of ");
+    write_number(SMP_TEST_FREE);
+    console_write(" free threads moved between CPUs\n");
 }

@@ -5,6 +5,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/paging.h"
+#include "arch/x86_64/smp.h"
 #include "drivers/input/keyboard.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
@@ -902,6 +903,9 @@ void syscall_dispatch(struct interrupt_frame *frame)
         frame->rax = (uint64_t)SYSCALL_ERROR_BAD_CALL; /* only from user mode */
         return;
     }
+    const bool enabled = cpu_interrupts_save(); /* counted on the CPU it came in on */
+    __atomic_fetch_add(&smp_cpus[smp_cpu_index()].user_calls, 1, __ATOMIC_RELAXED);
+    cpu_interrupts_restore(enabled);
     switch (frame->rax) {
     case SYS_EXIT:
         process_record_exit(sched_current_id(), (int)(int32_t)frame->rdi);
