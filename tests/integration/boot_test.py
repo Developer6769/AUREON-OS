@@ -25,6 +25,7 @@ Exit status: 0 on success, 1 on test failure, 2 on usage/setup errors.
 from __future__ import annotations
 
 import argparse
+import os
 import dataclasses
 import datetime
 import queue
@@ -219,8 +220,12 @@ FALLBACK_CMDLINE = "ioapic=off lapictimer=off"
 # kernel threads at once, then four programs at once, after which every
 # CPU must have handled system calls from programs. Ends turning the
 # machine off.
-SMP_CPUS = 4
-SMP_BUSY = "; ".join(["spin 3 > /dev/null &"] * SMP_CPUS)
+# The CPU count: 4 for `make test-smp`, 8 for `make test-smp8`.
+SMP_CPUS = int(os.environ.get("AUREON_SMP_CPUS", "4"))
+SMP_PINNED = min(SMP_CPUS, 4)  # the SMP self-test pins one thread on each of the first four
+# One busy program per CPU. The line editor takes 120 characters, so on
+# eight CPUs their marks go to the console, after the expected lines.
+SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_CPUS)
 SESSION_CASES = ("install", "installed", "fallback", "smp")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
@@ -1677,7 +1682,7 @@ SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # Four programs at once (busy, with a system call per loop), then
     # memtest alone: no page was lost while they ran on every CPU.
     (keys_for(f'sh -c "{SMP_BUSY}; wait"') + ("ret",), [
-        lit(f'{PROMPT}sh -c "{SMP_BUSY}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(4)]]),
+        lit(f'{PROMPT}sh -c "{SMP_BUSY}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(SMP_CPUS)]]),
     (keys_for("memtest") + ("ret",), [
         lit(f"{PROMPT}memtest"),
         lit("memtest: 20 rounds of 8 MiB zeroed, kept and freed; no page lost; 16 regions")]),
@@ -1753,7 +1758,8 @@ def expected_lines(case: str) -> list[str]:
         rf"\[lapic\] registers at 0x00000000fee00000 mapped at 0xffffd8[0-9a-f]{{10}}, "
         r"virtual wire mode: LINT0 ExtINT, LINT1 NMI",
         # The other CPUs leave the bootloader's memory before it is reclaimed.
-        lit(f"[smp] {SMP_CPUS} CPUs online (LAPIC ids 0 1 2 3); the others idle until "
+        lit(f"[smp] {SMP_CPUS} CPUs online (LAPIC ids {' '.join(map(str, range(SMP_CPUS)))}); "
+            "the others idle until "
             "given work" if case == "smp" else
             "[smp] 1 CPU: the bootloader reported no others"),
         # Limine always leaves some reclaimable memory (at least its page
@@ -1834,10 +1840,11 @@ def expected_lines(case: str) -> list[str]:
                           "read the remapped page (1 shootdown)"),
                       lit(f"[sched] threads run on {SMP_CPUS} CPUs, each with its own LAPIC "
                           "timer tick"),
-                      rf"^\[sched\] SMP self-test: {SMP_CPUS + 3} threads \({SMP_CPUS} pinned, "
-                      rf"one per CPU\) x 200 rounds of kmalloc, kfree and pages on {SMP_CPUS} "
-                      rf"CPUs; {(SMP_CPUS + 3) * 4} child threads started and ended; "
-                      rf"{(SMP_CPUS + 3) * 200} locked increments, none lost; [0-3] of 3 free "
+                      rf"^\[sched\] SMP self-test: {SMP_PINNED + 3} threads \({SMP_PINNED} "
+                      rf"pinned, one per CPU\) x 200 rounds of kmalloc, kfree and pages on "
+                      rf"{SMP_PINNED if SMP_CPUS == SMP_PINNED else '[0-9]+'} "
+                      rf"CPUs; {(SMP_PINNED + 3) * 4} child threads started and ended; "
+                      rf"{(SMP_PINNED + 3) * 200} locked increments, none lost; [0-3] of 3 free "
                       r"threads moved between CPUs$"]
         lines += [lit("[boot] early initialization complete"),
                   lit("[shell] AUREON OS shell; type 'help' for commands")]

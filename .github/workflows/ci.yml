@@ -80,6 +80,9 @@ jobs:
       - name: Four CPUs in QEMU (start-up, stress, TLB shootdown)
         run: make test-smp
 
+      - name: Eight CPUs in QEMU
+        run: make test-smp8
+
       - name: Fault-injection tests in QEMU
         run: make test-faults
 

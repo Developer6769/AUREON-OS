@@ -303,7 +303,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-smp test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-smp test-smp8 test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -456,6 +456,9 @@ test-fallback: $(FALLBACK_ISO)
 test-smp: $(ISO_IMAGE)
 	$(BOOT_TEST) --case smp --iso $(ISO_IMAGE)
 
+test-smp8: $(ISO_IMAGE)
+	AUREON_SMP_CPUS=8 $(BOOT_TEST) --case smp --iso $(ISO_IMAGE)
+
 test-faults: $(SELFTEST_ISOS)
 	@failed=""; \
 	for case in $(SELFTEST_CASES); do \
@@ -522,6 +525,7 @@ help:
 	@echo "  test           boot in QEMU and verify the expected serial output"
 	@echo "  test-fallback  boot on the PICs and the PIT (ioapic=off lapictimer=off)"
 	@echo "  test-smp       boot on four CPUs: start-up, stress, TLB shootdown"
+	@echo "  test-smp8      the same on eight CPUs"
 	@echo "  test-faults    boot with each deliberate CPU fault; verify the reports"
 	@echo "  unit-test      build and run host-side unit tests"
 	@echo "  check-format   verify clang-format compliance"
