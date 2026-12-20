@@ -273,10 +273,10 @@ boot log:
   cards (virtio-net: MSI-X only) are polled every 10 ms. The keyboard is
   PS/2 only, US layout.
 - The other CPUs start (up to 16, through Limine) and run threads and
-  programs, each on its own LAPIC timer tick (tested on four CPUs in QEMU
-  only); the kernel shell and desktop stay on CPU 0, which takes every
-  device interrupt. One thread table under one lock: no per-CPU run queues
-  yet.
+  programs, each on its own LAPIC timer tick and run queue, with work
+  stealing (tested on four and eight CPUs in QEMU only); the kernel shell
+  and desktop stay on CPU 0, which takes every device interrupt. At most 16
+  threads.
 - The shell, the desktop and the network services run in the kernel; only
   the programs in `user/` run in user mode, with 39 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
@@ -372,7 +372,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | 0.8 | User mode, system calls | **Done** (ELF64 programs in ring 3 with their own address spaces, `int 0x80`) |
 | 0.9 | VFS, filesystems, disk | **Done** (RAM filesystem, AHCI SATA driver, FAT12/16/32 with long names at `/disk`, checkfs, install) |
 | 0.10 | Init, shell, utilities | **Done** in user space (`/sbin/init`, `/bin/sh`, `ls cat cp mv rm mkdir grep wc echo env ps top fetch`); the kernel shell still boots first |
-| 0.12 | SMP | **Experimental**: threads and programs on every CPU (four in QEMU, `make test-smp`); one global run list; device interrupts on CPU 0 |
+| 0.12 | SMP | **Experimental**: threads and programs on every CPU (four and eight in QEMU, `make test-smp`, `make test-smp8`); a run queue per CPU with work stealing; device interrupts on CPU 0 |
 | 0.13 | Storage and memory | ext2 read-only **done**; `mmap` with demand paging **done**; ext2 writes, block layer, NVMe planned |
 | 0.11 | Networking, hardening | Networking **done** (e1000, virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening **in progress** (SMEP, SMAP, W^X programs, checked user copies, crash-ordered FAT writes done; see [docs/ROADMAP.md](docs/ROADMAP.md)) |
 | 1.0 | Experimental release | Planned |

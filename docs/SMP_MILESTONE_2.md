@@ -195,3 +195,30 @@ count no longer grows with idle CPUs. Also in step A: a preempted thread
 that is still ready is offered to an idle CPU at once (`kick`), as a woken
 one already was. All tests pass (format, 47 unit suites, `test`,
 `test-fallback`, `test-smp`, 22 fault boots).
+
+**Step B** (per-CPU run queues), as built, and where it differs from
+section 4:
+
+- A thread's queue is its `cpu` field (its home), and a CPU picks by
+  scanning the 16 slots for its own ready threads. With 16 threads a list
+  would save nothing; the lock split is what counts. (shortcut: a scan of
+  the table, until `SCHED_MAX_THREADS` grows past a few dozen.)
+- Mutexes share one `mutexes_lock` rather than a lock each: it is never
+  held across a switch, so it is short.
+- Placement: a new free thread goes to the active CPU with the fewest
+  ready threads; a woken one stays home, and `kick()` tells its home CPU
+  if idle, else another idle CPU, which steals it.
+- `/proc/sched` shows per CPU: switches, busy and idle ticks, steals,
+  threads queued, and the queue lock's acquisitions and waits; then the
+  table lock's.
+
+Measured, the same `spin 5` load (six programs):
+
+| CPUs | Queue locks: waits / taken | Table lock: waits / taken | Steals |
+|---|---|---|---|
+| 4 | 5 / 5 085 | 48 / 730 | 28 |
+| 8 | 5 / 5 468 | 84 / 984 | 57 |
+
+The self-test reports 13-22 steals on 4 CPUs. Mutation check: letting
+`steal()` take pinned threads panics the SMP self-test ("placement
+failure") at boot.

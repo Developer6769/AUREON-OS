@@ -90,12 +90,16 @@ struct sched_cpu_stats {
     uint64_t switches_in; /* threads (not idle) switched to */
     uint64_t busy_ticks;  /* timer ticks with a thread running */
     uint64_t idle_ticks;  /* timer ticks idle */
+    uint64_t steals;      /* ready threads it took from other CPUs' queues */
+    uint64_t lock_taken;  /* its run queue lock: times taken */
+    uint64_t lock_waited; /* ... and times the taker had to wait */
+    unsigned int queued;  /* threads ready on its queue, not running */
 };
 
 /* CPU `cpu`'s counts; false if that CPU runs no threads. */
 bool sched_cpu_stats(unsigned int cpu, struct sched_cpu_stats *out);
 
-/* The scheduler lock: times taken, and times the taker had to wait. */
+/* The thread table's lock: times taken, and times the taker had to wait. */
 void sched_lock_stats(uint64_t *acquired, uint64_t *contended);
 
 /* With more than one CPU running threads: threads pinned to each CPU and

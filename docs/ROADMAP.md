@@ -93,8 +93,9 @@ Dependencies are in brackets.
    threads and programs on every CPU (per-CPU current and idle threads,
    pinning, wake-up IPIs, a LAPIC timer tick per CPU, user-page shootdowns
    when another CPU has the space loaded) are done (`make test-smp`; see
-   [SMP_DESIGN.md](SMP_DESIGN.md)). Left: per-CPU run queues, device
-   interrupts spread over CPUs. [P1.4, P1.6]
+   [SMP_DESIGN.md](SMP_DESIGN.md)), and so are per-CPU run queues with work
+   stealing ([SMP_MILESTONE_2.md](SMP_MILESTONE_2.md), `make test-smp8`).
+   Left: device interrupts spread over CPUs. [P1.4, P1.6]
 4. **Sockets** for programs (TCP done: `connect`, `listen`, `accept`;
    `fetch` is an HTTP client in user space); left: UDP, and `httpd` in
    user space. [P1.2]
