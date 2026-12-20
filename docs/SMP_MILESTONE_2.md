@@ -181,4 +181,17 @@ change.
 
 ## 8. Results
 
-Filled in as the steps land.
+**Step A** (same runs as section 3):
+
+| CPUs | Phase | Lock taken | Waited | Before |
+|---|---|---|---|---|
+| 4 | boot + idle | 3 273 | 234 (7 %) | 17 110 / 1 009 |
+| 4 | 4 programs | +2 955 | +32 (1 %) | +19 828 / +946 |
+| 8 | boot + idle | 3 403 | 344 (10 %) | 30 307 / 7 641 |
+| 8 | 4 programs | +3 290 | +21 (0.6 %) | +37 344 / +9 866 |
+
+Lock acquisitions fall 5-11 times, and waits under load 30-450 times; the
+count no longer grows with idle CPUs. Also in step A: a preempted thread
+that is still ready is offered to an idle CPU at once (`kick`), as a woken
+one already was. All tests pass (format, 47 unit suites, `test`,
+`test-fallback`, `test-smp`, 22 fault boots).
