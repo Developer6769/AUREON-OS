@@ -127,6 +127,7 @@ KERNEL_SRCS := \
 	lib/crc32.c \
 	lib/expr.c \
 	lib/sha256.c \
+	lib/chacha20.c \
 	lib/base64.c \
 	lib/expand.c \
 	lib/glob.c \
@@ -191,6 +192,7 @@ UNIT_TEST_LINK_test_http := lib/http.c
 UNIT_TEST_LINK_test_crc32 := lib/crc32.c
 UNIT_TEST_LINK_test_expr := lib/expr.c
 UNIT_TEST_LINK_test_sha256 := lib/sha256.c
+UNIT_TEST_LINK_test_chacha20 := lib/chacha20.c
 UNIT_TEST_LINK_test_base64 := lib/base64.c
 UNIT_TEST_LINK_test_expand := lib/expand.c
 UNIT_TEST_LINK_test_glob := lib/glob.c

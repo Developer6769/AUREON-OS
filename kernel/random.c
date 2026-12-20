@@ -1,6 +1,5 @@
 /*
- * kernel/random.c - Unpredictable numbers for network identifiers. See
- * random.h.
+ * kernel/random.c - The kernel's random numbers. See random.h.
  */
 #include "kernel/random.h"
 
@@ -8,26 +7,24 @@
 #include "arch/x86_64/cpuid.h"
 #include "arch/x86_64/spinlock.h"
 #include "kernel/console.h"
+#include "lib/chacha20.h"
+#include "lib/sha256.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define CPUID_1_ECX_RDRAND (1u << 30)
-#define RDRAND_TRIES       10 /* Intel's advice for a transient underflow */
+#define RDRAND_TRIES       10   /* Intel's advice for a transient underflow */
+#define RDRAND_WORDS       8    /* 512 bits in at each (re)seed */
+#define TSC_SAMPLES        64   /* timing jitter in at each (re)seed */
+#define RESEED_INTERVAL    1024 /* calls between reseeds from RDRAND */
 
-static uint64_t state;
+static struct chacha20_rng rng;
 static bool seeded;
 static bool hardware;
+static uint32_t calls_since_reseed;
 static struct spinlock random_lock = SPINLOCK_INIT("random: lock taken twice on one CPU");
-
-/* SplitMix64: steps the state and returns a well-mixed 64-bit value. */
-static uint64_t splitmix(void)
-{
-    uint64_t z = (state += 0x9e3779b97f4a7c15ull);
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-    return z ^ (z >> 31);
-}
 
 static bool rdrand(uint64_t *value)
 {
@@ -41,27 +38,56 @@ static bool rdrand(uint64_t *value)
     return false;
 }
 
+/* The new key: SHA-256 of the old key, RDRAND output and TSC samples, so
+ * a reseed never loses what earlier seeds put in. With random_lock held. */
+static void reseed(void)
+{
+    struct sha256 s;
+    sha256_init(&s);
+    sha256_update(&s, rng.key, sizeof rng.key);
+    for (int i = 0; hardware && i < RDRAND_WORDS; i++) {
+        uint64_t value;
+        if (!rdrand(&value)) {
+            break; /* what was gathered stays in; the TSC samples follow */
+        }
+        sha256_update(&s, &value, sizeof value);
+    }
+    for (int i = 0; i < TSC_SAMPLES; i++) {
+        const uint64_t tsc = cpu_read_tsc();
+        sha256_update(&s, &tsc, sizeof tsc);
+    }
+    uint8_t key[SHA256_DIGEST_SIZE];
+    sha256_final(&s, key);
+    chacha20_rng_seed(&rng, key);
+    for (size_t i = 0; i < sizeof key; i++) {
+        ((volatile uint8_t *)key)[i] = 0;
+    }
+    for (size_t i = 0; i < sizeof s; i++) {
+        ((volatile uint8_t *)&s)[i] = 0;
+    }
+    calls_since_reseed = 0;
+}
+
 static void seed(void)
 {
-    hardware = cpuid(0).eax >= 1 && (cpuid(1).ecx & CPUID_1_ECX_RDRAND) != 0;
-    state = cpu_read_tsc();
-    uint64_t value;
-    if (hardware && rdrand(&value)) {
-        state ^= value;
-    } else {
-        hardware = false;
-    }
+    uint64_t probe;
+    hardware = cpuid(0).eax >= 1 && (cpuid(1).ecx & CPUID_1_ECX_RDRAND) != 0 && rdrand(&probe);
+    reseed();
     seeded = true;
 }
 
 void random_init(void)
 {
     const bool enabled = spin_lock_irqsave(&random_lock);
-    seed();
+    if (!seeded) {
+        seed();
+    } else {
+        reseed(); /* more TSC jitter than the very first call had */
+    }
     spin_unlock_irqrestore(&random_lock, enabled);
-    console_write(hardware ? "[random] RDRAND in use for network identifiers\n"
-                           : "[random] no RDRAND: network identifiers from TSC timing "
-                             "(not cryptographic)\n");
+    console_write(hardware ? "[random] ChaCha20, seeded and reseeded from RDRAND\n"
+                           : "[random] ChaCha20 seeded from TSC timing only "
+                             "(no RDRAND: not cryptographic)\n");
 }
 
 bool random_hardware(void)
@@ -69,21 +95,22 @@ bool random_hardware(void)
     return hardware;
 }
 
-uint64_t random_u64(void)
+void random_bytes(void *out, size_t size)
 {
     const bool enabled = spin_lock_irqsave(&random_lock);
     if (!seeded) {
         seed();
+    } else if (hardware && ++calls_since_reseed >= RESEED_INTERVAL) {
+        reseed();
     }
-    /* Each call stirs in the time of the call. */
-    const uint64_t tsc = cpu_read_tsc();
-    state ^= tsc << 32 | tsc >> 32;
-    uint64_t value = splitmix();
-    uint64_t extra;
-    if (hardware && rdrand(&extra)) {
-        value ^= extra;
-    }
+    chacha20_rng_bytes(&rng, out, size);
     spin_unlock_irqrestore(&random_lock, enabled);
+}
+
+uint64_t random_u64(void)
+{
+    uint64_t value;
+    random_bytes(&value, sizeof value);
     return value;
 }
 
