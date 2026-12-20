@@ -303,7 +303,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-smp test-smp2 test-smp8 test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -389,7 +389,7 @@ $(FALLBACK_ISO): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
 SELFTEST_CASES := fault-de fault-ud fault-gp fault-pf fault-df pmm-double-free \
 	vmm-write-text vmm-exec-data kernel-stack-overflow ist-stack-overflow \
 	vmm-alloc-guard vmm-bad-free heap-double-free heap-bad-free heap-overflow \
-	irq-unhandled fb-fault mutex-not-owner lock-twice smep smap stack-smash
+	irq-unhandled fb-fault mutex-not-owner lock-twice lock-deadlock smep smap stack-smash
 SELFTEST_ISOS  := $(SELFTEST_CASES:%=$(SELFTEST_DIR)/%.iso)
 
 $(SELFTEST_DIR)/%.iso: $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
@@ -462,6 +462,23 @@ test-smp2: $(ISO_IMAGE)
 test-smp8: $(ISO_IMAGE)
 	AUREON_SMP_CPUS=8 $(BOOT_TEST) --case smp --iso $(ISO_IMAGE)
 
+# The SMP session on 2, 4 and 8 CPUs with a longer randomized stress:
+# make test-smp-long SEED=7 ROUNDS=3000. The same seed gives each worker
+# the same actions; the interleaving on the CPUs still varies.
+SEED   ?= 1
+ROUNDS ?= 2000
+STRESS_ISO := $(BUILD_DIR)/stress.iso
+
+.PHONY: $(STRESS_ISO)
+$(STRESS_ISO): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
+	$(call build_iso,$(BUILD_DIR)/stress-root,$@,smpstress=$(SEED):$(ROUNDS))
+
+test-smp-long: $(STRESS_ISO)
+	@for cpus in 2 4 8; do \
+		AUREON_SMP_CPUS=$$cpus AUREON_CMDLINE=smpstress=$(SEED):$(ROUNDS) \
+			$(BOOT_TEST) --case smp --iso $(STRESS_ISO) || exit 1; \
+	done
+
 test-faults: $(SELFTEST_ISOS)
 	@failed=""; \
 	for case in $(SELFTEST_CASES); do \
@@ -530,6 +547,7 @@ help:
 	@echo "  test-smp       boot on four CPUs: start-up, stress, TLB shootdown"
 	@echo "  test-smp2      the same on two CPUs"
 	@echo "  test-smp8      the same on eight CPUs"
+	@echo "  test-smp-long  2, 4 and 8 CPUs with a long seeded stress (SEED=, ROUNDS=)"
 	@echo "  test-faults    boot with each deliberate CPU fault; verify the reports"
 	@echo "  unit-test      build and run host-side unit tests"
 	@echo "  check-format   verify clang-format compliance"

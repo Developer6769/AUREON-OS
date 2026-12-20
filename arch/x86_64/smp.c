@@ -75,6 +75,31 @@ unsigned int smp_cpu_count(void)
     return atomic_load_u32(&online);
 }
 
+static void append(char *buffer, size_t size, size_t *at, const char *text)
+{
+    for (; *text != '\0' && *at + 1 < size; text++) {
+        buffer[(*at)++] = *text;
+    }
+    buffer[*at] = '\0';
+}
+
+void spin_deadlock(const struct spinlock *lock)
+{
+    static char message[192];
+    char number[FORMAT_DEC_U64_BUFFER_SIZE];
+    size_t at = 0;
+    append(message, sizeof message, &at, "spinlock wait over 30e9 TSC cycles (deadlock?): ");
+    append(message, sizeof message, &at, lock->name != NULL ? lock->name : "(unnamed)");
+    append(message, sizeof message, &at, "; held by CPU ");
+    const uint32_t owner = atomic_load_u32(&lock->owner);
+    format_dec_u64(number, sizeof number, owner != 0 ? owner - 1 : 0);
+    append(message, sizeof message, &at, owner != 0 ? number : "(none recorded)");
+    append(message, sizeof message, &at, ", waiting on CPU ");
+    format_dec_u64(number, sizeof number, smp_cpu_index());
+    append(message, sizeof message, &at, number);
+    panic(message);
+}
+
 uint64_t smp_shootdown_count(void)
 {
     return shootdowns;

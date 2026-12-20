@@ -173,6 +173,9 @@ SELFTEST_CASES: dict[str, list[str]] = {
     ],
     "heap-bad-free": [lit("[panic] KERNEL PANIC: kfree: not a heap pointer")],
     "lock-twice": [lit("[panic] KERNEL PANIC: selftest: lock taken twice on one CPU")],
+    # Booted on two CPUs: CPU 1 waits for a lock CPU 0 keeps.
+    "lock-deadlock": [lit("[panic] KERNEL PANIC: spinlock wait over 30e9 TSC cycles (deadlock?): "
+                          "selftest: deadlock lock; held by CPU 0, waiting on CPU 1")],
     "stack-smash": [
         lit("[panic] KERNEL PANIC: stack smashing detected (stack protector canary overwritten)"),
     ],
@@ -226,6 +229,7 @@ SMP_PINNED = min(SMP_CPUS, 4)  # the SMP self-test pins one thread on each of th
 # One busy program per CPU. The line editor takes 120 characters, so on
 # eight CPUs their marks go to the console, after the expected lines.
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_CPUS)
+SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
@@ -1594,7 +1598,9 @@ def check_screen(monitor: Path, captured: list[str], pending: str,
         text = text.rstrip()
         colors = line_colors(text, ansi)
         rows_text = screen_text.wrap_lines([text], columns)
-        expected.extend((row, colors[i * columns:(i + 1) * columns])
+        # A row cut at a space ends in it on serial; the screen's are
+        # compared without trailing spaces.
+        expected.extend((row.rstrip(), colors[i * columns:(i + 1) * columns])
                         for i, row in enumerate(rows_text))
     # PageUp moves the view back half a screen at a time, as far as the
     # scrollback goes; the cursor bar is not drawn while it is moved.
@@ -1683,6 +1689,10 @@ SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # memtest alone: no page was lost while they ran on every CPU.
     (keys_for(f'sh -c "{SMP_BUSY}; wait"') + ("ret",), [
         lit(f'{PROMPT}sh -c "{SMP_BUSY}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(SMP_CPUS)]]),
+    # Nine programs made and ended at once on every CPU: three spawn a
+    # spawn that runs hello.
+    (keys_for(f'sh -c "{SMP_SPAWNS}; wait"') + ("ret",), [
+        lit(f'{PROMPT}sh -c "{SMP_SPAWNS}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(3)]]),
     (keys_for("memtest") + ("ret",), [
         lit(f"{PROMPT}memtest"),
         lit("memtest: 20 rounds of 8 MiB zeroed, kept and freed; no page lost; 16 regions")]),
@@ -1707,12 +1717,18 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
             "smp": SMP_SESSION}.get(case, SHELL_SESSION)
 
 
+def cpus_for(case: str) -> int:
+    """The virtual CPUs QEMU gives `case`."""
+    return SMP_CPUS if case == "smp" else 2 if case == "lock-deadlock" else 1
+
+
 def expected_lines(case: str) -> list[str]:
     """Patterns, in order, that the serial output must match for `case`."""
     name = read_define(VERSION_HEADER, "AUREON_NAME")
     version = read_define(VERSION_HEADER, "AUREON_VERSION_STRING")
     cmdline = (f"selftest={case}" if case in SELFTEST_CASES else
-               FALLBACK_CMDLINE if case == "fallback" else "")
+               FALLBACK_CMDLINE if case == "fallback" else
+               os.environ.get("AUREON_CMDLINE", "") if case == "smp" else "")
     common = [
         lit(f"{name} {version}"),
         lit("[boot] Limine base revision 6 accepted"),
@@ -1758,10 +1774,9 @@ def expected_lines(case: str) -> list[str]:
         rf"\[lapic\] registers at 0x00000000fee00000 mapped at 0xffffd8[0-9a-f]{{10}}, "
         r"virtual wire mode: LINT0 ExtINT, LINT1 NMI",
         # The other CPUs leave the bootloader's memory before it is reclaimed.
-        lit(f"[smp] {SMP_CPUS} CPUs online (LAPIC ids {' '.join(map(str, range(SMP_CPUS)))}); "
-            "the others idle until "
-            "given work" if case == "smp" else
-            "[smp] 1 CPU: the bootloader reported no others"),
+        lit(f"[smp] {cpus_for(case)} CPUs online (LAPIC ids "
+            f"{' '.join(map(str, range(cpus_for(case))))}); the others idle until given work"
+            if cpus_for(case) > 1 else "[smp] 1 CPU: the bootloader reported no others"),
         # Limine always leaves some reclaimable memory (at least its page
         # tables), so something must be reclaimed.
         r"\[pmm\] reclaimed [1-9][0-9]* KiB of bootloader memory from [1-9][0-9]* regions, "
@@ -1847,7 +1862,11 @@ def expected_lines(case: str) -> list[str]:
                       rf"{(SMP_PINNED + 3) * 200} locked increments, none lost; [0-3] of 3 free "
                       r"threads moved between CPUs; [0-9]+ stolen from other run queues$",
                       lit("[sched] user TLB shootdown: CPU 1 read the remapped user page (1 "
-                          "shootdown); the space was freed after its thread ended there")]
+                          "shootdown); the space was freed after its thread ended there"),
+                      rf"^\[sched\] SMP stress \(seed [0-9]+, [0-9]+ rounds\): 5 threads on "
+                      rf"{SMP_CPUS} CPUs; [0-9]+ kernel mappings, [0-9]+ user spaces made and "
+                      r"destroyed \([0-9]+ pinned, all ran where pinned\), [0-9]+ wake-ups while 3 "
+                      r"sleepers ended, [0-9]+ shootdowns, [0-9]+ steals; nothing lost$"]
         lines += [lit("[boot] early initialization complete"),
                   lit("[shell] AUREON OS shell; type 'help' for commands")]
         for _keys, step_lines in session_for(case):
@@ -1893,7 +1912,7 @@ def build_command(args: argparse.Namespace) -> list[str]:
         # turns on, and RDRAND, to seed the random generator.
         "-cpu", "qemu64,+smep,+smap,+rdrand",
         "-m", "256M",
-        *(["-smp", str(SMP_CPUS)] if args.case == "smp" else []),
+        *(["-smp", str(cpus_for(args.case))] if cpus_for(args.case) > 1 else []),
         "-no-reboot",
         "-display", "none",
         # A battery, in an extra ACPI table (battery_ssdt.py).

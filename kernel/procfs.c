@@ -167,7 +167,8 @@ static void cpuinfo(struct text *t)
 /* The scheduler per CPU, and its lock. */
 static void sched(struct text *t)
 {
-    add(t, "cpu switches busy-ticks idle-ticks steals queued lock-taken lock-waited\n");
+    add(t, "cpu switches busy-ticks idle-ticks steals queued lock-taken lock-waited "
+           "latency-avg-us latency-max-us\n");
     for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
         struct sched_cpu_stats s;
         if (!sched_cpu_stats(i, &s)) {
@@ -188,6 +189,10 @@ static void sched(struct text *t)
         add_number(t, s.lock_taken);
         add(t, " ");
         add_number(t, s.lock_waited);
+        add(t, " ");
+        add_number(t, s.latency_count != 0 ? s.latency_total_us / s.latency_count : 0);
+        add(t, " ");
+        add_number(t, s.latency_max_us);
         add(t, "\n");
     }
     uint64_t acquired, contended;

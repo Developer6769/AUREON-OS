@@ -16,13 +16,20 @@
 #include "lib/spinlock.h"
 
 /* Take the lock with interrupts already off; they stay off. */
+/* A wait for a spinlock longer than this many TSC cycles (about 10 s at
+ * 3 GHz) is taken for a deadlock: spin_deadlock() panics, naming the lock
+ * and the CPU that holds it. No lock is held that long on purpose. */
+#define SPIN_DEADLOCK_CYCLES 30000000000ull
+
+void spin_deadlock(const struct spinlock *lock);
+
 static inline void spin_lock_irqs_off(struct spinlock *lock)
 {
     const uint32_t self = smp_cpu_index() + 1;
     if (atomic_load_u32(&lock->owner) == self) {
         panic(lock->name); /* held by this CPU: it would never come free */
     }
-    spinlock_acquire_polling(lock, smp_poll);
+    spinlock_acquire_watched(lock, smp_poll, cpu_read_tsc, SPIN_DEADLOCK_CYCLES, spin_deadlock);
     atomic_store_u32(&lock->owner, self);
 }
 

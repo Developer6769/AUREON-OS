@@ -37,6 +37,7 @@ struct thread {
     uint64_t ticks;
     uint32_t on_cpu;                 /* CPU index + 1 while running there; 0: not running */
     uint32_t cpu;                    /* home: the run queue it is on; it runs only there */
+    uint64_t ready_tsc;              /* TSC when it last became ready (for the latency) */
     int cpu_allowed;                 /* the one CPU it may run on, or ANY_CPU */
     bool exit_requested;             /* end at the next return to user mode */
     unsigned int locks_held;         /* mutexes it holds */
@@ -65,6 +66,7 @@ struct cpu_sched {
     uint64_t busy_ticks;  /* timer ticks with a thread other than idle running */
     uint64_t idle_ticks;  /* timer ticks spent idle */
     uint64_t steals;      /* ready threads taken from other CPUs' queues */
+    uint64_t latency_count, latency_total, latency_max; /* ready to running, TSC cycles */
 };
 
 void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
@@ -76,6 +78,7 @@ static struct cpu_sched cpus[SMP_CPU_MAX];
 static uint32_t next_id;
 static volatile uint64_t switches;
 static bool initialized;
+static uint64_t tsc_at_init, ticks_at_init; /* to turn TSC cycles into time */
 
 /*
  * Locks. sched_lock guards the thread table: taking and freeing slots, ids,
@@ -200,6 +203,7 @@ static void init_idle(struct thread *t, unsigned int cpu)
         name[5 + i] = '\0';
     }
     set_name(t, name);
+    t->ready_tsc = cpu_read_tsc();
     t->state = SCHED_READY;
     t->id = IDLE_ID;
     t->cpu_allowed = (int)cpu;
@@ -227,6 +231,8 @@ void sched_init(const char *name)
     c->current = t;
     c->quantum_left = SCHED_QUANTUM_TICKS;
     c->active = true;
+    tsc_at_init = cpu_read_tsc();
+    ticks_at_init = pit_ticks();
     initialized = true;
 }
 
@@ -270,6 +276,9 @@ bool sched_cpu_stats(unsigned int cpu, struct sched_cpu_stats *out)
     out->busy_ticks = cpus[cpu].busy_ticks;
     out->idle_ticks = cpus[cpu].idle_ticks;
     out->steals = cpus[cpu].steals;
+    out->latency_count = cpus[cpu].latency_count;
+    out->latency_total_us = sched_cycles_to_us(cpus[cpu].latency_total);
+    out->latency_max_us = sched_cycles_to_us(cpus[cpu].latency_max);
     out->lock_taken = cpus[cpu].lock.acquired;
     out->lock_waited = cpus[cpu].lock.contended;
     out->queued = 0;
@@ -278,6 +287,14 @@ bool sched_cpu_stats(unsigned int cpu, struct sched_cpu_stats *out)
         out->queued += t->cpu == cpu && t->state == SCHED_READY && t->on_cpu == 0 ? 1 : 0;
     }
     return true;
+}
+
+uint64_t sched_cycles_to_us(uint64_t cycles)
+{
+    /* The TSC's rate, measured against the clock since sched_init(). */
+    const uint64_t ms = (pit_ticks() - ticks_at_init) * 10;
+    const uint64_t per_ms = ms != 0 ? (cpu_read_tsc() - tsc_at_init) / ms : 0;
+    return per_ms != 0 ? cycles * 1000 / per_ms : 0;
 }
 
 void sched_lock_stats(uint64_t *acquired, uint64_t *contended)
@@ -335,6 +352,7 @@ static void wake_sleepers(unsigned int cpu)
     for (size_t i = 0; i < SCHED_MAX_THREADS; i++) {
         struct thread *t = &threads[i];
         if (t->cpu == cpu && t->state == SCHED_SLEEPING && now >= t->wake_tick) {
+            t->ready_tsc = cpu_read_tsc();
             t->state = SCHED_READY;
         }
     }
@@ -481,9 +499,14 @@ static void schedule(void)
     if (next == c->current) {
         return;
     }
+    const uint64_t now = cpu_read_tsc();
     if (next != &c->idle) {
         c->cursor = (size_t)(next - threads);
         c->switches_in++;
+        const uint64_t waited = now - next->ready_tsc;
+        c->latency_count++;
+        c->latency_total += waited;
+        c->latency_max = waited > c->latency_max ? waited : c->latency_max;
     }
     struct thread *previous = c->current;
     previous->on_cpu = 0;
@@ -491,6 +514,7 @@ static void schedule(void)
     __atomic_store_n(&c->current, next, __ATOMIC_RELAXED);
     __atomic_fetch_add(&switches, 1, __ATOMIC_RELAXED);
     if (previous->state == SCHED_READY && previous != &c->idle) {
+        previous->ready_tsc = now;
         kick(previous); /* preempted: an idle CPU may take it at once */
     }
     /* A user thread enters the kernel on its own kernel stack (this CPU's
@@ -585,6 +609,7 @@ static struct thread *spawn_locked(uint64_t space, const char *name, void (*entr
     t->release_argument = NULL;
     set_name(t, name);
     struct spinlock *home = lock_home(t);
+    t->ready_tsc = cpu_read_tsc();
     t->state = SCHED_READY;
     spin_unlock_irqs_off(home);
     kick(t);
@@ -662,6 +687,7 @@ void sched_wake(uint32_t id)
         struct spinlock *home = lock_home(t);
         const bool woken = t->state == SCHED_SLEEPING;
         if (woken) {
+            t->ready_tsc = cpu_read_tsc();
             t->state = SCHED_READY;
         }
         spin_unlock_irqs_off(home);
@@ -748,6 +774,7 @@ void mutex_unlock(struct mutex *m)
         struct thread *t = &threads[i];
         if (t->state == SCHED_BLOCKED && t->waiting_for == m) {
             struct spinlock *home = lock_home(t);
+            t->ready_tsc = cpu_read_tsc();
             t->state = SCHED_READY;
             t->waiting_for = NULL;
             spin_unlock_irqs_off(home);
@@ -1307,6 +1334,264 @@ static void user_tlb_test(void)
     console_write("[sched] user TLB shootdown: CPU 1 read the remapped user page (");
     write_number(shootdowns);
     console_write(" shootdown); the space was freed after its thread ended there\n");
+}
+
+/* ---- Randomized SMP stress, with a seed -------------------------------- */
+
+#define STRESS_WORKERS  5
+#define STRESS_SLEEPERS 3
+
+struct stress_child {
+    uint64_t address; /* a user page of its space */
+    uint64_t expect;  /* what the page holds */
+    int pinned;       /* the CPU it must run on, or ANY_CPU */
+    volatile bool ok;
+};
+
+struct stress_worker {
+    uint64_t random; /* xorshift64 state, from the seed */
+    unsigned int rounds;
+    unsigned int mappings, spaces, pinned_children, wakes, increments, failures;
+};
+
+static struct stress_worker stress_workers[STRESS_WORKERS];
+static uint32_t stress_sleepers[STRESS_SLEEPERS];
+static volatile uint32_t stress_progress; /* rounds done, all workers */
+static struct spinlock stress_lock = SPINLOCK_INIT("sched: stress lock taken twice");
+static uint64_t stress_counter; /* plain: only stress_lock keeps it right */
+
+static uint64_t stress_next(struct stress_worker *w)
+{
+    w->random ^= w->random << 13;
+    w->random ^= w->random >> 7;
+    w->random ^= w->random << 17;
+    return w->random;
+}
+
+static void stress_child_run(void *argument)
+{
+    struct stress_child *c = argument;
+    const unsigned int first = smp_cpu_index();
+    cpu_stac(); /* SMAP: its own user page, on purpose */
+    const bool seen = *(volatile const uint64_t *)c->address == c->expect;
+    cpu_clac();
+    const unsigned int last = smp_cpu_index();
+    c->ok = seen && (c->pinned == ANY_CPU ||
+                     (first == (unsigned int)c->pinned && last == (unsigned int)c->pinned));
+}
+
+static void stress_sleeper(void *argument)
+{
+    (void)argument;
+    while (!sched_exit_requested()) {
+        sched_sleep(1000); /* woken early by the workers' sched_wake() */
+    }
+}
+
+/* A user address space with one page, run by a child thread (pinned to a
+ * random CPU half the time); its space is destroyed by reap() after it
+ * ends, while the other workers switch address spaces on every CPU. */
+static void stress_space(struct stress_worker *w)
+{
+    const uint64_t space = vmm_space_create();
+    const uint64_t address = UTLB_ADDRESS + (stress_next(w) % 16) * PAGING_PAGE_SIZE;
+    volatile uint64_t *page =
+        space != 0 ? (volatile uint64_t *)vmm_space_map_new(space, address, PTE_NO_EXECUTE) : NULL;
+    if (page == NULL) {
+        if (space != 0) {
+            vmm_space_destroy(space);
+        }
+        w->failures++;
+        return;
+    }
+    struct stress_child child = {address, stress_next(w), ANY_CPU, false};
+    *page = child.expect;
+    if (stress_next(w) % 2 == 0) {
+        child.pinned = (int)(stress_next(w) % sched_active_cpus());
+    }
+    const bool enabled = spin_lock_irqsave(&sched_lock);
+    const struct thread *t =
+        spawn_locked(space, "stress-child", stress_child_run, &child, child.pinned);
+    const uint32_t id = t != NULL ? t->id : 0;
+    spin_unlock_irqrestore(&sched_lock, enabled);
+    if (id == 0) {
+        vmm_space_destroy(space); /* no free slot: never loaded anywhere */
+        return;
+    }
+    if (!wait_ended(id, 30 * 100)) {
+        panic("sched SMP stress: a child thread did not end within 30 s");
+    }
+    w->failures += child.ok ? 0 : 1;
+    w->spaces++;
+    w->pinned_children += child.pinned != ANY_CPU ? 1 : 0;
+}
+
+static void stress_worker_run(void *argument)
+{
+    struct stress_worker *w = argument;
+    for (unsigned int round = 0; round < w->rounds; round++) {
+        switch (stress_next(w) % 6) {
+        case 0: { /* kernel pages mapped and unmapped: shootdowns from every CPU */
+            const unsigned int pages = 1 + (unsigned int)(stress_next(w) % 4);
+            const uint64_t address = vmm_alloc_pages(pages);
+            if (address == 0) {
+                w->failures++;
+                break;
+            }
+            for (unsigned int i = 0; i < pages; i++) {
+                *(volatile uint64_t *)(address + i * PAGING_PAGE_SIZE) = address + i;
+            }
+            for (unsigned int i = 0; i < pages; i++) {
+                w->failures +=
+                    *(volatile uint64_t *)(address + i * PAGING_PAGE_SIZE) != address + i;
+            }
+            vmm_free_pages(address, pages);
+            w->mappings++;
+            break;
+        }
+        case 1: { /* heap blocks of random sizes */
+            const size_t size = 16 + (size_t)(stress_next(w) % 4000);
+            volatile uint8_t *block = kmalloc(size);
+            if (block == NULL) {
+                w->failures++;
+                break;
+            }
+            const uint8_t mark = (uint8_t)round;
+            for (size_t i = 0; i < size; i++) {
+                block[i] = mark;
+            }
+            for (size_t i = 0; i < size; i++) {
+                w->failures += block[i] != mark;
+            }
+            kfree((void *)block);
+            break;
+        }
+        case 2:
+            stress_space(w);
+            break;
+        case 3: /* wake a sleeper, perhaps one that is ending or has ended */
+            sched_wake(stress_sleepers[stress_next(w) % STRESS_SLEEPERS]);
+            w->wakes++;
+            break;
+        case 4: { /* one lock, contended from every CPU */
+            const bool enabled = spin_lock_irqsave(&stress_lock);
+            stress_counter++;
+            spin_unlock_irqrestore(&stress_lock, enabled);
+            w->increments++;
+            break;
+        }
+        default:
+            if (stress_next(w) % 2 == 0) {
+                sched_yield();
+            } else {
+                sched_sleep(1);
+            }
+            break;
+        }
+        atomic_fetch_add_u32(&stress_progress, 1);
+    }
+}
+
+void sched_smp_stress(uint64_t seed, unsigned int rounds)
+{
+    const unsigned int cpu_count = sched_active_cpus();
+    if (cpu_count <= 1 || rounds == 0) {
+        return;
+    }
+    const struct kheap_stats heap_before = kheap_stats();
+    const uint64_t free_before = pmm_free_page_count();
+    const uint64_t shootdowns_before = smp_shootdown_count();
+    uint64_t steals = 0;
+    for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
+        steals -= cpus[i].steals;
+    }
+    for (unsigned int i = 0; i < STRESS_SLEEPERS; i++) {
+        stress_sleepers[i] = sched_spawn("stress-sleeper", stress_sleeper, NULL);
+        if (stress_sleepers[i] == 0) {
+            panic("sched SMP stress: cannot start a sleeper");
+        }
+    }
+    uint32_t ids[STRESS_WORKERS];
+    for (unsigned int i = 0; i < STRESS_WORKERS; i++) {
+        struct stress_worker *w = &stress_workers[i];
+        *w = (struct stress_worker){0};
+        w->random = (seed + 1) * 0x9e3779b97f4a7c15ull + i; /* never 0 */
+        w->random = w->random != 0 ? w->random : 1;
+        w->rounds = rounds;
+        ids[i] = sched_spawn("stress-worker", stress_worker_run, w);
+        if (ids[i] == 0) {
+            panic("sched SMP stress: cannot start a worker");
+        }
+    }
+    /* Halfway, the sleepers are asked to end while the wake-ups go on. */
+    const uint64_t limit = (uint64_t)(rounds / 5 + 60) * 100;
+    const uint64_t deadline = pit_ticks() + limit;
+    while (atomic_load_u32(&stress_progress) < STRESS_WORKERS * rounds / 2 &&
+           pit_ticks() < deadline) {
+        sched_sleep(1);
+    }
+    for (unsigned int i = 0; i < STRESS_SLEEPERS; i++) {
+        sched_request_exit(stress_sleepers[i]);
+    }
+    unsigned int increments = 0, mappings = 0, spaces = 0, pinned = 0, wakes = 0;
+    for (unsigned int i = 0; i < STRESS_WORKERS; i++) {
+        if (!wait_ended(ids[i], limit)) {
+            panic("sched SMP stress: a worker did not end in time");
+        }
+        const struct stress_worker *w = &stress_workers[i];
+        if (w->failures != 0) {
+            panic("sched SMP stress: a check failed (memory, user page or affinity)");
+        }
+        increments += w->increments;
+        mappings += w->mappings;
+        spaces += w->spaces;
+        pinned += w->pinned_children;
+        wakes += w->wakes;
+    }
+    for (unsigned int i = 0; i < STRESS_SLEEPERS; i++) {
+        if (!wait_ended(stress_sleepers[i], 10 * 100)) {
+            panic("sched SMP stress: a sleeper asked to end did not");
+        }
+    }
+    const bool enabled = spin_lock_irqsave(&sched_lock);
+    reap();
+    spin_unlock_irqrestore(&sched_lock, enabled);
+    if (stress_counter != increments) {
+        panic("sched SMP stress: a locked increment was lost");
+    }
+    const struct kheap_stats heap_after = kheap_stats();
+    const uint64_t heap_growth =
+        (heap_after.chunk_bytes - heap_before.chunk_bytes) / PAGING_PAGE_SIZE;
+    if (heap_after.allocation_count != heap_before.allocation_count ||
+        free_before - pmm_free_page_count() > heap_growth) {
+        panic("sched SMP stress: memory was not given back");
+    }
+    for (unsigned int i = 0; i < SMP_CPU_MAX; i++) {
+        steals += cpus[i].steals;
+    }
+    console_write("[sched] SMP stress (seed ");
+    write_number(seed);
+    console_write(", ");
+    write_number(rounds);
+    console_write(" rounds): ");
+    write_number(STRESS_WORKERS);
+    console_write(" threads on ");
+    write_number(cpu_count);
+    console_write(" CPUs; ");
+    write_number(mappings);
+    console_write(" kernel mappings, ");
+    write_number(spaces);
+    console_write(" user spaces made and destroyed (");
+    write_number(pinned);
+    console_write(" pinned, all ran where pinned), ");
+    write_number(wakes);
+    console_write(" wake-ups while ");
+    write_number(STRESS_SLEEPERS);
+    console_write(" sleepers ended, ");
+    write_number(smp_shootdown_count() - shootdowns_before);
+    console_write(" shootdowns, ");
+    write_number(steals);
+    console_write(" steals; nothing lost\n");
 }
 
 void sched_smp_self_test(void)
