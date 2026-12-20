@@ -160,11 +160,11 @@ static struct process {
     int status;
     uint64_t exit_order; /* to give up the oldest unwaited exit first */
     char cwd[PATH_MAX_LENGTH + 1];
-    struct process_file files[PROCESS_FILES];
-    struct process_file std_in, std_out;    /* not open: the console */
-    uint64_t region_pages[PROCESS_REGIONS]; /* a region's length; 0: free */
-    uint64_t resident;                      /* pages present in them */
-    uint64_t mmap_base;                     /* region 0's address (ASLR) */
+    struct process_file *files[PROCESS_FILES]; /* NULL: not open */
+    struct process_file *std_in, *std_out;     /* NULL: the console */
+    uint64_t region_pages[PROCESS_REGIONS];    /* a region's length; 0: free */
+    uint64_t resident;                         /* pages present in them */
+    uint64_t mmap_base;                        /* region 0's address (ASLR) */
 } processes[PROCESS_MAX];
 static uint64_t exits_so_far;
 
@@ -223,17 +223,18 @@ bool process_file_is_socket(const struct process_file *f)
     return f->open && (f->mode == PROCESS_FILE_SOCKET || f->mode == PROCESS_FILE_LISTENER);
 }
 
-void process_file_copy(struct process_file *to, const struct process_file *from)
+struct process_file *process_file_hold(struct process_file *f)
 {
-    *to = *from;
-    if (from->open && from->pipe != NULL) {
-        pipe_hold(from->pipe, from->mode == PROCESS_FILE_PIPE_WRITE);
-    }
+    __atomic_fetch_add(&f->references, 1, __ATOMIC_RELAXED);
+    return f;
 }
 
-void process_file_close(struct process_file *f)
+void process_file_release(struct process_file *f)
 {
-    if (f->open && f->pipe != NULL) {
+    if (f == NULL || __atomic_sub_fetch(&f->references, 1, __ATOMIC_ACQ_REL) != 0) {
+        return;
+    }
+    if (f->pipe != NULL) {
         pipe_release(f->pipe, f->mode == PROCESS_FILE_PIPE_WRITE);
     }
     if (process_file_is_socket(f)) {
@@ -244,8 +245,7 @@ void process_file_close(struct process_file *f)
         tcp_close(f->socket);
         cpu_interrupts_restore(enabled);
     }
-    f->open = false;
-    f->pipe = NULL;
+    kfree(f);
 }
 
 /* Close everything a program has open: its pipes' other ends then see the
@@ -253,12 +253,15 @@ void process_file_close(struct process_file *f)
 static void close_all(struct process *p, bool sockets)
 {
     for (size_t f = 0; f < PROCESS_FILES; f++) {
-        if (sockets || !process_file_is_socket(&p->files[f])) {
-            process_file_close(&p->files[f]);
+        if (p->files[f] != NULL && (sockets || !process_file_is_socket(p->files[f]))) {
+            process_file_release(p->files[f]);
+            p->files[f] = NULL;
         }
     }
-    process_file_close(&p->std_in);
-    process_file_close(&p->std_out);
+    process_file_release(p->std_in);
+    process_file_release(p->std_out);
+    p->std_in = NULL;
+    p->std_out = NULL;
 }
 
 void process_record_exit(uint32_t id, int status)
@@ -282,13 +285,13 @@ void process_record_exit(uint32_t id, int status)
 struct process_file *process_stdin(void)
 {
     struct process *p = find(sched_current_id());
-    return p != NULL && p->std_in.open ? &p->std_in : NULL;
+    return p != NULL ? p->std_in : NULL;
 }
 
 struct process_file *process_stdout(void)
 {
     struct process *p = find(sched_current_id());
-    return p != NULL && p->std_out.open ? &p->std_out : NULL;
+    return p != NULL ? p->std_out : NULL;
 }
 
 bool process_exit_status(uint32_t id, int *status)
@@ -326,9 +329,8 @@ static uint64_t random_page_offset(unsigned int bits)
 }
 
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
-                       char *const argv[], size_t envc, char *const envp[],
-                       const struct process_file *in, const struct process_file *out,
-                       const char **error)
+                       char *const argv[], size_t envc, char *const envp[], struct process_file *in,
+                       struct process_file *out, const char **error)
 {
     if (argc > PROCESS_ARGC_MAX || envc > PROCESS_ENVC_MAX) {
         /* The program is told argc: never a count larger than argv. */
@@ -381,17 +383,11 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 }
                 p->cwd[n] = '\0';
                 for (size_t f = 0; f < PROCESS_FILES; f++) {
-                    p->files[f].open = false;
-                    p->files[f].pipe = NULL;
+                    p->files[f] = NULL;
                 }
-                p->std_in.open = false;
-                p->std_out.open = false;
-                if (in != NULL) {
-                    process_file_copy(&p->std_in, in);
-                }
-                if (out != NULL) {
-                    process_file_copy(&p->std_out, out);
-                }
+                /* The child shares the descriptions: one offset. */
+                p->std_in = in != NULL ? process_file_hold(in) : NULL;
+                p->std_out = out != NULL ? process_file_hold(out) : NULL;
                 for (size_t r = 0; r < PROCESS_REGIONS; r++) {
                     p->region_pages[r] = 0;
                 }
@@ -528,27 +524,55 @@ uint64_t process_resident_pages(void)
 struct process_file *process_file(int64_t fd)
 {
     struct process *p = find(sched_current_id());
-    if (p == NULL || fd < 0 || fd >= PROCESS_FILES || !p->files[fd].open) {
-        return NULL;
-    }
-    return &p->files[fd];
+    return p != NULL && fd >= 0 && fd < PROCESS_FILES ? p->files[fd] : NULL;
 }
 
 int64_t process_file_new(void)
 {
     struct process *p = find(sched_current_id());
     for (int64_t fd = 0; p != NULL && fd < PROCESS_FILES; fd++) {
-        if (!p->files[fd].open) {
+        if (p->files[fd] == NULL) {
             return fd;
         }
     }
     return -1;
 }
 
-struct process_file *process_file_slot(int64_t fd)
+bool process_file_close_fd(int64_t fd)
 {
     struct process *p = find(sched_current_id());
-    return p != NULL && fd >= 0 && fd < PROCESS_FILES ? &p->files[fd] : NULL;
+    if (p == NULL || fd < 0 || fd >= PROCESS_FILES || p->files[fd] == NULL) {
+        return false;
+    }
+    struct process_file *f = p->files[fd];
+    p->files[fd] = NULL;
+    process_file_release(f);
+    return true;
+}
+
+struct process_file *process_file_install(int64_t fd)
+{
+    struct process *p = find(sched_current_id());
+    if (p == NULL || fd < 0 || fd >= PROCESS_FILES || p->files[fd] != NULL) {
+        return NULL;
+    }
+    struct process_file *f = kzalloc(sizeof *f);
+    if (f == NULL) {
+        return NULL;
+    }
+    f->open = true;
+    f->references = 1;
+    f->lock = (struct mutex)MUTEX_INIT("open file");
+    p->files[fd] = f;
+    return f;
+}
+
+void process_file_share(int64_t fd, struct process_file *f)
+{
+    struct process *p = find(sched_current_id());
+    if (p != NULL && fd >= 0 && fd < PROCESS_FILES && p->files[fd] == NULL) {
+        p->files[fd] = process_file_hold(f);
+    }
 }
 
 bool process_set_cwd(const char *path)

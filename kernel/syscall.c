@@ -70,11 +70,13 @@ static int64_t stdin_byte(struct process_file *in, uint8_t *byte)
         return got == PIPE_STOPPED ? -1 : got;
     }
     size_t got = 0;
+    mutex_lock(&in->lock);
     const enum vfs_error error = vfs_read(in->path, in->offset, byte, 1, &got);
+    in->offset += error == VFS_OK ? got : 0;
+    mutex_unlock(&in->lock);
     if (error != VFS_OK) {
         return file_error(error);
     }
-    in->offset += got;
     return (int64_t)got;
 }
 
@@ -275,13 +277,13 @@ struct spawn_io {
 /* The child's standard input or output from descriptor `fd` (-1: the
  * caller's own; NULL for the console). False if `fd` is not open the
  * right way. */
-static bool child_stdio(int64_t fd, bool output, const struct process_file **out)
+static bool child_stdio(int64_t fd, bool output, struct process_file **out)
 {
     if (fd == -1) {
         *out = output ? process_stdout() : process_stdin();
         return true;
     }
-    const struct process_file *f = process_file(fd);
+    struct process_file *f = process_file(fd);
     if (f == NULL || process_file_is_socket(f) ||
         (output ? !process_file_writable(f) : !process_file_readable(f))) {
         return false;
@@ -291,7 +293,7 @@ static bool child_stdio(int64_t fd, bool output, const struct process_file **out
 }
 
 static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address,
-                     const struct process_file *in, const struct process_file *out);
+                     struct process_file *in, struct process_file *out);
 
 static int64_t sys_spawn_io(uint64_t path_address, uint64_t argv_address, uint64_t io_address)
 {
@@ -299,7 +301,7 @@ static int64_t sys_spawn_io(uint64_t path_address, uint64_t argv_address, uint64
     if (!user_range(io_address, sizeof io, false) || !copy_from_user(&io, io_address, sizeof io)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    const struct process_file *in, *out;
+    struct process_file *in, *out;
     if (!child_stdio(io.in_fd, false, &in) || !child_stdio(io.out_fd, true, &out)) {
         return SYSCALL_ERROR_BAD_FD;
     }
@@ -314,7 +316,7 @@ static int64_t sys_spawn(uint64_t path_address, uint64_t argv_address, uint64_t 
 }
 
 static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address,
-                     const struct process_file *in, const struct process_file *out)
+                     struct process_file *in, struct process_file *out)
 {
     char path[PATH_MAX_LENGTH + 1];
     if (!user_path(path_address, path)) {
@@ -403,12 +405,12 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
         if (error != VFS_OK || !st.directory) {
             return file_error(error != VFS_OK ? error : VFS_NOT_DIRECTORY);
         }
-        struct process_file *dir = process_file_slot(fd);
+        struct process_file *dir = process_file_install(fd);
+        if (dir == NULL) {
+            return file_error(VFS_NO_MEMORY);
+        }
         dir->mode = PROCESS_FILE_DIRECTORY;
-        dir->offset = 0;
-        dir->pipe = NULL;
         memcpy(dir->path, path, sizeof dir->path);
-        dir->open = true;
         return fd;
     }
     if (error == VFS_OK && st.directory) {
@@ -423,23 +425,18 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
             return file_error(error);
         }
     }
-    struct process_file *file = process_file_slot(fd);
+    struct process_file *file = process_file_install(fd);
+    if (file == NULL) {
+        return file_error(VFS_NO_MEMORY);
+    }
     file->mode = mode == OPEN_READ ? PROCESS_FILE_READ : PROCESS_FILE_WRITE;
-    file->offset = 0;
-    file->pipe = NULL;
     memcpy(file->path, path, sizeof file->path);
-    file->open = true;
     return fd;
 }
 
 static int64_t sys_close(uint64_t fd)
 {
-    struct process_file *file = process_file((int64_t)fd);
-    if (file == NULL) {
-        return SYSCALL_ERROR_BAD_FD;
-    }
-    process_file_close(file);
-    return 0;
+    return process_file_close_fd((int64_t)fd) ? 0 : SYSCALL_ERROR_BAD_FD;
 }
 
 /* Bytes through a pipe or a socket, a chunk at a time. */
@@ -459,8 +456,13 @@ static int64_t socket_fd(int socket, enum process_file_mode mode)
         tcp_close(socket);
         return SYSCALL_ERROR_NO_FD;
     }
-    *process_file_slot(fd) =
-        (struct process_file){.open = true, .mode = mode, .pipe = NULL, .socket = socket};
+    struct process_file *f = process_file_install(fd);
+    if (f == NULL) {
+        tcp_close(socket);
+        return file_error(VFS_NO_MEMORY);
+    }
+    f->mode = mode;
+    f->socket = socket;
     return fd;
 }
 
@@ -541,10 +543,12 @@ static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size)
         }
         return copy_to_user(buffer, chunk, (size_t)got) ? got : SYSCALL_ERROR_BAD_ADDRESS;
     }
+    mutex_lock(&f->lock);
     const int64_t got = read_to_user(f->path, f->offset, buffer, size);
     if (got > 0) {
         f->offset += (uint64_t)got;
     }
+    mutex_unlock(&f->lock);
     return got;
 }
 
@@ -654,26 +658,31 @@ static int64_t sys_pipe(uint64_t out)
     if (read_fd < 0) {
         return SYSCALL_ERROR_NO_FD;
     }
-    struct process_file *r = process_file_slot(read_fd);
-    r->open = true; /* held while the second is found */
-    const int64_t write_fd = process_file_new();
-    r->open = false;
-    if (write_fd < 0) {
-        return SYSCALL_ERROR_NO_FD;
-    }
-    struct pipe *p = pipe_create();
-    if (p == NULL) {
+    struct process_file *r = process_file_install(read_fd); /* holds the slot */
+    if (r == NULL) {
         return file_error(VFS_NO_MEMORY);
     }
+    const int64_t write_fd = process_file_new();
+    struct process_file *w = write_fd >= 0 ? process_file_install(write_fd) : NULL;
+    struct pipe *p = w != NULL ? pipe_create() : NULL;
     const int64_t fds[2] = {read_fd, write_fd};
-    if (!copy_to_user(out, fds, sizeof fds)) {
-        pipe_release(p, false);
-        pipe_release(p, true);
-        return SYSCALL_ERROR_BAD_ADDRESS;
+    if (p == NULL || !copy_to_user(out, fds, sizeof fds)) {
+        if (p != NULL) {
+            pipe_release(p, false);
+            pipe_release(p, true);
+        }
+        process_file_close_fd(read_fd); /* no pipe yet: nothing else to close */
+        if (w != NULL) {
+            process_file_close_fd(write_fd);
+        }
+        return write_fd < 0 ? SYSCALL_ERROR_NO_FD
+               : p == NULL  ? file_error(VFS_NO_MEMORY)
+                            : SYSCALL_ERROR_BAD_ADDRESS;
     }
-    struct process_file *w = process_file_slot(write_fd);
-    *r = (struct process_file){.open = true, .mode = PROCESS_FILE_PIPE_READ, .pipe = p};
-    *w = (struct process_file){.open = true, .mode = PROCESS_FILE_PIPE_WRITE, .pipe = p};
+    r->mode = PROCESS_FILE_PIPE_READ;
+    r->pipe = p;
+    w->mode = PROCESS_FILE_PIPE_WRITE;
+    w->pipe = p;
     return 0;
 }
 
@@ -742,12 +751,14 @@ static int64_t sys_write_at(uint64_t fd, uint64_t data, uint64_t size)
         kfree(copy);
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
+    mutex_lock(&file->lock);
     const enum vfs_error error = vfs_write_at(file->path, file->offset, copy, (size_t)size);
+    file->offset += error == VFS_OK ? size : 0;
+    mutex_unlock(&file->lock);
     kfree(copy);
     if (error != VFS_OK) {
         return file_error(error);
     }
-    file->offset += size;
     return (int64_t)size;
 }
 
@@ -758,12 +769,14 @@ static int64_t sys_seek(uint64_t fd, uint64_t offset)
         offset > INT64_MAX) {
         return SYSCALL_ERROR_BAD_FD;
     }
+    mutex_lock(&file->lock);
     file->offset = offset;
+    mutex_unlock(&file->lock);
     return (int64_t)offset;
 }
 
-/* A copy of open file `fd` in the lowest free descriptor. Files are kept
- * by path, so the copy's read offset is its own from here on. */
+/* Another descriptor, the lowest free one, on open file `fd`'s
+ * description: the two share one offset. */
 static int64_t sys_dup(uint64_t fd)
 {
     const struct process_file *file = process_file((int64_t)fd);
@@ -774,7 +787,7 @@ static int64_t sys_dup(uint64_t fd)
     if (copy < 0) {
         return SYSCALL_ERROR_NO_FD;
     }
-    process_file_copy(process_file_slot(copy), file);
+    process_file_share(copy, (struct process_file *)file);
     return copy;
 }
 
@@ -815,6 +828,7 @@ static int64_t sys_readdir(uint64_t fd, uint64_t buffer, uint64_t size)
     if (e == NULL) {
         return file_error(VFS_NO_MEMORY);
     }
+    mutex_lock(&dir->lock);
     e->wanted = dir->offset;
     const enum vfs_error error = vfs_list(dir->path, find_nth, e);
     int64_t result = 0;
@@ -832,6 +846,7 @@ static int64_t sys_readdir(uint64_t fd, uint64_t buffer, uint64_t size)
             result = (int64_t)length;
         }
     }
+    mutex_unlock(&dir->lock);
     kfree(e);
     return result;
 }

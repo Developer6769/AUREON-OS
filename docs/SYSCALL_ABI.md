@@ -46,7 +46,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 22 | `chdir` | path | makes a directory the program's working directory; 0 |
 | 23 | `getcwd` | buffer, size | the working directory and its NUL; its length |
 | 24 | `stat` | path, out | two 64-bit words into `out`: the size, and 1 for a directory (0 for a file); 0 |
-| 25 | `dup` | fd | a second descriptor (the lowest free) for the same file, with the same mode and offset; the offsets move apart from there |
+| 25 | `dup` | fd | a second descriptor (the lowest free) on the same open file: the two share one offset (a read or `seek` through either moves it for both); closing one leaves the other open |
 | 26 | `readdir` | fd, buffer, size | a directory's next entry: its name (`dir/` for a directory) and NUL; its length, 0 after the last; -3 if it does not fit (the entry is kept) |
 | 27 | `write_at` | fd, data, size | writes at the descriptor's offset over what is there, growing the file (a gap reads as zeros, up to 16 MiB); the offset moves past it; `size` |
 | 28 | `spawn_io` | path, argv, io | like `spawn`; `io` points at `{envp, in_fd, out_fd}`: the child's standard input and output are copies of the caller's descriptors `in_fd` and `out_fd` (-1: the caller's own); its id |
@@ -85,10 +85,15 @@ open. Only standard input and output pass to a child, never other
 descriptors, so a pipe's reader sees the end when its writers exit.
 
 Open files: each program has 8 descriptors, all closed at its start (none
-is inherited). A descriptor names its file by path, since the VFS has no
-inodes: a file renamed or removed while open is no longer found through
-it. `write_fd` adds to the end, `write_at` writes at the offset; reads keep
-their own offset. Everything a program has open is closed when it ends,
+is inherited); its standard input and output may be a parent's
+descriptors (`spawn_io`). Descriptors point to open-file descriptions, as
+in POSIX: `dup` and a child's standard input and output share the
+original's, so they share its offset (a child reading its standard input
+moves the parent's offset too). A description is freed, and its pipe end
+or socket closed, when the last descriptor on it is closed. It names its
+file by path, since the VFS has no inodes: a file renamed or removed while
+open is no longer found through it. `write_fd` adds to the end, `write_at`
+writes at the offset. Everything a program has open is closed when it ends,
 however it ends.
 
 `wait`: only the program that spawned a child can wait for it, and only
@@ -122,6 +127,6 @@ one stopped with Ctrl+C with 130, one killed with 137.
 
 `fork`/`exec`, signals beyond `kill`, file-backed `mmap` and UDP sockets; see
 [ROADMAP.md](ROADMAP.md). Open files are kept by path,
-so `dup`'s copy does not share its offset with the original, and a file
-renamed while open is no longer found.
+so a file renamed while open is no longer found
+([VFS_DESIGN.md](VFS_DESIGN.md)).
 
