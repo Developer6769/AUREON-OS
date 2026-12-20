@@ -220,7 +220,7 @@ FALLBACK_CMDLINE = "ioapic=off lapictimer=off"
 # kernel threads at once, then four programs at once, after which every
 # CPU must have handled system calls from programs. Ends turning the
 # machine off.
-# The CPU count: 4 for `make test-smp`, 8 for `make test-smp8`.
+# The CPU count: 4 for `make test-smp`, 2 and 8 for `make test-smp2`, `test-smp8`.
 SMP_CPUS = int(os.environ.get("AUREON_SMP_CPUS", "4"))
 SMP_PINNED = min(SMP_CPUS, 4)  # the SMP self-test pins one thread on each of the first four
 # One busy program per CPU. The line editor takes 120 characters, so on
@@ -1845,7 +1845,9 @@ def expected_lines(case: str) -> list[str]:
                       rf"{SMP_PINNED if SMP_CPUS == SMP_PINNED else '[0-9]+'} "
                       rf"CPUs; {(SMP_PINNED + 3) * 4} child threads started and ended; "
                       rf"{(SMP_PINNED + 3) * 200} locked increments, none lost; [0-3] of 3 free "
-                      r"threads moved between CPUs; [0-9]+ stolen from other run queues$"]
+                      r"threads moved between CPUs; [0-9]+ stolen from other run queues$",
+                      lit("[sched] user TLB shootdown: CPU 1 read the remapped user page (1 "
+                          "shootdown); the space was freed after its thread ended there")]
         lines += [lit("[boot] early initialization complete"),
                   lit("[shell] AUREON OS shell; type 'help' for commands")]
         for _keys, step_lines in session_for(case):
