@@ -147,9 +147,11 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
   DNS, HTTP) checks each length against the data it has; IP fragments are
   dropped.
 - TCP initial sequence numbers and local ports, DNS query ids and ports
-  and DHCP transaction ids are random (`kernel/random.c`): RDRAND where the
-  processor has it, otherwise TSC timing, which is hard to predict from
-  the network but not cryptographic.
+  and DHCP transaction ids are random (`kernel/random.c`), as are the
+  stack canary, ASLR offsets and `/dev/random`: one ChaCha20 generator
+  (RFC 8439, with fast key erasure), seeded by SHA-256 over RDRAND output
+  and TSC samples and reseeded from RDRAND every 1024 calls. Without
+  RDRAND only the TSC samples seed it, which is not cryptographic.
 - A TCP reset must carry the exact expected sequence number. Half-open
   connections are dropped after 5 s, and at most half the connection
   slots may wait to be accepted.
