@@ -236,10 +236,9 @@ void pmm_reclaim_bootloader_memory(const struct limine_memmap_response *map)
 }
 
 /*
- * The bitmap is shared by every thread, and callers such as the desktop
- * allocate with interrupts on: each change runs with interrupts off, so a
- * thread preempted in the middle of a search cannot be handed a page that
- * another thread took meanwhile (one CPU; see docs/MEMORY.md).
+ * The bitmap is shared by every thread on every CPU: each change holds
+ * pmm_lock with interrupts off, so neither another CPU nor a thread that
+ * preempted this one can be handed the same page (docs/MEMORY.md).
  */
 uint64_t pmm_alloc_page(void)
 {

@@ -4,8 +4,10 @@
  * Built on mm/heap.c. The heap grows by chunks of at least KHEAP_CHUNK_PAGES
  * from vmm_alloc_pages(), so every chunk has an unmapped guard page below
  * it, and a chunk that becomes entirely free goes back to the VMM (except
- * the last one). Usable once the kernel's page tables are in use. Not
- * thread-safe: there is one CPU and nothing runs concurrently yet.
+ * the last one). Usable once the kernel's page tables are in use. Safe
+ * from any thread on any CPU: every call takes the heap's spinlock, with
+ * interrupts off; not from an interrupt handler that may have interrupted
+ * a heap call on the same CPU (the lock would be taken twice: a panic).
  */
 #ifndef AUREON_MM_KHEAP_H
 #define AUREON_MM_KHEAP_H

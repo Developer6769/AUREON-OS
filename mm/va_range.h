@@ -12,7 +12,7 @@
  * than losing track of the range.
  *
  * Pure bookkeeping with no hardware access, also built into host unit tests.
- * Not thread-safe.
+ * Not thread-safe: the caller locks (mm/vmm.c holds vmm_lock).
  */
 #ifndef AUREON_MM_VA_RANGE_H
 #define AUREON_MM_VA_RANGE_H
