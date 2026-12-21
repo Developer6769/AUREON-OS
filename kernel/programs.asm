@@ -28,6 +28,7 @@ PROGRAM copy
 PROGRAM env
 PROGRAM memtest
 PROGRAM filetest
+PROGRAM fputest
 PROGRAM fetch
 PROGRAM top
 PROGRAM ps

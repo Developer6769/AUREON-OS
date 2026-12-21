@@ -233,8 +233,9 @@ WARNINGS := \
 #   -fno-PIC                       absolute addressing; kernel is not relocatable
 #   -mcmodel=kernel                code lives in the top 2 GiB (see linker script)
 #   -mno-red-zone                  interrupts would clobber the 128-byte red zone
-#   -mno-80387/-mno-mmx/-mno-sse*  no FPU/SIMD state is saved on context switch
-#                                  or interrupt, so the kernel must not touch it
+#   -mno-80387/-mno-mmx/-mno-sse*  the FPU/SIMD registers are programs': saved at
+#                                  each thread switch, not on interrupts, so the
+#                                  kernel must not touch them
 #   -fno-omit-frame-pointer        keeps stack traces possible for panics later
 KERNEL_CFLAGS := \
 	--target=$(TARGET_TRIPLE) \
@@ -327,11 +328,12 @@ $(OBJ_DIR)/%.asm.o: %.asm
 	$(NASM) $(KERNEL_NASMFLAGS) -MD $(@:.o=.d) -MP $< -o $@
 
 # User programs (user/*.c): static ELF executables for ring 3, built into
-# the kernel image by kernel/programs.asm. No SSE: the kernel does not save
-# FPU state when it switches threads.
+# the kernel image by kernel/programs.asm. Built without SSE all the same
+# (simpler code); a program may use the FPU and SSE registers, which the
+# kernel saves at every thread switch (user/fputest.c).
 USER_PROGRAMS := hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
-                 filetest
+                 filetest fputest
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
