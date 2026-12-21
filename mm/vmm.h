@@ -108,9 +108,6 @@ void vmm_free_pages(uint64_t address, unsigned int pages);
  */
 uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages);
 
-/* Physical address of the kernel PML4 (the value loaded into CR3). */
-uint64_t vmm_kernel_root(void);
-
 /*
  * User address spaces. Each has its own PML4: the lower half (below
  * VMM_USER_END) holds its user pages, the upper half is the kernel's, shared.

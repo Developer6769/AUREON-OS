@@ -164,9 +164,6 @@ bool process_munmap(uint64_t address, uint64_t length);
  * program's own thread. */
 bool process_demand_page(uint64_t address);
 
-/* Pages present in the running program's regions. */
-uint64_t process_resident_pages(void);
-
 /* Called for an exception in ring 3: report it and end the process. */
 __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint64_t address);
 

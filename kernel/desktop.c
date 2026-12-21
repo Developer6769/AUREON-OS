@@ -21,6 +21,7 @@
 #include "kernel/net.h"
 #include "kernel/tcp.h"
 #include "kernel/vfs.h"
+#include "kernel/waitq.h"
 #include "lib/calendar.h"
 #include "lib/dns.h"
 #include "lib/format.h"
@@ -1487,23 +1488,29 @@ static void folder_up(void)
 
 /* ---- Doing things ------------------------------------------------------ */
 
+/* How often the clock, the battery and the network page are looked at
+ * while nothing happens: 0.32 s at 100 Hz. */
+#define REFRESH_TICKS 32
+
 /* Wait for a key, or a click of the mouse (*key is then 0). */
 static void wait_key_or_click(char *key)
 {
     for (;;) {
+        wait_prepare(&input_wait); /* before the checks: kernel/waitq.h */
         if (host->poll_key(key)) {
-            return;
+            break;
         }
         if (have_mouse) {
             struct mouse_state m;
             mouse_take(&m);
             if (m.left_clicks != 0) {
                 *key = 0;
-                return;
+                break;
             }
         }
-        cpu_enable_interrupts_and_wait();
+        wait_sleep(host->idle_ticks());
     }
+    wait_finish(&input_wait);
 }
 
 static void run_command(const char *command, bool wait)
@@ -1770,7 +1777,7 @@ bool desktop_run(const struct desktop_host *desktop_host)
     }
     fb_console_set_hidden(true);
     char clock[48] = "", now[48];
-    uint64_t waits = 0;
+    uint64_t next_refresh = pit_ticks() + REFRESH_TICKS;
     battery_read(&battery);
     for (bool changed = true;;) {
         if (changed) {
@@ -1783,6 +1790,7 @@ bool desktop_run(const struct desktop_host *desktop_host)
             changed = true;
             continue;
         }
+        wait_prepare(&input_wait); /* before the checks: kernel/waitq.h */
         char key;
         if (host->poll_key(&key)) {
             if (!handle_key(key)) {
@@ -1817,8 +1825,14 @@ bool desktop_run(const struct desktop_host *desktop_host)
                 continue;
             }
         }
-        cpu_enable_interrupts_and_wait();
-        if (++waits % 32 == 0) { /* the clock, now and then */
+        const uint64_t ticks = pit_ticks();
+        if (ticks < next_refresh) {
+            const uint64_t idle = host->idle_ticks();
+            wait_sleep(idle < next_refresh - ticks ? idle : next_refresh - ticks);
+            continue;
+        }
+        next_refresh = ticks + REFRESH_TICKS;
+        { /* the clock, now and then */
             host->clock(now, sizeof now);
             changed = strcmp(now, clock) != 0;
             if (shown == NETWORK) { /* live: answer the network, and count it */
@@ -1834,6 +1848,7 @@ bool desktop_run(const struct desktop_host *desktop_host)
                       before.percent != battery.percent || before.charging != battery.charging;
         }
     }
+    wait_finish(&input_wait);
     fb_console_set_hidden(false);
     console_write("[desktop] back to the shell\n");
     return true;

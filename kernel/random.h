@@ -21,9 +21,6 @@
  * this one seed it themselves, without the log line. */
 void random_init(void);
 
-/* Whether RDRAND is in use. */
-bool random_hardware(void);
-
 /* `size` random bytes. Runs with interrupts off: keep `size` small. */
 void random_bytes(void *out, size_t size);
 
