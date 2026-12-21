@@ -103,8 +103,11 @@ static const struct pci_function *controller;
 static unsigned int port_index;
 /* With MSI: a waiting command sleeps until the interrupt wakes it. */
 static bool use_interrupts;
-static volatile uint32_t waiter;      /* the thread a command is waiting in */
-static volatile uint32_t seen_status; /* port IS bits the handler cleared */
+/* No thread waits (not 0: that is thread 0, the shell, which runs disk
+ * commands too). */
+#define NO_WAITER UINT32_MAX
+static volatile uint32_t waiter = NO_WAITER; /* the thread a command is waiting in */
+static volatile uint32_t seen_status;        /* port IS bits the handler cleared */
 static volatile uint64_t interrupts;
 static volatile uint32_t busy; /* a thread is using the port */
 
@@ -179,7 +182,7 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t 
     seen_status = 0;
     /* Sleep only where interrupts are on (not in a panic or at shutdown). */
     const bool sleep = use_interrupts && (cpu_read_rflags() & (1u << 9)) != 0;
-    waiter = sleep ? sched_current_id() : 0;
+    waiter = sleep ? sched_current_id() : NO_WAITER;
     if (sleep) {
         sched_wait_prepare(); /* the completion interrupt may come before the sleep */
     }
@@ -206,7 +209,7 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t 
             sched_wait_prepare();
         }
     }
-    waiter = 0;
+    waiter = NO_WAITER;
     return ok && (read_reg(port, PORT_TFD) & TFD_ERR) == 0;
 }
 
@@ -384,7 +387,7 @@ static void disk_interrupt(struct interrupt_frame *frame)
     seen_status |= status;
     write_reg(port, PORT_IS, status);
     write_reg(hba, HBA_IS, 1u << port_index);
-    if (waiter != 0) {
+    if (waiter != NO_WAITER) {
         sched_wake(waiter);
     }
 }
