@@ -10,8 +10,10 @@
 
 /* malloc that can be told to fail after `allowed` more calls. */
 static long allowed = -1;
+static long alloc_calls;
 static void *test_alloc(size_t size)
 {
+    alloc_calls++;
     if (allowed == 0) {
         return NULL;
     }
@@ -167,8 +169,42 @@ static void test_out_of_memory(void)
     allowed = -1;
 }
 
+/* Appends in small pieces: few allocations (the room doubles), the bytes
+ * all there in order, and a whole write afterwards takes its exact size. */
+static void test_appends(void)
+{
+    struct ramfs fs;
+    CHECK_EQ(ramfs_init(&fs, test_alloc, free), RAMFS_OK);
+    struct ramfs_node *file;
+    CHECK_EQ(ramfs_create(&fs, fs.root, "log", &file), RAMFS_OK);
+    alloc_calls = 0;
+    for (int i = 0; i < 10000; i++) {
+        const char c = (char)('a' + i % 26);
+        CHECK_EQ(ramfs_write(&fs, file, &c, 1, true), RAMFS_OK);
+    }
+    CHECK_EQ(file->size, 10000u);
+    CHECK_EQ(fs.data_bytes, 10000u);
+    CHECK_EQ(alloc_calls <= 16, true); /* 1, 2, 4, ... 16384 */
+    int in_order = 1;
+    for (int i = 0; i < 10000; i++) {
+        in_order &= file->data[i] == (uint8_t)('a' + i % 26);
+    }
+    CHECK_EQ(in_order, 1);
+    CHECK_EQ(ramfs_write(&fs, file, "xyz", 3, false), RAMFS_OK);
+    CHECK_EQ(file->size, 3u);
+    CHECK_EQ(file->capacity, 3u);
+    CHECK_EQ(fs.data_bytes, 3u);
+    /* Up to the limit, not past it. */
+    static uint8_t big[RAMFS_FILE_MAX];
+    CHECK_EQ(ramfs_write(&fs, file, big, RAMFS_FILE_MAX - 3, true), RAMFS_OK);
+    CHECK_EQ(file->size, (size_t)RAMFS_FILE_MAX);
+    CHECK_EQ(ramfs_write(&fs, file, "x", 1, true), RAMFS_TOO_BIG);
+    ramfs_destroy(&fs);
+}
+
 int main(void)
 {
+    test_appends();
     test_tree();
     test_paths();
     test_out_of_memory();

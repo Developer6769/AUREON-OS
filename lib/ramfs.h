@@ -48,6 +48,7 @@ struct ramfs_node {
     struct ramfs_node *next_sibling;
     uint8_t *data; /* files: size bytes, NULL when empty */
     size_t size;
+    size_t capacity; /* bytes allocated at data: appends grow it by doubling */
 };
 
 struct ramfs {
