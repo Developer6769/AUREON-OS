@@ -280,24 +280,39 @@ enum ramfs_error ramfs_write(struct ramfs *fs, struct ramfs_node *file, const vo
         return RAMFS_TOO_BIG;
     }
     const size_t total = keep + size;
-    uint8_t *bytes = NULL;
-    if (total > 0) {
-        bytes = fs->alloc(total);
-        if (bytes == NULL) {
-            return RAMFS_NO_MEMORY;
-        }
-        if (keep > 0) {
-            copy_bytes(bytes, file->data, keep);
-        }
+    if (append && total <= file->capacity) {
+        /* Room left from an earlier append: no copy of what is there. */
         if (size > 0) {
-            copy_bytes(bytes + keep, data, size);
+            copy_bytes(file->data + keep, data, size);
         }
-    }
-    if (file->data != NULL) {
-        fs->free(file->data);
+    } else {
+        /* An append doubles the room, so a file written in small pieces
+         * costs O(size) in all instead of O(size^2); a whole write gets
+         * exactly its size. */
+        size_t capacity = total;
+        if (append && keep > capacity / 2) {
+            capacity = keep > RAMFS_FILE_MAX / 2 ? RAMFS_FILE_MAX : 2 * keep;
+        }
+        uint8_t *bytes = NULL;
+        if (capacity > 0) {
+            bytes = fs->alloc(capacity);
+            if (bytes == NULL) {
+                return RAMFS_NO_MEMORY;
+            }
+            if (keep > 0) {
+                copy_bytes(bytes, file->data, keep);
+            }
+            if (size > 0) {
+                copy_bytes(bytes + keep, data, size);
+            }
+        }
+        if (file->data != NULL) {
+            fs->free(file->data);
+        }
+        file->data = bytes;
+        file->capacity = capacity;
     }
     fs->data_bytes = fs->data_bytes - file->size + total;
-    file->data = bytes;
     file->size = total;
     return RAMFS_OK;
 }
