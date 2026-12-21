@@ -223,12 +223,15 @@ FALLBACK_CMDLINE = "ioapic=off lapictimer=off"
 # kernel threads at once, then four programs at once, after which every
 # CPU must have handled system calls from programs. Ends turning the
 # machine off.
-# The CPU count: 4 for `make test-smp`, 2 and 8 for `make test-smp2`, `test-smp8`.
+# The CPU count: 4 for `make test-smp`; 2, 8 and 16 for `make test-smp2`, `test-smp8`, `test-smp16`.
 SMP_CPUS = int(os.environ.get("AUREON_SMP_CPUS", "4"))
 SMP_PINNED = min(SMP_CPUS, 4)  # the SMP self-test pins one thread on each of the first four
-# One busy program per CPU. The line editor takes 120 characters, so on
-# eight CPUs their marks go to the console, after the expected lines.
-SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_CPUS)
+# One busy program per CPU, at most 8: the line editor takes 120
+# characters, and 16 programs would also fill the 16-slot thread table
+# (shell and network threads included). Past four CPUs their marks go to
+# the console, after the expected lines.
+SMP_BUSY_COUNT = min(SMP_CPUS, 8)
+SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
@@ -1697,7 +1700,7 @@ SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # Four programs at once (busy, with a system call per loop), then
     # memtest alone: no page was lost while they ran on every CPU.
     (keys_for(f'sh -c "{SMP_BUSY}; wait"') + ("ret",), [
-        lit(f'{PROMPT}sh -c "{SMP_BUSY}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(SMP_CPUS)]]),
+        lit(f'{PROMPT}sh -c "{SMP_BUSY}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(SMP_BUSY_COUNT)]]),
     # Nine programs made and ended at once on every CPU: three spawn a
     # spawn that runs hello.
     (keys_for(f'sh -c "{SMP_SPAWNS}; wait"') + ("ret",), [
@@ -1708,7 +1711,10 @@ SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("grep cpu /proc/cpuinfo") + ("ret",), [
         lit(f"{PROMPT}grep cpu /proc/cpuinfo"),
         r"^cpu 0: +[0-9]+ thread switches, [0-9]+ system calls from programs$",
-        *[rf"^cpu {i}: +[1-9][0-9]* thread switches, [1-9][0-9]* system calls from programs$"
+        # Every CPU switched threads; each ran programs' system calls when
+        # there was a busy program for every CPU (not on 16 CPUs, 8 programs).
+        *[rf"^cpu {i}: +[1-9][0-9]* thread switches, "
+          rf"{'[1-9][0-9]*' if SMP_BUSY_COUNT == SMP_CPUS else '[0-9]+'} system calls from programs$"
           for i in range(1, SMP_CPUS)]]),
     SHUTDOWN_STEP,
 ]

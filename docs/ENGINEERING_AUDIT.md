@@ -142,10 +142,45 @@ DMA allocation API (needed before an IOMMU, A8); a CSPRNG (A1).
 2. **Block-device layer and a driver registry (A5, A4).** Removes the
    VFS's hard link to AHCI and the fixed init calls, without changing
    any driver's behaviour; prerequisite for virtio-blk and NVMe.
-3. **Per-CPU scheduler state, then threads on the APs (A3).** Larger;
+3. **Per-CPU scheduler state, then threads on the APs (A3; done).** Larger;
    split into: per-CPU `current` and quantum; per-CPU run queues with the
    global lock kept; idle thread per CPU; then letting APs take threads,
    with user-page shootdowns. Tested by `make test-smp` showing threads
    running on every CPU.
 
 Then A10 (wait queues), A6 (open-file objects), A11, A8, A7, A9, A12.
+
+## Audit at `425cac5` (five most important improvements)
+
+Verified in the source and by running: every Makefile test target listed
+in `make help` passes except `test-install`, `test-power` and `test-fat`
+(not run here); `make test-smp16` added and run (16 CPUs online, stress
+test passed). Fixed since the first audit: A1, A2 (ChaCha20 generator),
+A3 (per-CPU run queues, work stealing, deadlock detection, seeded stress),
+A13 (FPU/SSE saved per thread), open-file descriptions (A6, step 1).
+
+| # | Severity | Improvement | Where | Now | Weakness | Proposal | Depends on | Tests |
+|---|---|---|---|---|---|---|---|---|
+| W1 | High | **Wait queues** (A10) | `kernel/sched.c` (`sched_wait`, `wait_ended`), `kernel/syscall.c: sys_wait()`, `kernel/pipe.c: pipe_read/pipe_write`, `kernel/shell.c` (keyboard), `kernel/desktop.c`, `kernel/main.c` | Every wait polls: `sched_sleep(1)` in a loop (pipes, `wait`, thread exit); thread 0 halts in place for the keyboard | 10 ms added to every pipe hand-off and `wait`; the table lock taken every tick per waiter (SCHEDULER_BENCHMARKS §5); CPU 0's 50 ms latency maximum; no primitive for block I/O completion, IPC or a user-space console | `struct wait_queue` (lock + waiting thread ids) with `wait_event(q, condition)`; no lost wake-up: a per-thread "woken" flag set by `sched_wake` before the waiter sleeps, checked by `sched_sleep`. Convert thread exit, `wait`, pipes, then the keyboard | none (`sched_sleep`/`sched_wake` exist) | unit test of the queue; SMP race test (wake between check and sleep, seeded); `cat`/`wc` pipeline timing; existing suite |
+| W2 | High | **Block-device layer and driver registry** (A5, A4) | `kernel/vfs.c: disk_read()/disk_write()` call `ahci_read/ahci_write`; `kernel/main.c` calls each driver; each scans PCI | One AHCI disk, fixed | No virtio-blk, NVMe or second disk without editing the VFS; nothing records which driver owns a device | `struct block_device` (sector size, count, read/write ops, name) registered by drivers; VFS mounts by device; `struct pci_driver` match table walked once | W1 for request completion | unit test with a RAM block device; FAT and ext2 on it; existing AHCI boots |
+| W3 | High | **DMA isolation** (A8) | `drivers/net/e1000.c`, `virtio_net.c`, `drivers/storage/ahci.c` | Devices get physical addresses of kernel pages directly | A faulty or hostile device (or a driver bug) can DMA over any memory | `dma_alloc_pages(device, ...)` API first, then VT-d page tables per device in QEMU (`-device intel-iommu`) | W2 (a device object to hang the domain on) | DMA to an unmapped address faults and is reported; drivers unchanged in behaviour |
+| W4 | High | **Ring-0 user interface and no access control** (A9, A7/F10) | `kernel/shell.c` (4.4 k lines), `kernel/desktop.c`, `kernel/editor.c`; no uid in `kernel/process.h` | The shell, desktop and editor parse input in ring 0; every program may write every file | A parsing bug in 6 k lines of UI code is a kernel compromise; no isolation between programs' files | User-space console via a descriptor, `/bin/sh` as the default shell with the kernel shell kept for recovery; then a uid per process and owner/mode per file | W1 (blocking console reads), console descriptors (ROADMAP P1.2) | existing `sh` sessions through the new console; permission tests in `fault` |
+| W5 | Medium | **Interrupt distribution and fixed thread table** (F4, `SCHED_MAX_THREADS`) | `arch/x86_64/irq.c`, `ioapic.c`, `drivers/pci` MSI setup; `kernel/sched.h` | Every device interrupt goes to CPU 0; 16 thread slots for the whole system | CPU 0 is also the busiest (thread 0, see SCHEDULER_BENCHMARKS); on 16 CPUs at most ~12 programs can run at once and `spawn` fails beyond | MSI destination per device, spread over CPUs (patch prepared); threads allocated from the heap, the table kept as an index | none | `/proc/cpuinfo` interrupts per CPU; spawn until refused, then all freed (resource exhaustion) |
+
+Smaller findings from the same pass:
+
+- **Random numbers:** without RDRAND the generator is seeded from TSC
+  timing only. The boot log says so ("not cryptographic"), but nothing
+  else does: `random_hardware()` has no callers, so `/dev/random`, the
+  stack canary and ASLR take TSC-only output silently. Consumers that need
+  cryptographic strength (none yet; TLS later) must check it.
+- **TCP:** header parsing is unit-tested (`tests/unit/test_net.c`), but
+  the state machine in `kernel/tcp.c` (677 lines, untrusted input) has
+  no fuzz test, unlike AML and ext2.
+- **ext2** is read-only; FAT is the only writable disk filesystem.
+
+**Selected next task: W1, wait queues.** It has no dependencies, it is
+small (the primitives `sched_sleep` and `sched_wake` exist), and W2 (I/O
+completion), W4 (a blocking console) and the pipe, `wait` and keyboard
+latencies all depend on it. W3 is a larger security gain but needs W2's
+device objects first.

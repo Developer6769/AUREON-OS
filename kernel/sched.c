@@ -198,7 +198,6 @@ static void idle_loop(void *argument)
     }
 }
 
-/* CPU `cpu`'s idle thread, running (or about to run) there. */
 /* The registers a thread starts with: x87 control word 0x037F and MXCSR
  * 0x1F80 (every exception masked, round to nearest), all else zero, so a
  * new program never finds another's values. */
@@ -213,6 +212,7 @@ static void fpu_reset(struct thread *t)
     t->fpu.bytes[25] = 0x1f;
 }
 
+/* CPU `cpu`'s idle thread, running (or about to run) there. */
 static void init_idle(struct thread *t, unsigned int cpu)
 {
     fpu_reset(t);
