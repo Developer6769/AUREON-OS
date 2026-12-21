@@ -428,7 +428,8 @@ void vmm_space_switch(uint64_t root)
     cpu_interrupts_restore(enabled);
 }
 
-/* Slots in the stack area; plenty for one CPU. */
+/* Slots in the stack area: the boot CPU's stack and its IST stacks use
+ * the first few (the other CPUs' stacks come from vmm_alloc_pages()). */
 #define VMM_STACK_SLOTS 64u
 
 uint64_t vmm_map_stack(unsigned int slot, unsigned int pages)
@@ -473,8 +474,8 @@ static void unmap_and_free(uint64_t address, unsigned int count)
 }
 
 /* The kernel's page tables and the allocation area are shared by every
- * thread: vmm_alloc_pages(), vmm_free_pages() and vmm_map_mmio() run with
- * interrupts off, whoever calls them. */
+ * thread on every CPU: vmm_alloc_pages(), vmm_free_pages() and
+ * vmm_map_mmio() hold vmm_lock, with interrupts off, whoever calls them. */
 static uint64_t alloc_pages(unsigned int pages)
 {
     if (pages == 0 || pages >= VMM_ALLOC_AREA_SIZE / PAGING_PAGE_SIZE) {

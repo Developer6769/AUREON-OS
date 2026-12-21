@@ -6,7 +6,7 @@
  * The caller provides the storage. Pages are identified by index (physical
  * address / page size); the bitmap knows nothing about addresses.
  *
- * Not thread-safe: there is one CPU and no interrupts yet.
+ * Not thread-safe: the caller locks (mm/pmm.c holds pmm_lock).
  */
 #ifndef AUREON_MM_PAGE_BITMAP_H
 #define AUREON_MM_PAGE_BITMAP_H

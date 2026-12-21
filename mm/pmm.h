@@ -7,7 +7,8 @@
  * can be released once the kernel has its own (Milestone 0.4).
  *
  * The bitmap itself lives in usable RAM, reached through the higher-half
- * direct map. Not thread-safe: one CPU, interrupts disabled.
+ * direct map. Safe from any CPU: every change takes pmm_lock with
+ * interrupts off.
  */
 #ifndef AUREON_MM_PMM_H
 #define AUREON_MM_PMM_H
