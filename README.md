@@ -71,8 +71,8 @@ To build it yourself instead, see [Quick start](#quick-start).
 
 ## Status
 
-**Milestones 0.1 to 0.9 are complete, and networking from 0.11; the
-user-mode shell (0.10) and the rest of hardening are next** (see the
+**Milestones 0.1 to 0.10 are complete, and networking from 0.11; the
+rest of hardening is next** (see the
 [roadmap](#roadmap) and [docs/ROADMAP.md](docs/ROADMAP.md)). AUREON OS boots through UEFI
 firmware and Limine into its own C kernel, which:
 
@@ -274,16 +274,18 @@ boot log:
   PS/2 only, US layout.
 - The other CPUs start (up to 16, through Limine) and run threads and
   programs, each on its own LAPIC timer tick and run queue, with work
-  stealing (tested on four and eight CPUs in QEMU only); the kernel shell
+  stealing (tested on 2, 4, 8 and 16 CPUs in QEMU only); the kernel shell
   and desktop stay on CPU 0, which takes every device interrupt. At most 16
-  threads.
+  threads. Waiting (for a program, a pipe, a key) sleeps on wait queues
+  until woken, without polling.
 - The shell, the desktop and the network services run in the kernel; only
   the programs in `user/` run in user mode, with 39 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
   sockets, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell
   in user space, `/bin/sh` (pipes, `<` `>` `>>`, `&`, `$?`, variables), is
-  started by `/sbin/init` or typed as `sh`, with `echo`, `cat`, `ls`, `cp`,
+  started by typing `/sbin/init` or `sh` at the kernel shell (which is what
+  boots; init is not started automatically), with `echo`, `cat`, `ls`, `cp`,
   `mv`, `rm`, `mkdir`, `grep`, `wc`, `ps`, `top` and `fetch` (HTTP) in
   `/bin`; see
   docs/SYSCALL_ABI.md).

@@ -104,9 +104,46 @@ numbers move by some tens between runs.
 
 ## 5. Left
 
-- What waits for the table lock now: `sched_alive()` polled by
-  `sched_wait()` and the tests' `wait_ended()` every tick, `sched_wake()`'s
-  lookup by id, and spawning. A wait queue for thread exit (audit A10)
-  would remove the polling.
-- Thread 0 holding CPU 0 while it waits for the keyboard (finding 3).
+- What waits for the table lock now: `sched_wake()`'s lookup by id (every
+  wake-up of a wait queue), `sched_alive()` once per wake-up of a thread
+  waiting for another's end, and spawning. (The polling of `sched_alive()`
+  every tick is gone: section 6.)
+- Thread 0 holding CPU 0 while it waits for the keyboard (finding 3): fixed
+  for the kernel shell (section 6); the desktop still does it.
 - No measurement of hold times: only acquisitions and waits are counted.
+
+## 6. Wait queues: before and after
+
+Before (`194a31a` plus the benchmark): every wait polled once a tick. After:
+`41662c5`, wait queues (audit A10). `waitbench` times 200 pipe round
+trips (two hand-offs each) between a program and its child, and 50
+starts of a program followed by `wait`; `time_ms()` counts 10 ms ticks, so
+these are averages. Two runs each, QEMU TCG:
+
+| | 1 CPU before | 1 CPU after | 4 CPUs before | 4 CPUs after |
+|---|---|---|---|---|
+| Pipe round trip | 10 000 µs, 10 000 µs | 100 µs, 50 µs | 10 050 µs, 10 000 µs | 350 µs, 300 µs |
+| Start and wait | 10 000 µs, 10 000 µs | 200 µs, 400 µs | 10 000 µs, 10 000 µs | 1 800 µs, 2 000 µs |
+| CPU 0 busy ticks at the prompt, after boot | 1 826 | 59 | 1 768 | 114 |
+
+Before, a waiter found its event at its next tick, so every wait cost a
+whole tick (10 ms); after, the event wakes it. On 4 CPUs the waiter and the
+woken thread are often on different CPUs: a wake-up IPI and a remote run
+queue make it slower than on one CPU, but still 30 times faster than a
+tick.
+
+CPU 0's busy ticks: the kernel shell used to wait for a key by halting
+with itself still the running thread, so CPU 0 counted as busy (and a
+thread made ready there waited out the shell's slice); now it sleeps on
+the input queue, and CPU 0 runs its idle thread or other threads.
+
+Timer wake-ups (`timed-wakeups` in `/proc/sched`, sleeps ended by their
+time rather than by an event), in 5 s at the prompt with `sleep 5`: 19
+before, 31 after on 1 CPU. The shell now sleeps with a limit (the clock's
+next second) where it used to halt without one; its once-a-second wake-ups
+are the difference. Serial input no longer needs a tick-by-tick poll:
+COM1's receive interrupt wakes the shell.
+
+Not measured: the cost of a wake-up itself (`sched_wake()` takes the
+thread table's lock to find the thread by id).
+
