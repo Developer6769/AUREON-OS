@@ -15,6 +15,7 @@
 #include "arch/x86_64/lapic.h"
 #include "drivers/pci/pci.h"
 #include "drivers/timer/pit.h"
+#include "kernel/block.h"
 #include "kernel/console.h"
 #include "kernel/sched.h"
 #include "lib/format.h"
@@ -265,6 +266,36 @@ static bool start_port(unsigned int index)
     return true;
 }
 
+static bool block_read_ahci(void *context, uint64_t lba, uint32_t count, void *buffer)
+{
+    (void)context;
+    return ahci_read(lba, count, buffer);
+}
+
+static bool block_write_ahci(void *context, uint64_t lba, uint32_t count, const void *buffer)
+{
+    (void)context;
+    return ahci_write(lba, count, buffer);
+}
+
+/* The disk, for the VFS: block device ahci0. */
+static void register_disk(void)
+{
+    struct block_device device = {.name = "ahci0",
+                                  .sector_size = AHCI_SECTOR_SIZE,
+                                  .sectors = disk.sectors,
+                                  .read = block_read_ahci,
+                                  .write = block_write_ahci};
+    for (size_t i = 0; i < BLOCK_MODEL_MAX && disk.model[i] != '\0'; i++) {
+        device.model[i] = disk.model[i];
+    }
+    if (!block_register(&device)) {
+        console_write("[ahci] the disk could not be registered as a block device\n");
+        return;
+    }
+    console_write("[block] ahci0: the AHCI disk, 512-byte sectors\n");
+}
+
 bool ahci_init(void)
 {
     controller = pci_find_class(0x01, 0x06, 0x01);
@@ -319,6 +350,7 @@ bool ahci_init(void)
             console_write(number);
             console_write(" MiB\n");
             ready = true;
+            register_disk();
             return true;
         }
         console_write("[ahci] a disk did not answer IDENTIFY\n");

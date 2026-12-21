@@ -1828,6 +1828,7 @@ def expected_lines(case: str) -> list[str]:
             *common,
             # The empty disk the test attaches, on the AHCI controller.
             lit('[ahci] port 0: "QEMU HARDDISK", 64 MiB'),
+            lit("[block] ahci0: the AHCI disk, 512-byte sectors"),
             # QEMU's q35 network card (or a virtio one), on its user-mode
             # network.
             lit("[net] 00:02.0 1af4:1000 Ethernet controller (virtio-net), "
