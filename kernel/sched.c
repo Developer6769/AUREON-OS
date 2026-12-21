@@ -762,7 +762,16 @@ void sched_sleep(uint64_t ticks)
     reap_if_wanted();
     lock_own();
     struct thread *self = this_cpu()->current;
-    self->wake_tick = pit_ticks() + ticks;
+    /* Asked to end while awake: ask_to_end() left the request in
+     * wake_pending, and this sleep (SYS_SLEEP takes any length) would hide
+     * it. A user program ends only on its way back to user mode. */
+    if (self->exit_requested && self->wake_pending) {
+        self->wake_pending = false;
+        unlock_own();
+        cpu_interrupts_restore(enabled);
+        return;
+    }
+    self->wake_tick = deadline_after(ticks); /* no wrap-around: SYS_SLEEP takes any length */
     self->state = SCHED_SLEEPING;
     schedule();
     unlock_own();
@@ -1190,6 +1199,40 @@ static void kill_self_test(void)
     }
 }
 
+/* Asked to end while it runs, then it sleeps long: the request must not
+ * be lost in between (a program's SYS_SLEEP). */
+static volatile int late_stage;
+
+static void late_sleeper(void *argument)
+{
+    (void)argument;
+    late_stage = 1;
+    while (late_stage != 2) {
+        cpu_pause(); /* awake when the request comes */
+    }
+    sched_sleep(1000000); /* about 3 hours */
+}
+
+static void late_sleep_test(void)
+{
+    const uint32_t id = sched_spawn("test-late", late_sleeper, NULL);
+    if (id == 0) {
+        panic("sched self-test: cannot start the late sleeper");
+    }
+    while (late_stage != 1) {
+        sched_sleep(1);
+    }
+    sched_request_exit(id);
+    late_stage = 2;
+    const uint64_t deadline = pit_ticks() + 100;
+    while (sched_alive(id) && pit_ticks() < deadline) {
+        sched_sleep(1);
+    }
+    if (sched_alive(id)) {
+        panic("sched self-test: a thread asked to end before it slept kept sleeping");
+    }
+}
+
 /* A thread that holds heap memory and frees it once asked to end. */
 static void polite_holder(void *argument)
 {
@@ -1286,6 +1329,7 @@ void sched_self_test(void)
     }
     kill_self_test();
     kill_frees_test();
+    late_sleep_test();
     const bool enabled = spin_lock_irqsave(&sched_lock);
     reap();
     spin_unlock_irqrestore(&sched_lock, enabled);

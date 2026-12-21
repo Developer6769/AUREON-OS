@@ -122,7 +122,8 @@ void sched_smp_stress(uint64_t seed, unsigned int rounds);
 
 void sched_smp_self_test(void);
 
-/* Sleep for at least `ticks` timer ticks. */
+/* Sleep for at least `ticks` timer ticks; not at all if the thread was
+ * asked to end since it last slept or waited. */
 void sched_sleep(uint64_t ticks);
 
 /* End the running thread. Thread 0 cannot exit. */
