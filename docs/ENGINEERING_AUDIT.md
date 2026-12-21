@@ -219,3 +219,41 @@ shell wakes once a second for its clock (and a tick after a serial byte,
 to tell Esc from an escape sequence); every thread end wakes every waiter
 for any thread end (few waiters, so not measured as a cost); mutexes keep
 their own blocking; the network thread and virtio-net still poll (A11).
+
+## Cleanup pass after `40a298a` (no new features)
+
+Static analysis (`clang --analyze` over every kernel and user source, and
+`-Wcomma -Wshorten-64-to-32 -Wconditional-uninitialized` and others):
+the remaining reports are false positives or intended (the self-tests'
+double free), except the two fixed below. Unreferenced global functions
+were found from the object files' symbols.
+
+Fixed:
+
+- **Lost kill before a sleep:** a request to end that came while a
+  thread was awake was left in `wake_pending`, which plain `sched_sleep()`
+  ignored; a program killed just before `SYS_SLEEP` could not be ended
+  (user programs end only on their way back to user mode). Boot
+  self-test added; a huge sleep no longer wraps around.
+- **AHCI port lock:** a spin-and-yield flag that a killed thread could
+  leave set for ever; now a kernel mutex (waiters sleep, and a holder is
+  never ended mid-command).
+- **Lost wake-ups:** the network receiver could miss a frame's interrupt
+  during `net_poll()` (it then waited up to 1 s); the desktop halted in
+  place every tick instead of sleeping on `input_wait`.
+- **RAM files:** each append copied the whole file (O(n²) for a file
+  written in pieces); the room now doubles.
+- `log_mount()` printed uninitialized values if the disk went away;
+  `worm` divided by zero on a tiny screen.
+- Dead code removed: `random_hardware()`, `process_resident_pages()`,
+  `vmm_kernel_root()`, `framebuffer_put_pixel()`, `ahci_read()` and
+  `ahci_write()` (the block layer is the only way to the disk).
+- Comments that still described a single-CPU kernel (heap, PMM, VMM).
+- `test-smp8` could wait 15 minutes for a job id that a busy program's
+  output had prefixed; the boot test's job ids come from one constant.
+
+Left as they are (each a feature or a redesign): `vfs_write_at()` rewrites
+the whole file (needs a write at an offset in FAT and ramfs); the
+network stack's short waits halt until the next interrupt rather than
+sleeping on a queue (they already give the CPU to ready threads); the
+items A6, A7, A8, A11 and A12 above.
