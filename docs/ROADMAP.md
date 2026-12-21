@@ -81,6 +81,14 @@ Dependencies are in brackets.
    translation on only once all three use it; DMA faults reported. QEMU
    (`-device intel-iommu`) only, until tested on hardware. [none]
 
+8. **Wait queues** (audit A10, done): `kernel/waitq.c`, no lost
+   wake-ups (a per-thread wake-up flag); `wait`, thread end, pipes,
+   keyboard and serial input (COM1 on IRQ 4), the kernel shell's waits and
+   AHCI completion sleep until woken. Left: the desktop's input loop. [6]
+9. **Block-device layer and driver registry** (audit A4, A5; next): a
+   `struct block_device` registered by drivers and mounted by the VFS, and
+   PCI drivers matched from one table; then virtio-blk and NVMe. [8]
+
 ### P2: capabilities
 
 1. **User-space shell and init** (done: `/sbin/init` starts `/bin/sh`;
