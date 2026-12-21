@@ -180,6 +180,9 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t 
     /* Sleep only where interrupts are on (not in a panic or at shutdown). */
     const bool sleep = use_interrupts && (cpu_read_rflags() & (1u << 9)) != 0;
     waiter = sleep ? sched_current_id() : 0;
+    if (sleep) {
+        sched_wait_prepare(); /* the completion interrupt may come before the sleep */
+    }
     write_reg(port, PORT_CI, 1);
     const uint64_t deadline = pit_ticks() + TIMEOUT_TICKS;
     bool ok = true;
@@ -196,7 +199,11 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t 
             break;
         }
         if (sleep) {
-            sched_sleep(1); /* the interrupt wakes it at once */
+            /* Until the interrupt (sched_wake() notes it even if it came
+             * after the check above), or the deadline's tick. */
+            const uint64_t now = pit_ticks();
+            sched_sleep_unless_woken(now < deadline ? deadline - now + 1 : 1);
+            sched_wait_prepare();
         }
     }
     waiter = 0;

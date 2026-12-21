@@ -46,4 +46,8 @@ size_t pipe_count(void);
  * leaving) and print a line; panics otherwise. */
 void pipe_self_test(void);
 
+/* Readers and writers asleep when the other side closes, and three of each
+ * on several CPUs; panics on a lost wake-up or byte. */
+void pipe_race_test(uint64_t seed);
+
 #endif /* AUREON_KERNEL_PIPE_H */

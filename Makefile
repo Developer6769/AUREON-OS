@@ -68,6 +68,7 @@ KERNEL_SRCS := \
 	kernel/tcp.c \
 	kernel/process.c \
 	kernel/pipe.c \
+	kernel/waitq.c \
 	kernel/syscall.c \
 	kernel/usercopy.c \
 	kernel/programs.c \
@@ -172,6 +173,7 @@ UNIT_TEST_LINK_test_heap := mm/heap.c
 UNIT_TEST_LINK_test_pit_divisor :=
 UNIT_TEST_LINK_test_scancode := drivers/input/scancode.c
 UNIT_TEST_LINK_test_ring_buffer :=
+UNIT_TEST_LINK_test_wait_list :=
 UNIT_TEST_LINK_test_args := lib/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
@@ -333,7 +335,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # kernel saves at every thread switch (user/fputest.c).
 USER_PROGRAMS := hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
-                 filetest fputest
+                 filetest fputest waitbench
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \

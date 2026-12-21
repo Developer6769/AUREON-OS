@@ -1138,6 +1138,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("fputest") + ("ret",), [
         lit(f"{PROMPT}fputest"),
         lit("fputest: SSE and x87 registers kept across 2000 switches, two programs")]),
+    # Pipe hand-offs and wait, timed (docs/SCHEDULER_BENCHMARKS.md).
+    (keys_for("waitbench") + ("ret",), [
+        lit(f"{PROMPT}waitbench"),
+        r"^waitbench: pipe round trip [0-9]+ us, start and wait [0-9]+ us \(averages of 200 and 50\)$"]),
     (keys_for("memtest after") + ("ret",), [
         lit(f"{PROMPT}memtest after"),
         r"\[process\] memtest: page fault at rip=0x[0-9a-f]+, address 0x00001[0-9a-f]{11}; "

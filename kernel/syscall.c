@@ -17,6 +17,7 @@
 #include "kernel/tcp.h"
 #include "kernel/usercopy.h"
 #include "kernel/vfs.h"
+#include "kernel/waitq.h"
 #include "lib/dns.h"
 #include "lib/path.h"
 #include "lib/string.h"
@@ -89,14 +90,13 @@ static int64_t sys_read_key(void)
     }
     for (;;) {
         char c;
-        cpu_disable_interrupts();
-        if (keyboard_read_char(&c)) {
-            return (uint8_t)c;
+        wait_prepare(&input_wait);
+        const bool got = keyboard_read_char(&c);
+        if (got || sched_exit_requested()) {
+            wait_finish(&input_wait);
+            return got ? (uint8_t)c : -1; /* -1: the dispatcher ends the program */
         }
-        if (sched_exit_requested()) {
-            return -1; /* the dispatcher ends the program */
-        }
-        sched_sleep(1);
+        wait_sleep(WAIT_FOREVER);
     }
 }
 
@@ -371,11 +371,8 @@ static int64_t sys_wait(uint64_t id)
     if (id == 0 || id > UINT32_MAX || !process_is_child((uint32_t)id)) {
         return SYSCALL_ERROR_NOT_CHILD;
     }
-    while (sched_alive((uint32_t)id)) {
-        if (sched_exit_requested()) {
-            return -1; /* the dispatcher ends the program */
-        }
-        sched_sleep(1);
+    if (!sched_wait_end((uint32_t)id, WAIT_FOREVER)) {
+        return -1; /* asked to end: the dispatcher ends the program */
     }
     int status;
     return process_exit_status((uint32_t)id, &status) ? status & 0xff : SYSCALL_ERROR_NOT_CHILD;

@@ -32,6 +32,7 @@
 #include "kernel/tcp.h"
 #include "kernel/version.h"
 #include "kernel/vfs.h"
+#include "kernel/waitq.h"
 #include "lib/args.h"
 #include "lib/base64.h"
 #include "lib/calendar.h"
@@ -2263,19 +2264,19 @@ static void command_top(size_t argc, char **argv)
         last_time = now;
         /* A second, watching for q on the keyboard or the serial port. */
         const uint64_t until = now + 1000000000u / pit_tick_length_ns();
-        while (!quit && pit_ticks() < until) {
+        for (uint64_t at = pit_ticks(); !quit && at < until; at = pit_ticks()) {
             char c;
-            cpu_disable_interrupts();
+            wait_prepare(&input_wait); /* a key wakes it: kernel/waitq.h */
             const bool typed = keyboard_read_char(&c);
-            cpu_enable_interrupts();
             quit = (typed && (c == 'q' || c == 0x1b)) || keyboard_take_interrupt();
             while (!quit && uart16550_read(&c)) {
                 quit = c == 'q' || c == KEYBOARD_CTRL_C;
             }
             if (!quit) {
-                sched_sleep(1);
+                wait_sleep(until - at);
             }
         }
+        wait_finish(&input_wait);
     }
     console_clear();
     console_write("top: quit\n");
@@ -2295,11 +2296,7 @@ static void command_kill(size_t argc, char **argv)
     }
     /* A program, or a thread holding a lock, ends a moment later: at its
      * next return to user mode, or when it lets go. Wait for that. */
-    const uint64_t deadline = pit_ticks() + 300;
-    while (sched_alive((uint32_t)id) && pit_ticks() < deadline) {
-        sched_sleep(1);
-    }
-    if (sched_alive((uint32_t)id)) {
+    if (!sched_wait_end((uint32_t)id, 300)) {
         console_write("kill: thread ");
         console_write(argv[1]);
         console_write(" was asked to end, and has not yet\n");
@@ -3430,15 +3427,22 @@ static void start_job(const struct command *command, size_t argc, char **argv)
 static void wait_foreground(uint32_t id)
 {
     bool asked = false;
-    while (sched_alive(id)) {
+    for (;;) { /* woken by its end, or by a key: kernel/waitq.h */
+        sched_wait_also_ended();
+        wait_prepare(&input_wait);
+        if (!sched_alive(id)) {
+            break;
+        }
         if (interrupted() && !asked) {
             console_write("^C\n");
             sched_request_exit(id);
             asked = true;
             program_stopped = true;
         }
-        sched_sleep(1);
+        wait_sleep(WAIT_FOREVER);
     }
+    sched_wait_also_ended_finish();
+    wait_finish(&input_wait);
     int status;
     set_last_status(process_exit_status(id, &status) ? status : PROCESS_STATUS_INTERRUPT);
 }
@@ -3455,12 +3459,21 @@ static void command_waitpid(size_t argc, char **argv)
         console_write("waitpid: not a program's id\n");
         return;
     }
-    while (sched_alive((uint32_t)id)) {
-        if (interrupted()) {
-            console_write("^C\n");
-            return;
+    for (;;) {
+        sched_wait_also_ended();
+        wait_prepare(&input_wait);
+        const bool ended = !sched_alive((uint32_t)id);
+        const bool stop = !ended && interrupted();
+        if (ended || stop) {
+            sched_wait_also_ended_finish();
+            wait_finish(&input_wait);
+            if (stop) {
+                console_write("^C\n");
+                return;
+            }
+            break;
         }
-        sched_sleep(1);
+        wait_sleep(WAIT_FOREVER);
     }
     int status;
     console_write("process ");
@@ -4210,10 +4223,27 @@ static void command_desktop(size_t argc, char **argv)
 static bool wheel_scrolls;
 #define WHEEL_LINES 3 /* a notch */
 
+/* How long to sleep with nothing typed: until the clock's next second, or
+ * a tick if a byte came on the serial port just now (an Esc alone is told
+ * from the start of an escape sequence by the pause after it). */
+static uint64_t idle_ticks_for_input(void)
+{
+    const uint64_t now = pit_ticks();
+    if (now <= serial_last_byte + 3) {
+        return 1;
+    }
+    const uint64_t per_second = 1000000000u / pit_tick_length_ns();
+    return per_second - now % per_second;
+}
+
 static char wait_for_char(void)
 {
     for (;;) {
         update_clock();
+        /* Listed first, then every source checked: a key, a byte or a
+         * wheel turn after the checks wakes it (kernel/waitq.h). Asleep,
+         * the shell leaves CPU 0 to other threads. */
+        wait_prepare(&input_wait);
         if (wheel_scrolls) {
             const int32_t notches = mouse_take_wheel();
             if (notches != 0) {
@@ -4222,23 +4252,11 @@ static char wait_for_char(void)
             }
         }
         char c;
-        if (serial_key(&c)) {
+        if (serial_key(&c) || keyboard_read_char(&c)) {
+            wait_finish(&input_wait);
             return c;
         }
-        /* Check with interrupts off, so a key cannot arrive between the
-         * check and the HLT and be left waiting. */
-        cpu_disable_interrupts();
-        if (keyboard_read_char(&c)) {
-            cpu_enable_interrupts();
-            return c;
-        }
-        if (sched_others_ready()) {
-            /* Background threads run while nothing is typed. */
-            cpu_enable_interrupts();
-            sched_yield();
-            continue;
-        }
-        cpu_enable_interrupts_and_wait();
+        wait_sleep(idle_ticks_for_input());
     }
 }
 

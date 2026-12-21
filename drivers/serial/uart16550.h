@@ -27,6 +27,11 @@ bool uart16550_init(void);
 /* True if uart16550_init() succeeded. */
 bool uart16550_is_ready(void);
 
+/* Raise IRQ 4 when bytes arrive. The handler only wakes readers; the line
+ * stays raised until they read every byte (uart16550_read()), and the next
+ * byte after that raises it again. */
+void uart16550_enable_receive_interrupt(void);
+
 /* Transmit one byte, translating '\n' to "\r\n" for terminal compatibility. */
 void uart16550_putc(char c);
 
