@@ -768,8 +768,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("edit poem") + ("ret", "delete") + ("ctrl-q", "ctrl-q"), [lit(f"{PROMPT}edit poem")]),
     (keys_for("cat poem") + ("ret",), [
         lit(f"{PROMPT}cat poem"), lit("roses!"), lit("are red")]),
-    # Threads: the boot self-tests took ids 1 to 6 and 8 to 26 (19 for the
-    # wait queue and pipe race tests) and the network's receiver 7, so a
+    # Threads: the boot self-tests took ids 1 to 25 (19 of them the wait
+    # queue and pipe race tests) and the network's receiver 26, so a
     # background job gets 27. ps lists it sleeping; kill ends it.
     (keys_for("primes 1000") + ("ret",), [
         lit(f"{PROMPT}primes 1000"), lit("168 primes below 1000")]),
