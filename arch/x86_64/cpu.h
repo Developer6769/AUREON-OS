@@ -91,8 +91,14 @@ static inline void cpu_write_cr3(uint64_t value)
 }
 
 /* CR4: feature switches, such as SMEP (bit 20) and SMAP (bit 21). */
-#define CPU_CR4_SMEP (1ull << 20)
-#define CPU_CR4_SMAP (1ull << 21)
+#define CPU_CR4_SMEP       (1ull << 20)
+#define CPU_CR4_SMAP       (1ull << 21)
+#define CPU_CR4_OSFXSR     (1ull << 9)  /* FXSAVE/FXRSTOR and SSE allowed */
+#define CPU_CR4_OSXMMEXCPT (1ull << 10) /* unmasked SSE exceptions raise #XM */
+#define CPU_CR0_MP         (1ull << 1)  /* WAIT/FWAIT honour TS */
+#define CPU_CR0_EM         (1ull << 2)  /* x87 emulation: every FPU instruction faults */
+#define CPU_CR0_TS         (1ull << 3)  /* task switched: the next FPU use faults */
+#define CPU_CR0_NE         (1ull << 5)  /* x87 errors as #MF, not the old IRQ 13 */
 
 /* With SMAP on, RFLAGS.AC lets ring 0 reach user pages: STAC sets it, CLAC
  * clears it. Both are invalid instructions on a processor without SMAP. */
@@ -116,6 +122,18 @@ static inline uint64_t cpu_read_cr4(void)
 static inline void cpu_write_cr4(uint64_t value)
 {
     __asm__ volatile("mov %0, %%cr4" : : "r"(value) : "memory");
+}
+
+static inline uint64_t cpu_read_cr0(void)
+{
+    uint64_t value;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(value));
+    return value;
+}
+
+static inline void cpu_write_cr0(uint64_t value)
+{
+    __asm__ volatile("mov %0, %%cr0" : : "r"(value) : "memory");
 }
 
 /* Drop the TLB entry for the page containing `virtual_address`, so the next

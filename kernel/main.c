@@ -439,6 +439,25 @@ static void init_smep(void)
 }
 
 /*
+ * FPU and SSE: on, for programs. The kernel is built without them
+ * (-mno-sse -mno-80387), so the registers are only ever a program's; the
+ * scheduler saves and restores them at every switch (FXSAVE), so a program
+ * neither sees nor changes another's. Set before the other CPUs start:
+ * they copy this CPU's CR0 and CR4.
+ */
+static void init_fpu(void)
+{
+    uint64_t cr0 = cpu_read_cr0();
+    cr0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+    cr0 |= CPU_CR0_MP | CPU_CR0_NE;
+    cpu_write_cr0(cr0);
+    cpu_write_cr4(cpu_read_cr4() | CPU_CR4_OSFXSR | CPU_CR4_OSXMMEXCPT);
+    __asm__ volatile("fninit");
+    console_write("[cpu] FPU and SSE on for programs: saved and restored at every thread "
+                  "switch\n");
+}
+
+/*
  * SMAP: the processor refuses ring 0 reads and writes of user pages unless
  * RFLAGS.AC is set, which only kernel/usercopy.c does, around its checked
  * copies. A kernel bug cannot then be made to use a program's memory as
@@ -472,6 +491,7 @@ static void init_virtual_memory(void)
     vmm_self_test();
     init_smep();
     init_smap();
+    init_fpu();
     init_guarded_ist_stacks();
     kheap_init();
     kheap_self_test();

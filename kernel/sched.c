@@ -26,7 +26,13 @@
 #define IDLE_ID     UINT32_MAX /* never a real thread's id */
 #define ANY_CPU     (-1)
 
+/* A thread's FPU and SSE registers, in FXSAVE's layout. */
+struct fpu_state {
+    uint8_t bytes[512];
+} __attribute__((aligned(16)));
+
 struct thread {
+    struct fpu_state fpu; /* saved while not running */
     enum sched_state state;
     uint32_t id;
     char name[SCHED_NAME_MAX + 1];
@@ -193,8 +199,23 @@ static void idle_loop(void *argument)
 }
 
 /* CPU `cpu`'s idle thread, running (or about to run) there. */
+/* The registers a thread starts with: x87 control word 0x037F and MXCSR
+ * 0x1F80 (every exception masked, round to nearest), all else zero, so a
+ * new program never finds another's values. */
+static void fpu_reset(struct thread *t)
+{
+    for (size_t i = 0; i < sizeof t->fpu.bytes; i++) {
+        t->fpu.bytes[i] = 0;
+    }
+    t->fpu.bytes[0] = 0x7f; /* FCW */
+    t->fpu.bytes[1] = 0x03;
+    t->fpu.bytes[24] = 0x80; /* MXCSR */
+    t->fpu.bytes[25] = 0x1f;
+}
+
 static void init_idle(struct thread *t, unsigned int cpu)
 {
+    fpu_reset(t);
     char name[SCHED_NAME_MAX + 1] = "idle";
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
     format_dec_u64(number, sizeof number, cpu);
@@ -566,6 +587,10 @@ static void schedule(void)
         tss_set_kernel_stack(next->stack + STACK_PAGES * 0x1000ull);
     }
     vmm_space_switch(next->space);
+    /* The kernel never touches these registers, so they are still the
+     * thread's (a program's) here. */
+    __asm__ volatile("fxsave64 %0" : "=m"(previous->fpu));
+    __asm__ volatile("fxrstor64 %0" : : "m"(next->fpu));
     context_switch(&previous->rsp, next->rsp);
     /* Back in `previous`, some time later, perhaps on another CPU. */
 }
@@ -653,6 +678,7 @@ static struct thread *spawn_locked(uint64_t space, const char *name, void (*entr
     t->kill_deadline = 0;
     t->release = NULL;
     t->release_argument = NULL;
+    fpu_reset(t);
     set_name(t, name);
     struct spinlock *home = lock_home(t);
     t->ready_tsc = cpu_read_tsc();

@@ -46,7 +46,8 @@ documented before the next starts.
 
 ### P0: correctness and security
 
-None open.
+None open. (Audit A13, FPU/SSE state shared between programs: fixed,
+`fputest`.)
 
 ### P1: foundations
 

@@ -1131,6 +1131,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("filetest") + ("ret",), [
         lit(f"{PROMPT}filetest"),
         lit("filetest: dup and a child share one offset; close leaves the other open")]),
+    # FPU and SSE registers are each program's (audit A13).
+    (keys_for("fputest") + ("ret",), [
+        lit(f"{PROMPT}fputest"),
+        lit("fputest: SSE and x87 registers kept across 2000 switches, two programs")]),
     (keys_for("memtest after") + ("ret",), [
         lit(f"{PROMPT}memtest after"),
         r"\[process\] memtest: page fault at rip=0x[0-9a-f]+, address 0x00001[0-9a-f]{11}; "
@@ -1763,6 +1767,7 @@ def expected_lines(case: str) -> list[str]:
         # Kernel stack slots 1-3, 16 KiB each above a guard page.
         lit("[cpu] SMEP on: ring 0 cannot run code in user pages"),
         lit("[cpu] SMAP on: ring 0 reaches user pages only through usercopy"),
+        lit("[cpu] FPU and SSE on for programs: saved and restored at every thread switch"),
         lit("[tss] IST stacks moved to guarded mappings: 0xffffe00000025000 "
             "0xffffe00000045000 0xffffe00000065000"),
         # The 100000-byte block needs a second chunk, freed again; one 64 KiB

@@ -50,18 +50,6 @@ static volatile uint64_t shootdowns;
 void smp_ap_entry(struct limine_mp_info *info);
 __attribute__((noreturn)) void smp_ap_main(struct smp_cpu *self);
 
-static uint64_t read_cr0(void)
-{
-    uint64_t value;
-    __asm__ volatile("mov %%cr0, %0" : "=r"(value));
-    return value;
-}
-
-static void write_cr0(uint64_t value)
-{
-    __asm__ volatile("mov %0, %%cr0" : : "r"(value) : "memory");
-}
-
 unsigned int smp_cpu_index(void)
 {
     if (atomic_load_u32(&online) <= 1) {
@@ -209,8 +197,9 @@ void smp_wait(unsigned int cpu)
 
 __attribute__((noreturn)) void smp_ap_main(struct smp_cpu *self)
 {
-    /* The boot CPU's protections: write protection, SMEP, SMAP. */
-    write_cr0(boot_cr0);
+    /* The boot CPU's protections (write protection, SMEP, SMAP) and its
+     * FPU and SSE settings. */
+    cpu_write_cr0(boot_cr0);
     cpu_write_cr4(boot_cr4);
     gdt_load_this_cpu();
     tss_init_cpu(self->index, self->stack_top, self->ist_tops);
@@ -257,7 +246,7 @@ bool smp_start(const struct limine_mp_response *mp)
     }
     irq_register(IDT_IRQ_SMP, ipi_interrupt);
     smp_kernel_cr3 = cpu_read_cr3();
-    boot_cr0 = read_cr0();
+    boot_cr0 = cpu_read_cr0();
     boot_cr4 = cpu_read_cr4();
     smp_cpus[0].lapic_id = mp->bsp_lapic_id;
     smp_cpus[0].online = 1;
