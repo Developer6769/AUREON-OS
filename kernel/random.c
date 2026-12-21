@@ -90,11 +90,6 @@ void random_init(void)
                              "(no RDRAND: not cryptographic)\n");
 }
 
-bool random_hardware(void)
-{
-    return hardware;
-}
-
 void random_bytes(void *out, size_t size)
 {
     const bool enabled = spin_lock_irqsave(&random_lock);

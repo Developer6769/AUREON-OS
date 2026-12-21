@@ -233,7 +233,9 @@ static void log_mount(void)
     char label[12];
     uint64_t total, free;
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
-    vfs_disk_usage(label, &total, &free);
+    if (!vfs_disk_usage(label, &total, &free)) {
+        return; /* unmounted meanwhile: nothing to report */
+    }
     console_write("[fs] " VFS_DISK_PATH ": ");
     console_write(vfs_disk_type());
     console_write(" volume \"");

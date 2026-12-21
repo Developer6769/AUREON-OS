@@ -428,11 +428,6 @@ void vmm_space_switch(uint64_t root)
     cpu_interrupts_restore(enabled);
 }
 
-uint64_t vmm_kernel_root(void)
-{
-    return kernel_space.root;
-}
-
 /* Slots in the stack area; plenty for one CPU. */
 #define VMM_STACK_SLOTS 64u
 

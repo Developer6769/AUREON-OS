@@ -4178,6 +4178,8 @@ static bool serial_key(char *key)
     return pit_ticks() > serial_last_byte + 2 && term_input_idle(&serial_input, key);
 }
 
+static uint64_t idle_ticks_for_input(void);
+
 static bool desktop_poll_key(char *key)
 {
     update_clock();
@@ -4212,7 +4214,8 @@ static void desktop_run_command(const char *command)
 static void command_desktop(size_t argc, char **argv)
 {
     (void)argc;
-    static const struct desktop_host host = {desktop_poll_key, desktop_clock, desktop_run_command};
+    static const struct desktop_host host = {desktop_poll_key, desktop_clock, desktop_run_command,
+                                             idle_ticks_for_input};
     if (!desktop_run(&host)) {
         console_write(argv[0]);
         console_write(": needs the framebuffer and 8 MiB of memory\n");

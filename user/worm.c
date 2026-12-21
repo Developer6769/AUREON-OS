@@ -9,6 +9,8 @@
 
 #define MAX_WIDTH  60
 #define MAX_HEIGHT 20
+#define MIN_WIDTH  10
+#define MIN_HEIGHT 5
 #define MAX_LENGTH (MAX_WIDTH * MAX_HEIGHT)
 
 struct point {
@@ -69,6 +71,12 @@ int main(void)
 {
     unsigned int columns, rows;
     screen_size(&columns, &rows);
+    /* Room for the walls, the status lines and a worm with space to move;
+     * also keeps random_below() from dividing by zero. */
+    if (columns < 2 + MIN_WIDTH || rows < 4 + MIN_HEIGHT) {
+        print("worm: the screen is too small\n");
+        return 1;
+    }
     width = columns - 2 < MAX_WIDTH ? columns - 2 : MAX_WIDTH;
     height = rows - 4 < MAX_HEIGHT ? rows - 4 : MAX_HEIGHT;
     seed = time_ms() * 2654435761ul + 1;

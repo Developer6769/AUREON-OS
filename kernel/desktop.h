@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* What the desktop needs from the shell that runs it. */
 struct desktop_host {
@@ -19,6 +20,10 @@ struct desktop_host {
     void (*clock)(char *text, size_t size);
     /* Run a shell command line on the text console. */
     void (*run)(const char *command);
+    /* With nothing typed, how many timer ticks to sleep at most before
+     * polling again (a key, a byte on the serial port or the mouse wakes
+     * it sooner: kernel/waitq.h). */
+    uint64_t (*idle_ticks)(void);
 };
 
 /* Show the desktop until the user goes back to the shell (Esc or the

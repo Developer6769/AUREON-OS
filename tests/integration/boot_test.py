@@ -1705,7 +1705,10 @@ SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # Four programs at once (busy, with a system call per loop), then
     # memtest alone: no page was lost while they ran on every CPU.
     (keys_for(f'sh -c "{SMP_BUSY}; wait"') + ("ret",), [
-        lit(f'{PROMPT}sh -c "{SMP_BUSY}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(SMP_BUSY_COUNT)]]),
+        # Past 4 CPUs the spins print '*' (the line has no room for
+        # "> /dev/null"): one that starts early lands before a job id, which
+        # sh writes whole.
+        lit(f'{PROMPT}sh -c "{SMP_BUSY}; wait"'), *[r"^\**\[[0-9]+\]$" for _ in range(SMP_BUSY_COUNT)]]),
     # Nine programs made and ended at once on every CPU: three spawn a
     # spawn that runs hello.
     (keys_for(f'sh -c "{SMP_SPAWNS}; wait"') + ("ret",), [

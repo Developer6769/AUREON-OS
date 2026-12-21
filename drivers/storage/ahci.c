@@ -110,7 +110,9 @@ static bool use_interrupts;
 static volatile uint32_t waiter = NO_WAITER; /* the thread a command is waiting in */
 static volatile uint32_t seen_status;        /* port IS bits the handler cleared */
 static volatile uint64_t interrupts;
-static volatile uint32_t busy; /* a thread is using the port */
+/* A thread is using the port. A mutex: waiters sleep, and sched_kill()
+ * never ends its holder halfway through a command. */
+static struct mutex port_mutex = MUTEX_INIT("ahci port");
 
 static uint32_t read_reg(volatile uint8_t *base, uint32_t offset)
 {
@@ -266,16 +268,18 @@ static bool start_port(unsigned int index)
     return true;
 }
 
+static bool transfer(uint64_t lba, uint32_t count, uint8_t *buffer, bool write);
+
 static bool block_read_ahci(void *context, uint64_t lba, uint32_t count, void *buffer)
 {
     (void)context;
-    return ahci_read(lba, count, buffer);
+    return transfer(lba, count, buffer, false);
 }
 
 static bool block_write_ahci(void *context, uint64_t lba, uint32_t count, const void *buffer)
 {
     (void)context;
-    return ahci_write(lba, count, buffer);
+    return transfer(lba, count, (uint8_t *)(uintptr_t)buffer, true);
 }
 
 /* The disk, for the VFS: block device ahci0. */
@@ -370,14 +374,12 @@ bool ahci_disk(struct ahci_disk_info *info)
 /* One thread at a time, whichever CPU it runs on. */
 static void lock(void)
 {
-    while (!atomic_compare_exchange_u32(&busy, 0, 1)) {
-        sched_yield();
-    }
+    mutex_lock(&port_mutex);
 }
 
 static void unlock(void)
 {
-    atomic_store_u32(&busy, 0);
+    mutex_unlock(&port_mutex);
 }
 
 static bool transfer(uint64_t lba, uint32_t count, uint8_t *buffer, bool write)
@@ -445,14 +447,4 @@ void ahci_use_interrupts(void)
 uint64_t ahci_interrupt_count(void)
 {
     return interrupts;
-}
-
-bool ahci_read(uint64_t lba, uint32_t count, void *buffer)
-{
-    return transfer(lba, count, buffer, false);
-}
-
-bool ahci_write(uint64_t lba, uint32_t count, const void *buffer)
-{
-    return transfer(lba, count, (uint8_t *)(uintptr_t)buffer, true);
 }

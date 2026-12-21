@@ -449,8 +449,12 @@ static void receiver(void *argument)
 {
     (void)argument;
     while (!sched_exit_requested()) {
+        /* A frame that comes while net_poll() runs, after it emptied the
+         * card, wakes nothing that sleeps yet: the flag set now keeps that
+         * wake-up for the sleep below (which waited up to 1 s for it). */
+        sched_wait_prepare();
         net_poll();
-        sched_sleep(receiver_sleep_ticks);
+        sched_sleep_unless_woken(receiver_sleep_ticks);
     }
     receiver_id = 0;
 }

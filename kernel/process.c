@@ -515,12 +515,6 @@ bool process_demand_page(uint64_t address)
     return true;
 }
 
-uint64_t process_resident_pages(void)
-{
-    const struct process *p = find(sched_current_id());
-    return p != NULL ? p->resident : 0;
-}
-
 struct process_file *process_file(int64_t fd)
 {
     struct process *p = find(sched_current_id());

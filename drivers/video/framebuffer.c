@@ -96,13 +96,6 @@ void framebuffer_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t heig
     }
 }
 
-void framebuffer_put_pixel(uint32_t x, uint32_t y, uint32_t color)
-{
-    if (available && x < info.width && y < info.height) {
-        row_at(y)[x] = color;
-    }
-}
-
 void framebuffer_redirect_for_selftest(uint64_t virtual_address)
 {
     info.virtual_address = virtual_address;

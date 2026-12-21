@@ -172,9 +172,11 @@ Smaller findings from the same pass:
 
 - **Random numbers:** without RDRAND the generator is seeded from TSC
   timing only. The boot log says so ("not cryptographic"), but nothing
-  else does: `random_hardware()` has no callers, so `/dev/random`, the
-  stack canary and ASLR take TSC-only output silently. Consumers that need
-  cryptographic strength (none yet; TLS later) must check it.
+  else does: `/dev/random`, the stack canary and ASLR take TSC-only
+  output silently. Consumers that need cryptographic strength (none yet;
+  TLS later) must be able to check. (`random_hardware()`, which had no
+  callers, was removed in the cleanup pass after 40a298a; bring back such
+  a query with its first consumer.)
 - **TCP:** header parsing is unit-tested (`tests/unit/test_net.c`), but
   the state machine in `kernel/tcp.c` (677 lines, untrusted input) has
   no fuzz test, unlike AML and ext2.
