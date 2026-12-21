@@ -304,7 +304,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -465,6 +465,11 @@ test-smp2: $(ISO_IMAGE)
 test-smp8: $(ISO_IMAGE)
 	AUREON_SMP_CPUS=8 $(BOOT_TEST) --case smp --iso $(ISO_IMAGE)
 
+# Sixteen CPUs, the most the kernel takes (SMP_CPU_MAX). Slow under TCG,
+# so not in CI.
+test-smp16: $(ISO_IMAGE)
+	AUREON_SMP_CPUS=16 $(BOOT_TEST) --case smp --iso $(ISO_IMAGE)
+
 # The SMP session on 2, 4 and 8 CPUs with a longer randomized stress:
 # make test-smp-long SEED=7 ROUNDS=3000. The same seed gives each worker
 # the same actions; the interleaving on the CPUs still varies.
@@ -550,6 +555,7 @@ help:
 	@echo "  test-smp       boot on four CPUs: start-up, stress, TLB shootdown"
 	@echo "  test-smp2      the same on two CPUs"
 	@echo "  test-smp8      the same on eight CPUs"
+	@echo "  test-smp16     the same on sixteen CPUs (slow; not in CI)"
 	@echo "  test-smp-long  2, 4 and 8 CPUs with a long seeded stress (SEED=, ROUNDS=)"
 	@echo "  test-faults    boot with each deliberate CPU fault; verify the reports"
 	@echo "  unit-test      build and run host-side unit tests"
