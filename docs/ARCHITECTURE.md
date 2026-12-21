@@ -70,6 +70,7 @@ tested in QEMU only, never on real hardware.
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; no permissions (FAT has none) |
 | ext2 | `lib/ext2.c` | Partial: read-only (files, directories, holes, indirect blocks); mounted at `/disk` when the disk holds no FAT; no writes, links or ext3/4 features |
+| Block devices | `kernel/block.c` | Implemented ([BLOCK_LAYER.md](BLOCK_LAYER.md), step 1): drivers register a named device (sector count, read and write); every request is range-checked there; the VFS mounts the first device at `/disk`. No request queue yet; one disk mounted |
 | Block storage | `drivers/storage/ahci.c` | Partial: one AHCI port, completed by MSI (polled without it), a one-page bounce buffer; no request queue |
 | PCI | `drivers/pci/` | Partial: bus scan by port I/O; no driver registration or matching |
 | Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`; frames handled by the `net` thread, on the e1000e's MSI, the others polled every 10 ms (no MSI-X) |

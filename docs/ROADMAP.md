@@ -85,9 +85,11 @@ Dependencies are in brackets.
    wake-ups (a per-thread wake-up flag); `wait`, thread end, pipes,
    keyboard and serial input (COM1 on IRQ 4), the kernel shell's waits and
    AHCI completion sleep until woken. Left: the desktop's input loop. [6]
-9. **Block-device layer and driver registry** (audit A4, A5; next): a
-   `struct block_device` registered by drivers and mounted by the VFS, and
-   PCI drivers matched from one table; then virtio-blk and NVMe. [8]
+9. **Block-device layer and driver registry** (audit A4, A5; in progress,
+   [BLOCK_LAYER.md](BLOCK_LAYER.md)): done, a `struct block_device`
+   registered by drivers and mounted by the VFS (AHCI as `ahci0`); next,
+   PCI drivers matched from one table; then virtio-blk, request queues and
+   NVMe. [8]
 
 ### P2: capabilities
 

@@ -4,7 +4,7 @@
 #include "kernel/vfs.h"
 
 #include "arch/x86_64/cpu.h"
-#include "drivers/storage/ahci.h"
+#include "kernel/block.h"
 #include "kernel/console.h"
 #include "kernel/devfs.h"
 #include "kernel/procfs.h"
@@ -183,10 +183,11 @@ void vfs_init(void)
     memory_ready = true;
 }
 
+/* The disk is the first block device a driver registered
+ * (docs/BLOCK_LAYER.md); the file systems reach it through these. */
 static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
 {
-    (void)context;
-    return ahci_read(lba, count, buffer);
+    return block_read(context, lba, count, buffer);
 }
 
 static enum vfs_error from_ext2(enum ext2_result e)
@@ -214,17 +215,16 @@ static enum vfs_error from_ext2(enum ext2_result e)
 
 static bool disk_write(void *context, uint64_t lba, uint32_t count, const void *buffer)
 {
-    (void)context;
-    return ahci_write(lba, count, buffer);
+    return block_write(context, lba, count, buffer);
 }
 
 static bool disk_device(struct fat_device *device)
 {
-    struct ahci_disk_info info;
-    if (!ahci_disk(&info)) {
+    struct block_device *disk = (struct block_device *)(uintptr_t)block_at(0);
+    if (disk == NULL) {
         return false;
     }
-    *device = (struct fat_device){NULL, disk_read, disk_write, info.sectors};
+    *device = (struct fat_device){disk, disk_read, disk_write, disk->sectors};
     return true;
 }
 
@@ -264,7 +264,7 @@ enum vfs_error vfs_mount_disk(void)
     const enum fat_result r = fat_mount(&disk_fs, &device);
     disk_is_ext2 = false;
     if (r == FAT_NOT_FAT) {
-        const struct ext2_device ext2 = {NULL, disk_read, device.sectors};
+        const struct ext2_device ext2 = {device.context, disk_read, device.sectors};
         disk_is_ext2 = ext2_mount(&disk_ext2, &ext2) == EXT2_OK;
     }
     disk_mounted = r == FAT_OK || disk_is_ext2;

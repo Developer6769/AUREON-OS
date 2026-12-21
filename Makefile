@@ -69,6 +69,7 @@ KERNEL_SRCS := \
 	kernel/process.c \
 	kernel/pipe.c \
 	kernel/waitq.c \
+	kernel/block.c \
 	kernel/syscall.c \
 	kernel/usercopy.c \
 	kernel/programs.c \
@@ -174,6 +175,7 @@ UNIT_TEST_LINK_test_pit_divisor :=
 UNIT_TEST_LINK_test_scancode := drivers/input/scancode.c
 UNIT_TEST_LINK_test_ring_buffer :=
 UNIT_TEST_LINK_test_wait_list :=
+UNIT_TEST_LINK_test_block := kernel/block.c
 UNIT_TEST_LINK_test_args := lib/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
