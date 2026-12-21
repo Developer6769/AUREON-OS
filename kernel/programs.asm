@@ -29,6 +29,7 @@ PROGRAM env
 PROGRAM memtest
 PROGRAM filetest
 PROGRAM fputest
+PROGRAM waitbench
 PROGRAM fetch
 PROGRAM top
 PROGRAM ps

@@ -97,6 +97,7 @@ struct sched_cpu_stats {
     /* Scheduling latency: from becoming ready (spawned, woken, preempted)
      * to running here, over latency_count switches. */
     uint64_t latency_count, latency_total_us, latency_max_us;
+    uint64_t timed_wakeups; /* sleeps ended by their time running out */
 };
 
 /* TSC cycles in microseconds, at the rate measured since sched_init(). */
@@ -176,6 +177,22 @@ uint64_t sched_current_space(void);
 /* Sleep until thread `id` has ended. */
 void sched_wait(uint32_t id);
 
+/* Sleep until thread `id` has ended, the running thread is asked to end,
+ * or `ticks` timer ticks pass (WAIT_FOREVER, kernel/waitq.h: no limit);
+ * whether it ended. Woken by the end itself, not by polling. */
+bool sched_wait_end(uint32_t id, uint64_t ticks);
+
+/* For a thread that waits for a thread's end and for something else at
+ * once: wait_prepare() on the queue woken when any thread ends, and
+ * wait_finish(). See kernel/waitq.h. */
+void sched_wait_also_ended(void);
+void sched_wait_also_ended_finish(void);
+
+/* For kernel/waitq.c: clear the running thread's wake-up flag; sleep up to
+ * `ticks` unless sched_wake() came since. */
+void sched_wait_prepare(void);
+void sched_sleep_unless_woken(uint64_t ticks);
+
 /*
  * Ask thread `id` to end. A user program ends the next time it would
  * return to user mode (after a system call or an interrupt), so that it
@@ -183,9 +200,11 @@ void sched_wait(uint32_t id);
  */
 void sched_request_exit(uint32_t id);
 
-/* Wake thread `id` now if it sleeps (sched_sleep); for interrupt handlers
- * too. Nothing happens if it is not sleeping. */
-void sched_wake(uint32_t id);
+/* Wake thread `id` now if it sleeps; for interrupt handlers too. If it is
+ * not sleeping, its next sched_sleep_unless_woken() (a wait queue's sleep)
+ * returns at once, so a wake-up just before a sleep is not lost; a plain
+ * sched_sleep() ignores that. Whether thread `id` exists. */
+bool sched_wake(uint32_t id);
 
 /* Whether the running thread has been asked to end. */
 bool sched_exit_requested(void);

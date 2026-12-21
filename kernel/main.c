@@ -46,6 +46,7 @@
 #include "kernel/usercopy.h"
 #include "kernel/version.h"
 #include "kernel/vfs.h"
+#include "kernel/waitq.h"
 #include "lib/format.h"
 #include "mm/kheap.h"
 #include "mm/memmap.h"
@@ -626,6 +627,25 @@ static void timer_self_test(void)
     console_write("[pit] self-test: 10 ticks received with interrupts enabled\n");
 }
 
+/* Bytes on the serial port wake whoever waits for input (kernel/waitq.h),
+ * instead of being found by polling every tick. */
+#define SERIAL_IRQ 4
+static void serial_irq(struct interrupt_frame *frame)
+{
+    (void)frame;
+    wait_wake_all(&input_wait);
+}
+
+static void init_serial_input(void)
+{
+    if (!uart16550_is_ready()) {
+        return;
+    }
+    irq_register(SERIAL_IRQ, serial_irq);
+    uart16550_enable_receive_interrupt();
+    console_write("[serial] COM1 input on IRQ 4\n");
+}
+
 /*
  * Set up the PS/2 keyboard on IRQ 1. A machine without one still boots: the
  * reason is logged and the kernel goes on without keyboard input.
@@ -778,6 +798,8 @@ static void smp_stress_requested(void)
         }
     }
     sched_smp_stress(seed, rounds > 100000 ? 100000 : (unsigned int)rounds);
+    waitq_self_test(seed);
+    pipe_race_test(seed);
 }
 
 static void start_threads_on_other_cpus(uint32_t timer_count)
@@ -842,6 +864,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     pipe_self_test();
     random_init();
     const bool have_keyboard = init_keyboard();
+    init_serial_input();
     init_pci();
     ahci_init();
     nic_init();

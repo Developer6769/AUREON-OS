@@ -8,6 +8,7 @@
 #include "arch/x86_64/spinlock.h"
 #include "drivers/input/i8042.h"
 #include "drivers/input/scancode.h"
+#include "kernel/waitq.h"
 #include "lib/ring_buffer.h"
 
 #include <stdbool.h>
@@ -44,6 +45,7 @@ static void keyboard_irq_handler(struct interrupt_frame *frame)
             (void)ring_buffer_put(&typed, typed_byte);
         }
     }
+    wait_wake_all(&input_wait);
 }
 
 enum i8042_result keyboard_init(void)

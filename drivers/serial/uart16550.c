@@ -44,6 +44,9 @@
 #define LSR_DATA_READY 0x01
 #define LSR_TX_EMPTY   0x20
 
+/* Interrupt enable: received data (or the FIFO's timeout with data in it). */
+#define IER_RECEIVED 0x01
+
 /*
  * The UART divides a 1.8432 MHz clock by 16, giving 115200 baud at divisor 1.
  * QEMU ignores the rate, but real hardware and terminals do not.
@@ -106,6 +109,15 @@ bool uart16550_init(void)
 
     uart_ready = true;
     return true;
+}
+
+void uart16550_enable_receive_interrupt(void)
+{
+    if (!uart_ready) {
+        return;
+    }
+    uart_write_reg(REG_INT_ENABLE, IER_RECEIVED);
+    uart_write_reg(REG_MODEM_CTRL, MCR_DTR | MCR_RTS | MCR_OUT2); /* OUT2 gates the IRQ */
 }
 
 bool uart16550_is_ready(void)

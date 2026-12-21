@@ -13,6 +13,7 @@
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
+#include "kernel/waitq.h"
 #include "lib/format.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
@@ -49,8 +50,10 @@ struct thread {
     unsigned int locks_held;         /* mutexes it holds */
     const struct mutex *waiting_for; /* while blocked */
     bool killed;                     /* the exit was asked by sched_kill() */
-    uint64_t kill_deadline;          /* killed kernel thread: forced to end after this tick */
-    void (*release)(void *);         /* frees what it owns if forced to end, or NULL */
+    bool wake_pending;       /* woken while not sleeping: the next sched_sleep_unless_woken()
+                              * returns at once (its home's lock guards it) */
+    uint64_t kill_deadline;  /* killed kernel thread: forced to end after this tick */
+    void (*release)(void *); /* frees what it owns if forced to end, or NULL */
     void *release_argument;
 };
 
@@ -73,6 +76,7 @@ struct cpu_sched {
     uint64_t idle_ticks;  /* timer ticks spent idle */
     uint64_t steals;      /* ready threads taken from other CPUs' queues */
     uint64_t latency_count, latency_total, latency_max; /* ready to running, TSC cycles */
+    uint64_t timed_wakeups; /* sleeps ended by their time, not by sched_wake() */
 };
 
 void context_switch(uint64_t *save_rsp, uint64_t new_rsp);
@@ -298,6 +302,7 @@ bool sched_cpu_stats(unsigned int cpu, struct sched_cpu_stats *out)
     out->idle_ticks = cpus[cpu].idle_ticks;
     out->steals = cpus[cpu].steals;
     out->latency_count = cpus[cpu].latency_count;
+    out->timed_wakeups = cpus[cpu].timed_wakeups;
     out->latency_total_us = sched_cycles_to_us(cpus[cpu].latency_total);
     out->latency_max_us = sched_cycles_to_us(cpus[cpu].latency_max);
     out->lock_taken = cpus[cpu].lock.acquired;
@@ -336,6 +341,11 @@ void sched_lock_stats(uint64_t *acquired, uint64_t *contended)
  * reaped; docs/SCHEDULER_BENCHMARKS.md). */
 static volatile uint32_t reap_wanted;
 
+/* Woken whenever a thread ends (sched_wait_end()). A thread ended by force
+ * in reap() is announced by free_reaped(), outside sched_lock. */
+static struct wait_queue ended_queue = WAIT_QUEUE_INIT("sched: ended_queue lock taken twice");
+static volatile uint32_t ended_by_reap;
+
 /* What reap() took from dead threads, freed by free_reaped() after
  * sched_lock is let go: freeing a stack sends a TLB shootdown and waits for
  * every CPU, too long to hold the table's lock (measured). Under sched_lock. */
@@ -361,6 +371,7 @@ static void reap(void)
                 t->on_cpu == 0 && (t->state == SCHED_READY || t->state == SCHED_SLEEPING);
             if (end) {
                 t->state = SCHED_DEAD;
+                __atomic_store_n(&ended_by_reap, 1, __ATOMIC_SEQ_CST);
             }
             spin_unlock_irqs_off(home);
             void (*release)(void *) = t->release;
@@ -391,6 +402,9 @@ static void reap(void)
 /* Free the stacks and address spaces reap() took; sched_lock not held. */
 static void free_reaped(void)
 {
+    if (__atomic_exchange_n(&ended_by_reap, 0, __ATOMIC_SEQ_CST) != 0) {
+        wait_wake_all(&ended_queue);
+    }
     for (;;) {
         const bool enabled = spin_lock_irqsave(&sched_lock);
         const bool any = reaped_count > 0;
@@ -418,6 +432,7 @@ static void wake_sleepers(unsigned int cpu)
         if (t->cpu == cpu && t->state == SCHED_SLEEPING && now >= t->wake_tick) {
             t->ready_tsc = cpu_read_tsc();
             t->state = SCHED_READY;
+            cpus[cpu].timed_wakeups++;
         }
     }
 }
@@ -678,6 +693,7 @@ static struct thread *spawn_locked(uint64_t space, const char *name, void (*entr
     t->kill_deadline = 0;
     t->release = NULL;
     t->release_argument = NULL;
+    t->wake_pending = false;
     fpu_reset(t);
     set_name(t, name);
     struct spinlock *home = lock_home(t);
@@ -697,15 +713,53 @@ void sched_yield(void)
     cpu_interrupts_restore(enabled);
 }
 
-void sched_sleep(uint64_t ticks)
+/* Interrupts off. */
+static void reap_if_wanted(void)
 {
-    const bool enabled = cpu_interrupts_save();
     if (__atomic_load_n(&reap_wanted, __ATOMIC_SEQ_CST) != 0) {
         spin_lock_irqs_off(&sched_lock);
         reap(); /* free ended threads soon, not only at the next spawn */
         spin_unlock_irqs_off(&sched_lock);
         free_reaped();
     }
+}
+
+/* The tick `ticks` from now, or UINT64_MAX if that is past it. */
+static uint64_t deadline_after(uint64_t ticks)
+{
+    const uint64_t now = pit_ticks();
+    return ticks > UINT64_MAX - now ? UINT64_MAX : now + ticks;
+}
+
+void sched_wait_prepare(void)
+{
+    const bool enabled = cpu_interrupts_save();
+    lock_own();
+    this_cpu()->current->wake_pending = false;
+    unlock_own();
+    cpu_interrupts_restore(enabled);
+}
+
+void sched_sleep_unless_woken(uint64_t ticks)
+{
+    const bool enabled = cpu_interrupts_save();
+    reap_if_wanted();
+    lock_own();
+    struct thread *self = this_cpu()->current;
+    if (!self->wake_pending) {
+        self->wake_tick = deadline_after(ticks);
+        self->state = SCHED_SLEEPING;
+        schedule();
+    }
+    self->wake_pending = false;
+    unlock_own();
+    cpu_interrupts_restore(enabled);
+}
+
+void sched_sleep(uint64_t ticks)
+{
+    const bool enabled = cpu_interrupts_save();
+    reap_if_wanted();
     lock_own();
     struct thread *self = this_cpu()->current;
     self->wake_tick = pit_ticks() + ticks;
@@ -729,6 +783,12 @@ __attribute__((noreturn)) void sched_exit(void)
     self->release = NULL; /* ended by itself: it freed what it owns */
     self->state = SCHED_DEAD;
     __atomic_store_n(&reap_wanted, 1, __ATOMIC_SEQ_CST);
+    /* Announce the end. Interrupts stay off, so nothing switches it out;
+     * dead, it is never picked, and reap() frees its stack only once it is
+     * off the CPU. */
+    unlock_own();
+    wait_wake_all(&ended_queue);
+    lock_own();
     schedule();
     panic("sched_exit: a dead thread ran again");
 }
@@ -752,11 +812,13 @@ static void ask_to_end(struct thread *t)
     struct spinlock *home = lock_home(t);
     if (t->state == SCHED_SLEEPING && t->locks_held == 0) {
         t->wake_tick = 0;
+    } else if (t->state != SCHED_SLEEPING) {
+        t->wake_pending = true; /* about to wait: it must not sleep */
     }
     spin_unlock_irqs_off(home);
 }
 
-void sched_wake(uint32_t id)
+bool sched_wake(uint32_t id)
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
     struct thread *t = find(id);
@@ -766,6 +828,8 @@ void sched_wake(uint32_t id)
         if (woken) {
             t->ready_tsc = cpu_read_tsc();
             t->state = SCHED_READY;
+        } else {
+            t->wake_pending = true; /* not asleep yet: it will not go */
         }
         spin_unlock_irqs_off(home);
         if (woken && !kick(t)) {
@@ -773,6 +837,7 @@ void sched_wake(uint32_t id)
         }
     }
     spin_unlock_irqrestore(&sched_lock, enabled);
+    return t != NULL;
 }
 
 bool sched_kill(uint32_t id)
@@ -913,10 +978,35 @@ bool sched_current_killed(void)
     return self != NULL && self->killed;
 }
 
+bool sched_wait_end(uint32_t id, uint64_t ticks)
+{
+    const uint64_t start = pit_ticks();
+    for (;;) {
+        wait_prepare(&ended_queue);
+        const bool ended = !sched_alive(id);
+        const uint64_t waited = pit_ticks() - start;
+        if (ended || waited >= ticks || sched_exit_requested()) {
+            wait_finish(&ended_queue);
+            return ended;
+        }
+        wait_sleep(ticks == WAIT_FOREVER ? WAIT_FOREVER : ticks - waited);
+    }
+}
+
+void sched_wait_also_ended(void)
+{
+    wait_prepare(&ended_queue);
+}
+
+void sched_wait_also_ended_finish(void)
+{
+    wait_finish(&ended_queue);
+}
+
 void sched_wait(uint32_t id)
 {
-    while (sched_alive(id)) {
-        sched_sleep(1);
+    while (!sched_wait_end(id, WAIT_FOREVER)) {
+        sched_sleep(1); /* asked to end, yet waiting on: poll */
     }
 }
 

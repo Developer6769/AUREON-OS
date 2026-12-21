@@ -20,6 +20,7 @@
 #include "arch/x86_64/spinlock.h"
 #include "drivers/input/i8042.h"
 #include "drivers/timer/pit.h"
+#include "kernel/waitq.h"
 
 #define FIRST_ALWAYS_SET (1u << 3)
 #define X_SIGN           (1u << 4)
@@ -165,6 +166,7 @@ static void mouse_irq_handler(struct interrupt_frame *frame)
         vmmouse_drain();
     }
     spin_unlock_irqs_off(&mouse_lock);
+    wait_wake_all(&input_wait);
 }
 
 bool mouse_init(void)
