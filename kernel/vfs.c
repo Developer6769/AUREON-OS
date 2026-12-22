@@ -723,14 +723,29 @@ enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data,
     if (offset > VFS_WRITE_AT_MAX || size > VFS_WRITE_AT_MAX - offset) {
         return VFS_TOO_BIG;
     }
+    if (memory_ready && !path_within(path, PROCFS_PATH) && !path_within(path, DEVFS_PATH)) {
+        lock();
+        if (on_disk(path) == NULL) {
+            /* A file in memory: written in place, in one turn. */
+            enum ramfs_error e;
+            struct ramfs_node *file = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+            if (file != NULL) {
+                e = ramfs_write_at(&memory_fs, file, (size_t)offset, data, size);
+            }
+            return unlock(from_ramfs(e));
+        }
+        mutex_unlock(&tree_mutex);
+    }
     void *old;
     size_t old_size;
     enum vfs_error error = vfs_read_all(path, &old, &old_size);
     if (error != VFS_OK) {
         return error;
     }
-    /* shortcut: the whole file is read and written again, O(file size) per
-     * write; give the file systems a write at an offset when files grow. */
+    /* shortcut: on the disk and in /proc and /dev the whole file is read
+     * and written again, O(file size) per write, and another write between
+     * the two can be lost; give FAT a write at an offset when disk files
+     * are written so. */
     const size_t end = (size_t)offset + size;
     const size_t new_size = end > old_size ? end : old_size;
     uint8_t *bytes = kzalloc(new_size == 0 ? 1 : new_size); /* a hole reads as zeros */
