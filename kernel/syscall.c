@@ -930,7 +930,8 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_SLEEP: {
         const uint64_t tick_ms = pit_tick_length_ns() / 1000000u;
-        sched_sleep(tick_ms == 0 ? frame->rdi : (frame->rdi + tick_ms - 1) / tick_ms);
+        /* Rounded up, without wrapping for a huge time. */
+        sched_sleep(tick_ms == 0 ? frame->rdi : frame->rdi / tick_ms + (frame->rdi % tick_ms != 0));
         break;
     }
     case SYS_TIME:
