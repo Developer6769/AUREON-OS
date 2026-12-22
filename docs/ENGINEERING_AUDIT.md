@@ -102,22 +102,24 @@ on CPU != 0).
 
 ## Memory management concerns
 
-- Physical memory is a single bitmap with one lock: fine for four CPUs;
-  a per-CPU page cache would be the next step once threads run on APs.
+- Physical memory is a single bitmap with one lock, taken by every CPU;
+  a per-CPU page cache would be the next step if it shows up as
+  contention (not measured).
 - `pmm_alloc_pages(count)` searches for a contiguous run linearly; large
   DMA buffers at run time may fail on a fragmented bitmap. Nothing uses
   large runs after boot today.
 - Kernel stacks have guard pages; AP stacks and IST stacks come from
   `vmm_alloc_pages()` and so have them too.
-- User-page TLB shootdowns are not needed yet (one thread per process,
-  threads on one CPU); they become needed with A3.
+- User-page TLB shootdowns are done: a program's thread can move between
+  CPUs, so unmapping its pages or freeing its space shoots down every CPU
+  that may hold them (the `[sched] user TLB shootdown` self-test).
 
 ## Concurrency concerns
 
 - Lock order is documented (heap → vmm → pmm; process → scheduler) but
   not checked at run time; a lock taken twice on one CPU panics.
-- A3 is the main one: per-CPU `current` and run queues are needed before
-  any thread runs on an AP.
+- A3 (done): per-CPU `current`, run queues and work stealing; threads run
+  on every CPU.
 - A10 (fixed): wait queues; their lock is a leaf, and wakers let go of it
   before `sched_wake()`, which takes the thread table's lock.
 
@@ -129,7 +131,8 @@ FAT reads a cluster at a time; virtio-net polled (A11).
 
 ## Missing abstractions
 
-Driver registry with PCI matching (A4); block device (A5); inode, open
+Driver registry with PCI matching (A4); block device (A5, step 1 done:
+`kernel/block.c`); inode, open
 file and mount objects (A6); wait queue (A10, done); a
 DMA allocation API (needed before an IOMMU, A8); a CSPRNG (A1).
 
