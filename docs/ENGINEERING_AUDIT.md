@@ -271,13 +271,15 @@ items A6, A7, A8, A11 and A12 above.
   256 sectors), not one per sector through the cache; changed cached
   sectors in the run are written first (`test_fat`: request count,
   scattered files, a sector changed in the cache).
-- **e1000 padding:** a frame under 60 bytes was padded with whatever an
-  earlier frame left in the transmit buffer (old payload on the wire,
-  as in CVE-2003-0001); it is now padded with zeros. QEMU's e1000e does
-  not send those bytes either way, so no test in QEMU can see the
-  difference: a packet capture of `make test` with the fix taken out
-  still showed only zeros.
+- **e1000 padding:** a short frame's padding was zeroed twice (a
+  `memset` was added beside the loop that already did it, on a wrong
+  reading of a stale comment); one is left. There was no leak: a packet
+  capture of `make test` showed every padded frame ending in zeros.
 - `SYS_SLEEP` rounded milliseconds up with `ms + tick - 1`, which wrapped
   for a huge time to a sleep of almost nothing.
 - Stale audit notes (single-CPU memory and TLB remarks) brought up to
   date.
+- Pages are zeroed with `memset` (each demand-paged user page, kernel
+  allocations, a new thread's FPU area, `kzalloc`), and the RAM
+  filesystem, FAT and packet code copy through `memcpy`, not their own
+  byte loops.
