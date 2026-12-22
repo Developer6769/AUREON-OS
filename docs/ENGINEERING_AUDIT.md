@@ -260,3 +260,24 @@ the whole file (needs a write at an offset in FAT and ramfs); the
 network stack's short waits halt until the next interrupt rather than
 sleeping on a queue (they already give the CPU to ready threads); the
 items A6, A7, A8, A11 and A12 above.
+
+## Second cleanup pass (no new features)
+
+- **Copies:** `memcpy`, `memset` and `memmove`'s forward copy use
+  `rep movsb` / `rep stosb` in place of byte loops (`test_string`); the
+  AHCI bounce buffer and the NIC drivers' frame copies use them too.
+- **FAT reads:** whole sectors go from the disk straight into the
+  caller's buffer, one request per run of neighbouring clusters (at most
+  256 sectors), not one per sector through the cache; changed cached
+  sectors in the run are written first (`test_fat`: request count,
+  scattered files, a sector changed in the cache).
+- **e1000 padding:** a frame under 60 bytes was padded with whatever an
+  earlier frame left in the transmit buffer (old payload on the wire,
+  as in CVE-2003-0001); it is now padded with zeros. QEMU's e1000e does
+  not send those bytes either way, so no test in QEMU can see the
+  difference: a packet capture of `make test` with the fix taken out
+  still showed only zeros.
+- `SYS_SLEEP` rounded milliseconds up with `ms + tick - 1`, which wrapped
+  for a huge time to a sleep of almost nothing.
+- Stale audit notes (single-CPU memory and TLB remarks) brought up to
+  date.
