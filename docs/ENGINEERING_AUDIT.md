@@ -294,3 +294,10 @@ items A6, A7, A8, A11 and A12 above.
   lost. A file in memory is now written in place in one turn
   (`ramfs_write_at()`, room doubled as for appends; `test_ramfs`). On
   the disk the old way stays (FAT has no write at an offset).
+- **Network waits:** a thread waiting for a reply (ARP, ping, DNS, UDP,
+  TCP) halted its CPU with `sti; hlt` when no other thread was ready at
+  that moment, so a thread made ready just after waited for an
+  interrupt there. It now sleeps on a queue the card's interrupt wakes,
+  for at most one tick; `sched_others_ready()` had no other caller and
+  is gone. Covered by every network step of `make test` and
+  `test-virtio` (virtio-net has no interrupt: the tick wakes it).

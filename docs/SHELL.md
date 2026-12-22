@@ -124,8 +124,10 @@ caused 43367 failures; not blanking leftover characters caused 187620; not
 adding the space after a completion caused 11; not drawing the prompt again
 after a listing caused 55250.
 
-Between keys the CPU sleeps with `sti; hlt`, checking the keyboard queue
-with interrupts disabled first, so no key can be missed.
+Between keys the shell sleeps on the `input_wait` queue
+(`kernel/waitq.h`), listed there before it checks the keyboard, so a key
+that comes between the check and the sleep wakes it; its CPU runs other
+threads meanwhile.
 
 ## Arguments (`lib/args.c`)
 

@@ -121,10 +121,10 @@ the only unmasked PIC lines (masks `0xfffc`):
 ```
 
 Boot then ends in the shell, which reads lines from the keyboard (see
-[SHELL.md](SHELL.md)). Between keys the CPU sleeps: the shell checks the
-queue with interrupts disabled and, if it is empty, runs `sti; hlt`. `STI`
-takes effect only after the next instruction, so a key cannot arrive
-between the check and the `HLT` and sit unnoticed until the next one.
+[SHELL.md](SHELL.md)). Between keys the shell sleeps on the `input_wait`
+queue, which the keyboard's interrupt wakes. It is listed on the queue
+before it checks the keyboard, so a key that arrives between the check
+and the sleep still wakes it.
 
 ## Verification
 
