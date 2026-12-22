@@ -10,6 +10,7 @@
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
+#include "lib/string.h"
 #include "mm/pmm.h"
 #include "mm/va_range.h"
 
@@ -314,9 +315,7 @@ uint64_t vmm_space_map_new(uint64_t root, uint64_t virtual_address, uint64_t fla
     uint64_t *contents = NULL;
     if (page != PMM_NO_PAGE) {
         contents = pmm_physical_to_virtual(page);
-        for (size_t w = 0; w < PAGING_PAGE_SIZE / sizeof(uint64_t); w++) {
-            contents[w] = 0;
-        }
+        memset(contents, 0, PAGING_PAGE_SIZE);
         if (page_table_map(&context, virtual_address, page, flags | PTE_USER) != PAGE_TABLE_OK) {
             pmm_free_page(page);
             contents = NULL;
@@ -447,9 +446,7 @@ uint64_t vmm_map_stack(unsigned int slot, unsigned int pages)
             panic("vmm: no memory for the kernel stack");
         }
         uint64_t *contents = pmm_physical_to_virtual(page);
-        for (size_t i = 0; i < PAGING_PAGE_SIZE / sizeof(uint64_t); i++) {
-            contents[i] = 0;
-        }
+        memset(contents, 0, PAGING_PAGE_SIZE);
         if (vmm_map_page(va, page, PTE_WRITABLE | PTE_NO_EXECUTE) != PAGE_TABLE_OK) {
             panic("vmm: could not map the kernel stack (slot already in use?)");
         }
@@ -497,9 +494,7 @@ static uint64_t alloc_pages(unsigned int pages)
             return 0;
         }
         uint64_t *contents = pmm_physical_to_virtual(page);
-        for (size_t w = 0; w < PAGING_PAGE_SIZE / sizeof(uint64_t); w++) {
-            contents[w] = 0;
-        }
+        memset(contents, 0, PAGING_PAGE_SIZE);
         if (vmm_map_page(address + (uint64_t)i * PAGING_PAGE_SIZE, page,
                          PTE_WRITABLE | PTE_NO_EXECUTE) != PAGE_TABLE_OK) {
             panic("vmm_alloc_pages: a fresh address range was already mapped");

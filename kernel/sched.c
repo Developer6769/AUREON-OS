@@ -15,6 +15,7 @@
 #include "kernel/panic.h"
 #include "kernel/waitq.h"
 #include "lib/format.h"
+#include "lib/string.h"
 #include "mm/kheap.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
@@ -207,9 +208,7 @@ static void idle_loop(void *argument)
  * new program never finds another's values. */
 static void fpu_reset(struct thread *t)
 {
-    for (size_t i = 0; i < sizeof t->fpu.bytes; i++) {
-        t->fpu.bytes[i] = 0;
-    }
+    memset(t->fpu.bytes, 0, sizeof t->fpu.bytes);
     t->fpu.bytes[0] = 0x7f; /* FCW */
     t->fpu.bytes[1] = 0x03;
     t->fpu.bytes[24] = 0x80; /* MXCSR */

@@ -8,6 +8,7 @@
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "lib/format.h"
+#include "lib/string.h"
 #include "mm/heap.h"
 #include "mm/vmm.h"
 
@@ -54,11 +55,9 @@ void *kmalloc(size_t size)
 
 void *kzalloc(size_t size)
 {
-    unsigned char *memory = kmalloc(size);
+    void *memory = kmalloc(size);
     if (memory != NULL) {
-        for (size_t i = 0; i < size; i++) {
-            memory[i] = 0;
-        }
+        memset(memory, 0, size);
     }
     return memory;
 }
