@@ -3,6 +3,8 @@
  */
 #include "lib/ramfs.h"
 
+#include "lib/string.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -32,11 +34,7 @@ static int compare_name(const char *name, const char *component, size_t length)
 
 static void copy_bytes(void *to, const void *from, size_t size)
 {
-    uint8_t *t = to;
-    const uint8_t *f = from;
-    for (size_t i = 0; i < size; i++) {
-        t[i] = f[i];
-    }
+    memcpy(to, from, size);
 }
 
 static struct ramfs_node *new_node(struct ramfs *fs, enum ramfs_type type)
