@@ -220,9 +220,6 @@ void sched_tick(void);
  * if the running one's time is up. */
 void sched_irq_exit(void);
 
-/* Whether a thread other than the running one is ready to run. */
-bool sched_others_ready(void);
-
 /* Context switches since boot. */
 uint64_t sched_switch_count(void);
 

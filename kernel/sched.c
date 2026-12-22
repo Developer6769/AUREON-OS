@@ -1119,19 +1119,6 @@ void sched_irq_exit(void)
     unlock_own();
 }
 
-bool sched_others_ready(void)
-{
-    const bool enabled = cpu_interrupts_save();
-    lock_own();
-    const unsigned int cpu = smp_cpu_index();
-    struct cpu_sched *c = &cpus[cpu];
-    const struct thread *next = pick_next(c, cpu);
-    const bool others = next != c->current && next != &c->idle;
-    unlock_own();
-    cpu_interrupts_restore(enabled);
-    return others;
-}
-
 uint64_t sched_switch_count(void)
 {
     return switches;
