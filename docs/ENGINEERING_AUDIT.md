@@ -283,3 +283,8 @@ items A6, A7, A8, A11 and A12 above.
   allocations, a new thread's FPU area, `kzalloc`), and the RAM
   filesystem, FAT and packet code copy through `memcpy`, not their own
   byte loops.
+- **Desktop:** each frame wrote every pixel to the framebuffer (a few
+  times a second for the clock alone). A third buffer now keeps what the
+  screen shows, and a frame writes only each row's changed span; coming
+  back from a program on the console draws the whole screen (`make
+  test`: the status bar after Calendar; without that, it reads blank).
