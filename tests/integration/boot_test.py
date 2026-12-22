@@ -1235,7 +1235,12 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (("r",), [r"\[net\] DHCP: address 10\.0\.2\.15/24, gateway 10\.0\.2\.2, "
               r"DNS 10\.0\.2\.3, lease [1-9][0-9]* s",
               lit("[desktop] DHCP: address 10.0.2.15 renewed")]),
-    ((DesktopCheck("Network  -  P: ping gateway  R: renew address  Esc: close"), "esc", "esc"),
+    ((DesktopCheck("Network  -  P: ping gateway  R: renew address  Esc: close"), "esc", "tab",
+      "ret"), [lit("[desktop] running cal"), lit("Su Mo Tu We Th Fr Sa")]),
+    (("ret",), [lit("(press any key to go back to the desktop)")]),
+    # Back from the console: the whole desktop is drawn again, not only
+    # what changed since it was last shown.
+    ((DesktopCheck("Calendar - this month  -  Enter: open  Esc: terminal"), "esc"),
      [lit("[desktop] back to the shell")]),
     (keys_for("time primes 1000") + ("ret",), [
         lit(f"{PROMPT}time primes 1000"), lit("168 primes below 1000"), r"time: [0-9]+\.[0-9]{3} s"]),

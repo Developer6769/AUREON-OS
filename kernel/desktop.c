@@ -4,6 +4,8 @@
  * Everything is drawn into a back buffer in RAM (0x00RRGGBB pixels) and
  * copied to the framebuffer, so nothing flickers. The wallpaper is drawn
  * once into a buffer of its own; each frame starts from a copy of it.
+ * A third buffer holds what the screen shows, so that a frame writes to
+ * the framebuffer (slow memory) only the part of each row that changed.
  *
  * Text uses the console's 5x7 font at twice its size in 12x18 cells, the
  * same as the console, so the boot test can read the bars.
@@ -394,6 +396,8 @@ static const struct icon icons[] = {
 
 static uint32_t *back;      /* what is drawn, before it is shown */
 static uint32_t *wallpaper; /* the wallpaper alone */
+static uint32_t *shown_now; /* what the screen shows, but the pointer; NULL: not kept */
+static bool shown_valid;    /* shown_now matches the screen */
 static uint32_t width, height;
 
 static void fill(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color)
@@ -569,11 +573,14 @@ static uint32_t screen_color(uint32_t c)
     return framebuffer_color((uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c);
 }
 
-/* Copy a rectangle of the back buffer to the screen. */
-static void present_rect(int32_t x, int32_t y, int32_t w, int32_t h)
+/* Copy a rectangle of the back buffer to the screen: in each row, from
+ * its first pixel that differs from what is shown to its last, or all of
+ * it if `all` (where the pointer was drawn over what is kept). */
+static void present_rect(int32_t x, int32_t y, int32_t w, int32_t h, bool all)
 {
     const struct framebuffer_info *fb = framebuffer_get();
     const bool native = screen_color(0x123456) == 0x123456u;
+    const bool compare = !all && shown_now != NULL && shown_valid;
     const int32_t x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
     const int32_t x1 = x + w > (int32_t)width ? (int32_t)width : x + w;
     const int32_t y1 = y + h > (int32_t)height ? (int32_t)height : y + h;
@@ -581,8 +588,21 @@ static void present_rect(int32_t x, int32_t y, int32_t w, int32_t h)
         volatile uint32_t *to =
             (volatile uint32_t *)(fb->virtual_address + (uint64_t)py * fb->pitch);
         const uint32_t *from = back + (size_t)py * width;
-        for (int32_t px = x0; px < x1; px++) {
+        uint32_t *seen = shown_now != NULL ? shown_now + (size_t)py * width : NULL;
+        int32_t first = x0, end = x1;
+        if (compare) {
+            while (first < end && from[first] == seen[first]) {
+                first++;
+            }
+            while (end > first && from[end - 1] == seen[end - 1]) {
+                end--;
+            }
+        }
+        for (int32_t px = first; px < end; px++) {
             to[px] = native ? from[px] : screen_color(from[px]);
+        }
+        if (seen != NULL && end > first) {
+            memcpy(seen + first, from + first, (size_t)(end - first) * sizeof *seen);
         }
     }
 }
@@ -612,13 +632,14 @@ static void draw_pointer(void)
 
 static void present(void)
 {
-    present_rect(0, 0, (int32_t)width, (int32_t)height);
+    present_rect(0, 0, (int32_t)width, (int32_t)height, !shown_valid);
+    shown_valid = true;
     draw_pointer();
 }
 
 static void move_pointer(int32_t dx, int32_t dy)
 {
-    present_rect(pointer_x, pointer_y, POINTER_W, POINTER_H); /* what was under it */
+    present_rect(pointer_x, pointer_y, POINTER_W, POINTER_H, true); /* what was under it */
     pointer_x += dx;
     pointer_y += dy;
     pointer_x = pointer_x < 0 ? 0 : (pointer_x >= (int32_t)width ? (int32_t)width - 1 : pointer_x);
@@ -1516,6 +1537,7 @@ static void wait_key_or_click(char *key)
 static void run_command(const char *command, bool wait)
 {
     fb_console_set_hidden(false);
+    shown_valid = false; /* the console draws over the desktop */
     console_clear();
     host->run(command);
     if (wait) {
@@ -1678,6 +1700,9 @@ static bool allocate(void)
     }
     back = pmm_physical_to_virtual(memory);
     wallpaper = pmm_physical_to_virtual(memory + pages * 4096);
+    /* Without room for it, every frame is copied whole. */
+    const uint64_t shown_memory = pmm_alloc_pages(pages);
+    shown_now = shown_memory != 0 ? pmm_physical_to_virtual(shown_memory) : NULL;
     width = fb->width;
     height = fb->height;
     draw_wallpaper();
@@ -1757,6 +1782,7 @@ bool desktop_run(const struct desktop_host *desktop_host)
     }
     host = desktop_host;
     shown = LEAVE;
+    shown_valid = false; /* the console is on the screen */
     select_icon(selected);
     console_write("[desktop] ");
     char count[8];
