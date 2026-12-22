@@ -10,6 +10,8 @@
  */
 #include "lib/fat.h"
 
+#include "lib/string.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -71,11 +73,7 @@ static void fill(void *to, uint8_t value, size_t size)
 
 static void copy(void *to, const void *from, size_t size)
 {
-    uint8_t *t = to;
-    const uint8_t *f = from;
-    for (size_t i = 0; i < size; i++) {
-        t[i] = f[i];
-    }
+    memcpy(to, from, size);
 }
 
 static char upper(char c)

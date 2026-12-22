@@ -3,6 +3,8 @@
  */
 #include "lib/net.h"
 
+#include "lib/string.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -94,9 +96,7 @@ void net_format_mac(const uint8_t mac[6], char out[NET_MAC_TEXT_SIZE])
 
 static void copy(uint8_t *to, const uint8_t *from, size_t n)
 {
-    for (size_t i = 0; i < n; i++) {
-        to[i] = from[i];
-    }
+    memcpy(to, from, n);
 }
 
 /* ---- Ethernet ---------------------------------------------------------- */
