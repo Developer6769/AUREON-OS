@@ -202,9 +202,56 @@ static void test_appends(void)
     ramfs_destroy(&fs);
 }
 
+/* Writes at an offset: over the middle, past the end over zeros, a
+ * file grown a block at a time in few allocations, and the limit. */
+static void test_write_at(void)
+{
+    struct ramfs fs;
+    CHECK_EQ(ramfs_init(&fs, test_alloc, free), RAMFS_OK);
+    struct ramfs_node *file, *dir;
+    CHECK_EQ(ramfs_create(&fs, fs.root, "f", &file), RAMFS_OK);
+    CHECK_EQ(ramfs_write(&fs, file, "abcdef", 6, false), RAMFS_OK);
+    CHECK_EQ(ramfs_write_at(&fs, file, 2, "XY", 2), RAMFS_OK);
+    CHECK_EQ(file->size, 6u);
+    CHECK_EQ(memcmp(file->data, "abXYef", 6), 0);
+    CHECK_EQ(ramfs_write_at(&fs, file, 9, "Z", 1), RAMFS_OK);
+    CHECK_EQ(file->size, 10u);
+    CHECK_EQ(memcmp(file->data, "abXYef\0\0\0Z", 10), 0);
+    CHECK_EQ(fs.data_bytes, 10u);
+    CHECK_EQ(ramfs_write_at(&fs, file, 10, "", 0), RAMFS_OK); /* nothing, at the end */
+    CHECK_EQ(file->size, 10u);
+
+    /* 512 blocks of 512 bytes, each written at the end. */
+    CHECK_EQ(ramfs_write(&fs, file, "", 0, false), RAMFS_OK);
+    alloc_calls = 0;
+    uint8_t block[512];
+    for (size_t i = 0; i < 512; i++) {
+        memset(block, (int)(i & 0xff), sizeof block);
+        CHECK_EQ(ramfs_write_at(&fs, file, i * sizeof block, block, sizeof block), RAMFS_OK);
+    }
+    CHECK_EQ(file->size, 512u * 512u);
+    CHECK_EQ(alloc_calls <= 12, true);
+    int same = 1;
+    for (size_t i = 0; i < 512u * 512u; i++) {
+        same &= file->data[i] == (uint8_t)((i / 512) & 0xff);
+    }
+    CHECK_EQ(same, 1);
+
+    CHECK_EQ(ramfs_write_at(&fs, file, RAMFS_FILE_MAX, "x", 1), RAMFS_TOO_BIG);
+    CHECK_EQ(ramfs_write_at(&fs, file, RAMFS_FILE_MAX - 1, "x", 1), RAMFS_OK);
+    CHECK_EQ(file->size, (size_t)RAMFS_FILE_MAX);
+    CHECK_EQ(file->data[512u * 512u], 0); /* the hole before it */
+    CHECK_EQ(ramfs_mkdir(&fs, fs.root, "d"), RAMFS_OK);
+    enum ramfs_error e;
+    dir = ramfs_lookup(&fs, fs.root, "d", &e);
+    CHECK_EQ(ramfs_write_at(&fs, dir, 0, "x", 1), RAMFS_IS_DIRECTORY);
+    ramfs_destroy(&fs);
+}
+
 int main(void)
 {
     test_appends();
+    test_write_at();
     test_tree();
     test_paths();
     test_out_of_memory();

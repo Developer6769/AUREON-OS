@@ -82,6 +82,11 @@ enum ramfs_error ramfs_create(struct ramfs *fs, struct ramfs_node *from, const c
 enum ramfs_error ramfs_write(struct ramfs *fs, struct ramfs_node *file, const void *data,
                              size_t size, bool append);
 
+/* Write `size` bytes at `offset`, over what is there; a file shorter than
+ * `offset` is first filled with zeros up to it. */
+enum ramfs_error ramfs_write_at(struct ramfs *fs, struct ramfs_node *file, size_t offset,
+                                const void *data, size_t size);
+
 /*
  * Remove a file, or an empty directory. `current` is the caller's current
  * directory: it and the directories above it cannot be removed, nor can

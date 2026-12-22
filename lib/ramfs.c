@@ -315,6 +315,47 @@ enum ramfs_error ramfs_write(struct ramfs *fs, struct ramfs_node *file, const vo
     return RAMFS_OK;
 }
 
+enum ramfs_error ramfs_write_at(struct ramfs *fs, struct ramfs_node *file, size_t offset,
+                                const void *data, size_t size)
+{
+    if (file->type != RAMFS_FILE) {
+        return RAMFS_IS_DIRECTORY;
+    }
+    if (offset > RAMFS_FILE_MAX || size > RAMFS_FILE_MAX - offset) {
+        return RAMFS_TOO_BIG;
+    }
+    const size_t end = offset + size;
+    const size_t total = end > file->size ? end : file->size;
+    if (total > file->capacity) {
+        /* Doubled, as for appends, so growing a file in steps stays O(size). */
+        size_t capacity = total;
+        if (file->size > capacity / 2) {
+            capacity = file->size > RAMFS_FILE_MAX / 2 ? RAMFS_FILE_MAX : 2 * file->size;
+        }
+        uint8_t *bytes = fs->alloc(capacity);
+        if (bytes == NULL) {
+            return RAMFS_NO_MEMORY;
+        }
+        if (file->size > 0) {
+            copy_bytes(bytes, file->data, file->size);
+        }
+        if (file->data != NULL) {
+            fs->free(file->data);
+        }
+        file->data = bytes;
+        file->capacity = capacity;
+    }
+    if (offset > file->size) {
+        memset(file->data + file->size, 0, offset - file->size); /* the hole */
+    }
+    if (size > 0) {
+        copy_bytes(file->data + offset, data, size);
+    }
+    fs->data_bytes = fs->data_bytes - file->size + total;
+    file->size = total;
+    return RAMFS_OK;
+}
+
 enum ramfs_error ramfs_remove(struct ramfs *fs, const struct ramfs_node *from, const char *path,
                               const struct ramfs_node *current)
 {
