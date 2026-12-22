@@ -13,6 +13,7 @@
 #include "arch/x86_64/io.h"
 #include "drivers/pci/pci.h"
 #include "kernel/console.h"
+#include "lib/string.h"
 #include "mm/pmm.h"
 
 #include <stdbool.h>
@@ -253,13 +254,8 @@ bool virtio_net_send(const void *frame, size_t size)
     const unsigned int d = tx_next;
     tx_next = (tx_next + 1) % BUFFERS;
     uint8_t *buffer = tx->buffers[d];
-    for (size_t i = 0; i < HEADER_SIZE; i++) {
-        buffer[i] = 0; /* no checksum offload, no segmentation */
-    }
-    const uint8_t *bytes = frame;
-    for (size_t i = 0; i < size; i++) {
-        buffer[HEADER_SIZE + i] = bytes[i];
-    }
+    memset(buffer, 0, HEADER_SIZE); /* no checksum offload, no segmentation */
+    memcpy(buffer + HEADER_SIZE, frame, size);
     tx->desc[d].length = (uint32_t)(HEADER_SIZE + size);
     const uint16_t index = tx->avail[1];
     tx->avail[2 + index % tx->size] = (uint16_t)d;
@@ -292,10 +288,7 @@ size_t virtio_net_receive(void *buffer)
             id < BUFFERS && length > HEADER_SIZE && length - HEADER_SIZE <= VIRTIO_NET_FRAME_MAX;
         if (good) {
             size = length - HEADER_SIZE;
-            uint8_t *out = buffer;
-            for (size_t i = 0; i < size; i++) {
-                out[i] = rx->buffers[id][HEADER_SIZE + i];
-            }
+            memcpy(buffer, rx->buffers[id] + HEADER_SIZE, size);
         }
         if (id < BUFFERS) { /* the buffer back to the device */
             const uint16_t index = rx->avail[1];

@@ -11,6 +11,7 @@
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
 #include "lib/format.h"
+#include "lib/string.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
 
@@ -339,11 +340,13 @@ bool e1000_send(const void *frame, size_t size)
     if ((d->status & DESC_DD) == 0) {
         return false; /* the card has not sent the frame here yet */
     }
-    const uint8_t *bytes = frame;
-    for (size_t i = 0; i < size; i++) {
-        tx_buffers[tx_next][i] = bytes[i];
+    memcpy(tx_buffers[tx_next], frame, size);
+    if (size < 60) {
+        /* The minimum frame: padded with zeros, not with what an earlier
+         * frame left in the buffer. */
+        memset(tx_buffers[tx_next] + size, 0, 60 - size);
     }
-    d->length = (uint16_t)(size < 60 ? 60 : size); /* the card pads with what is there */
+    d->length = (uint16_t)(size < 60 ? 60 : size);
     for (size_t i = size; i < 60; i++) {
         tx_buffers[tx_next][i] = 0;
     }
@@ -371,10 +374,7 @@ size_t e1000_receive(void *buffer)
         const bool good =
             (d->status & RX_EOP) != 0 && d->errors == 0 && size > 0 && size <= E1000_FRAME_MAX;
         if (good) {
-            uint8_t *out = buffer;
-            for (size_t i = 0; i < size; i++) {
-                out[i] = rx_buffers[rx_next][i];
-            }
+            memcpy(buffer, rx_buffers[rx_next], size);
         }
         d->status = 0;
         const unsigned int done = rx_next;
