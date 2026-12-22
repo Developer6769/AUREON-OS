@@ -4020,6 +4020,90 @@ static void limoncho_text(uint32_t x, uint32_t y, const char *text, uint32_t sca
     }
 }
 
+static bool serial_key(char *key);
+
+/* A key typed now, or within `ticks` (then left for the next call). */
+static bool key_within(uint64_t ticks)
+{
+    wait_prepare(&input_wait);
+    char c;
+    const bool typed = serial_key(&c) || keyboard_read_char(&c);
+    if (!typed) {
+        wait_sleep(ticks);
+    }
+    wait_finish(&input_wait);
+    return typed;
+}
+
+/* The pistol in the picture: its barrel is rows 14 and 15, its muzzle
+ * just right of column 30. */
+#define LIMONCHO_MUZZLE_COLUMN 31
+#define LIMONCHO_BARREL_ROW    14
+#define LIMONCHO_SHOTS         8
+#define LIMONCHO_SHOT_FRAMES   10 /* frames between two shots */
+#define LIMONCHO_FLASH_FRAMES  4
+
+/* Limoncho fires: a flash at the muzzle and BANG! above it, and the
+ * bullets fly to the screen's right edge. The shots fired; fewer if a key
+ * stopped it (*stopped). */
+static uint32_t limoncho_shoots(const struct framebuffer_info *fb, uint32_t left, uint32_t top,
+                                uint32_t pixel, bool *stopped)
+{
+    const uint32_t background = limoncho_color('.');
+    const uint32_t muzzle_x = left + LIMONCHO_MUZZLE_COLUMN * pixel;
+    const uint32_t barrel_y = top + LIMONCHO_BARREL_ROW * pixel;
+    const uint32_t bang_x = left + 25 * pixel, bang_y = top + 9 * pixel + pixel / 2, bang_scale = 3;
+    const uint32_t bang_w = 5 * (FONT_GLYPH_WIDTH + 1) * bang_scale;
+    const uint32_t bang_h = FONT_GLYPH_HEIGHT * bang_scale;
+    const uint32_t bullet_w = 2 * pixel, bullet_h = pixel * 2 / 3;
+    const uint32_t bullet_y = barrel_y + pixel - bullet_h / 2;
+    uint64_t frame_ticks = 30000000u / pit_tick_length_ns(); /* 30 ms */
+    frame_ticks = frame_ticks == 0 ? 1 : frame_ticks;
+
+    uint32_t bullets[LIMONCHO_SHOTS] = {0}; /* their left edges; 0: gone */
+    uint32_t fired = 0, flash = 0;
+    *stopped = false;
+    for (uint32_t frame = 0;; frame++) {
+        bool flying = false;
+        for (uint32_t i = 0; i < fired; i++) {
+            if (bullets[i] == 0) {
+                continue;
+            }
+            framebuffer_fill_rect(bullets[i], bullet_y, bullet_w, bullet_h, background);
+            bullets[i] += 2 * pixel;
+            if (bullets[i] + bullet_w > fb->width) {
+                bullets[i] = 0;
+                continue;
+            }
+            framebuffer_fill_rect(bullets[i], bullet_y, bullet_w, bullet_h,
+                                  framebuffer_color(0xff, 0xe0, 0x70));
+            flying = true;
+        }
+        if (fired < LIMONCHO_SHOTS && frame % LIMONCHO_SHOT_FRAMES == 0) {
+            /* An orange star around a yellow core, two pixels square. */
+            const uint32_t orange = framebuffer_color(0xff, 0x8c, 0x1a);
+            framebuffer_fill_rect(muzzle_x, barrel_y - pixel, 2 * pixel, 4 * pixel, orange);
+            framebuffer_fill_rect(muzzle_x + 2 * pixel, barrel_y, pixel, 2 * pixel, orange);
+            framebuffer_fill_rect(muzzle_x, barrel_y, 2 * pixel, 2 * pixel,
+                                  framebuffer_color(0xff, 0xf4, 0xa0));
+            limoncho_text(bang_x, bang_y, "BANG!", bang_scale, framebuffer_color(0xe7, 0x4c, 0x3c));
+            bullets[fired++] = muzzle_x + 3 * pixel;
+            flash = LIMONCHO_FLASH_FRAMES;
+            flying = true;
+        } else if (flash > 0 && --flash == 0) {
+            framebuffer_fill_rect(muzzle_x, barrel_y - pixel, 3 * pixel, 4 * pixel, background);
+            framebuffer_fill_rect(bang_x, bang_y, bang_w, bang_h, background);
+        }
+        if (fired == LIMONCHO_SHOTS && !flying && flash == 0) {
+            return fired;
+        }
+        if (key_within(frame_ticks)) {
+            *stopped = true;
+            return fired;
+        }
+    }
+}
+
 static void show_limoncho(void)
 {
     const struct framebuffer_info *fb = framebuffer_get();
@@ -4041,11 +4125,19 @@ static void show_limoncho(void)
     const char *name = "LIMONCHO";
     const uint32_t name_x = (fb->width - 8 * (FONT_GLYPH_WIDTH + 1) * 6) / 2;
     limoncho_text(name_x, top + 32 * pixel - 40, name, 6, framebuffer_color(0xf5, 0xd3, 0x3a));
-    const char *hint = "press any key";
-    limoncho_text((fb->width - 13 * (FONT_GLYPH_WIDTH + 1) * 2) / 2, top + 32 * pixel + 40, hint, 2,
-                  framebuffer_color(0x80, 0x88, 0x98));
-    (void)wait_for_char();
+    bool stopped;
+    const uint32_t shots = limoncho_shoots(fb, left, top, pixel, &stopped);
+    if (!stopped) {
+        const char *hint = "press any key";
+        limoncho_text((fb->width - 13 * (FONT_GLYPH_WIDTH + 1) * 2) / 2, top + 32 * pixel + 40,
+                      hint, 2, framebuffer_color(0x80, 0x88, 0x98));
+        (void)wait_for_char(); /* a key that stopped it was taken already */
+    }
     fb_console_set_hidden(false);
+    console_write("limoncho: ");
+    write_dec(shots);
+    console_write(shots == 1 ? " shot" : " shots");
+    console_write(stopped ? ", stopped by a key\n" : " fired\n");
 }
 
 /* Lines that run something not in help, or false. */
