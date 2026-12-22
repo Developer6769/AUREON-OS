@@ -347,9 +347,6 @@ bool e1000_send(const void *frame, size_t size)
         memset(tx_buffers[tx_next] + size, 0, 60 - size);
     }
     d->length = (uint16_t)(size < 60 ? 60 : size);
-    for (size_t i = size; i < 60; i++) {
-        tx_buffers[tx_next][i] = 0;
-    }
     d->command = TX_CMD_EOP | TX_CMD_IFCS | TX_CMD_RS;
     d->status = 0;
     tx_next = (tx_next + 1) % DESC_COUNT;
