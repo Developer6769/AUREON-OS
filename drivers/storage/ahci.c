@@ -20,6 +20,7 @@
 #include "kernel/sched.h"
 #include "lib/format.h"
 #include "lib/spinlock.h"
+#include "lib/string.h"
 #include "mm/pmm.h"
 #include "mm/vmm.h"
 
@@ -393,15 +394,11 @@ static bool transfer(uint64_t lba, uint32_t count, uint8_t *buffer, bool write)
         const uint32_t n = count < SECTORS_PER_BOUNCE ? count : SECTORS_PER_BOUNCE;
         const uint32_t bytes = n * AHCI_SECTOR_SIZE;
         if (write) {
-            for (uint32_t i = 0; i < bytes; i++) {
-                bounce[i] = buffer[i];
-            }
+            memcpy(bounce, buffer, bytes);
         }
         ok = run_command(write ? ATA_WRITE_DMA_EXT : ATA_READ_DMA_EXT, lba, n, bytes, write);
         if (ok && !write) {
-            for (uint32_t i = 0; i < bytes; i++) {
-                buffer[i] = bounce[i];
-            }
+            memcpy(buffer, bounce, bytes);
         }
         lba += n;
         count -= n;
