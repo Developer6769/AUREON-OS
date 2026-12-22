@@ -13,6 +13,7 @@
 #include "kernel/net_internal.h"
 #include "kernel/random.h"
 #include "kernel/sched.h"
+#include "kernel/waitq.h"
 #include "lib/dhcp.h"
 #include "lib/dns.h"
 #include "lib/format.h"
@@ -83,13 +84,17 @@ static void unlock(void)
 }
 
 /* Let other threads run (or the timer tick) before polling again. */
+/* Threads waiting for a frame: the card's interrupt wakes them. */
+static struct wait_queue frame_wait = WAIT_QUEUE_INIT("net: frame_wait lock taken twice");
+
+/* Until a frame may have come: the card's interrupt, or the next tick
+ * (a card without interrupts, or one that came before the wait began).
+ * The CPU runs other threads meanwhile. */
 static void pause_briefly(void)
 {
-    if (sched_others_ready()) {
-        sched_yield();
-    } else {
-        __asm__ volatile("sti; hlt" ::: "memory");
-    }
+    wait_prepare(&frame_wait);
+    wait_sleep(1);
+    wait_finish(&frame_wait);
 }
 
 static uint64_t now_ms(void)
@@ -443,6 +448,7 @@ static void nic_interrupt(struct interrupt_frame *frame)
     if (receiver_id != 0) {
         sched_wake(receiver_id);
     }
+    wait_wake_all(&frame_wait);
 }
 
 static void receiver(void *argument)
