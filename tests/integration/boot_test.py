@@ -1351,6 +1351,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("worm") + ("ret", "q"), [lit(f"{PROMPT}worm"), lit("worm: quit, score 0")]),
     (keys_for("top") + ("ret", "q"), [lit(f"{PROMPT}top"), lit("top: quit")]),
     (keys_for("starfall") + ("ret", "q"), [lit(f"{PROMPT}starfall"), lit("starfall: quit, score 0")]),
+    # limoncho (not in help): a picture, and he fires his pistol; a key
+    # stops it, then the console is back.
+    (keys_for("limoncho") + ("ret",), [lit(f"{PROMPT}limoncho")]),
+    (("spc",), [r"limoncho: [1-8] shots?(, stopped by a key| fired)"]),
     (keys_for("life gun") + ("ret", "q"), [lit(f"{PROMPT}life gun"), r"life: [0-9]+ generations?"]),
     (keys_for(f"wget {HTTP_URL}/missing") + ("ret",), [
         lit(f"{PROMPT}wget {HTTP_URL}/missing"),
