@@ -288,3 +288,9 @@ items A6, A7, A8, A11 and A12 above.
   screen shows, and a frame writes only each row's changed span; coming
   back from a program on the console draws the whole screen (`make
   test`: the status bar after Calendar; without that, it reads blank).
+- **Writes at an offset to files in memory** (`write_at`): the whole file
+  was read and written again, O(file size) per write, in two turns of
+  the file system's lock, so a write by another CPU between them was
+  lost. A file in memory is now written in place in one turn
+  (`ramfs_write_at()`, room doubled as for appends; `test_ramfs`). On
+  the disk the old way stays (FAT has no write at an offset).
