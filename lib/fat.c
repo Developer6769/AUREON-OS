@@ -124,6 +124,30 @@ static enum fat_result flush(struct fat_fs *fs)
     }
 }
 
+/* Sectors one fat_read() request takes from the disk at most: well
+ * under any device's limit (the block layer's is 65535). */
+#define READ_RUN_MAX 256u
+
+/* `count` whole sectors from `lba` straight into `out`, past the cache.
+ * Changed cached sectors among them are written first, so the disk has
+ * them; the cache's copies stay valid. */
+static enum fat_result read_direct(struct fat_fs *fs, uint64_t lba, uint32_t count, uint8_t *out)
+{
+    if (lba >= fs->device.sectors || count > fs->device.sectors - lba) {
+        return FAT_IO_ERROR;
+    }
+    for (int i = 0; i < FAT_CACHE_SECTORS; i++) {
+        struct fat_cached_sector *s = &fs->cached[i];
+        if (s->valid && s->lba >= lba && s->lba - lba < count) {
+            const enum fat_result r = write_back(fs, s);
+            if (r != FAT_OK) {
+                return r;
+            }
+        }
+    }
+    return fs->device.read(fs->device.context, lba, count, out) ? FAT_OK : FAT_IO_ERROR;
+}
+
 /* Make sector `lba` the current one, reading it unless `fresh` (the
  * caller fills all of it). */
 static enum fat_result get_sector(struct fat_fs *fs, uint64_t lba, bool fresh)
@@ -1337,16 +1361,43 @@ enum fat_result fat_read(struct fat_fs *fs, const char *path, uint32_t offset, v
         }
         const uint32_t in_cluster = position % cluster_bytes;
         const uint64_t lba = cluster_lba(fs, cluster) + in_cluster / FAT_SECTOR_SIZE;
-        r = load(fs, lba);
-        if (r != FAT_OK) {
-            return r;
-        }
         const uint32_t in_sector = in_cluster % FAT_SECTOR_SIZE;
-        uint32_t n = FAT_SECTOR_SIZE - in_sector;
-        if (n > size - *done) {
-            n = size - *done;
+        const uint32_t wanted = (size - *done) / FAT_SECTOR_SIZE; /* whole sectors */
+        uint32_t n;
+        if (in_sector == 0 && wanted > 0) {
+            /* Whole sectors in one request: the rest of this cluster and
+             * of the clusters right after it on the disk. */
+            const uint32_t cap = wanted < READ_RUN_MAX ? wanted : READ_RUN_MAX;
+            uint32_t count = (cluster_bytes - in_cluster) / FAT_SECTOR_SIZE;
+            for (uint32_t last = cluster, next; count < cap; last = next) {
+                r = next_cluster(fs, last, &next);
+                if (r != FAT_OK) {
+                    return r;
+                }
+                if (next != last + 1) {
+                    break;
+                }
+                count += fs->sectors_per_cluster;
+            }
+            count = count < cap ? count : cap;
+            r = read_direct(fs, lba, count, out + *done);
+            if (r != FAT_OK) {
+                return r;
+            }
+            /* The cluster that holds the last sector read. */
+            cluster += (in_cluster / FAT_SECTOR_SIZE + count - 1) / fs->sectors_per_cluster;
+            n = count * FAT_SECTOR_SIZE;
+        } else {
+            r = load(fs, lba);
+            if (r != FAT_OK) {
+                return r;
+            }
+            n = FAT_SECTOR_SIZE - in_sector;
+            if (n > size - *done) {
+                n = size - *done;
+            }
+            copy(out + *done, fs->cache + in_sector, n);
         }
-        copy(out + *done, fs->cache + in_sector, n);
         *done += n;
         position += n;
         if (position % cluster_bytes == 0 && *done < size) {

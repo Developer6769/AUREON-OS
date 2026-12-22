@@ -24,7 +24,7 @@ static bool fail_writes;
  * (negative: no limit), a count of writes, and an undo log of the sectors
  * overwritten, so each trial can put the image back cheaply. */
 static long writes_left = -1;
-static size_t writes_done;
+static size_t writes_done, reads_done;
 struct undo {
     uint64_t lba;
     uint8_t data[FAT_SECTOR_SIZE];
@@ -38,6 +38,7 @@ static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
     if (lba + count > disk_sectors) {
         return false;
     }
+    reads_done++;
     memcpy(buffer, disk + lba * FAT_SECTOR_SIZE, (size_t)count * FAT_SECTOR_SIZE);
     return true;
 }
@@ -133,6 +134,81 @@ static void fill_pattern(uint8_t *buffer, size_t size, unsigned int seed)
 {
     for (size_t i = 0; i < size; i++) {
         buffer[i] = (uint8_t)(i * 7 + seed + i / 251);
+    }
+}
+
+/* Every offset and length class against the data written: whole sectors
+ * come straight from the disk, over neighbouring clusters, partial ones
+ * through the cache. */
+static void check_reads(struct fat_fs *fs, const char *path, const uint8_t *data, uint32_t size)
+{
+    static uint8_t got[70000];
+    static const uint32_t offsets[] = {0, 1, 511, 512, 513, 1024, 4095, 4096, 30000};
+    static const uint32_t lengths[] = {1, 511, 512, 513, 1536, 4096, 9000, 70000};
+    size_t bad = 0;
+    for (size_t i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
+        for (size_t j = 0; j < sizeof lengths / sizeof lengths[0]; j++) {
+            const uint32_t at = offsets[i], want = lengths[j];
+            const uint32_t expect = at >= size ? 0 : want < size - at ? want : size - at;
+            uint32_t done = 0;
+            memset(got, 0, sizeof got);
+            bad += fat_read(fs, path, at, got, want, &done) != FAT_OK || done != expect ||
+                   memcmp(got, data + (at < size ? at : 0), expect) != 0;
+        }
+    }
+    CHECK_EQ(bad, 0);
+}
+
+/* Reads of a contiguous file take few requests; a file whose clusters are
+ * scattered, and one with a change still in the cache, read right. */
+static void test_read_runs(void)
+{
+    struct fat_fs fs;
+    struct fat_device d = device();
+    CHECK_EQ(fat_format(&d, NULL), FAT_OK);
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    static uint8_t data[64000], other[64000];
+    fill_pattern(data, sizeof data, 5);
+    fill_pattern(other, sizeof other, 6);
+
+    CHECK_EQ(fat_write(&fs, "contiguous", data, sizeof data, false), FAT_OK);
+    reads_done = 0;
+    uint32_t done = 0;
+    static uint8_t got[64000];
+    CHECK_EQ(fat_read(&fs, "contiguous", 0, got, sizeof got, &done), FAT_OK);
+    CHECK_EQ(done, sizeof data);
+    CHECK_EQ(memcmp(got, data, sizeof data), 0);
+    CHECK_EQ(reads_done < 10, true); /* 125 sectors: one request, and the FAT */
+    check_reads(&fs, "contiguous", data, sizeof data);
+
+    /* Two files grown in turns: their clusters alternate. */
+    for (uint32_t at = 0; at < sizeof data; at += 1000) {
+        CHECK_EQ(fat_write(&fs, "a", data + at, 1000, at > 0), FAT_OK);
+        CHECK_EQ(fat_write(&fs, "b", other + at, 1000, at > 0), FAT_OK);
+    }
+    check_reads(&fs, "a", data, sizeof data);
+    check_reads(&fs, "b", other, sizeof other);
+
+    /* A sector changed in the cache, not yet on the disk: a partial read
+     * caches the file's first sector, which is then changed there. A
+     * whole-sector read past the cache must see the change. */
+    uint8_t byte;
+    CHECK_EQ(fat_read(&fs, "contiguous", 1, &byte, 1, &done), FAT_OK);
+    struct fat_cached_sector *cached = NULL;
+    for (int i = 0; i < FAT_CACHE_SECTORS; i++) {
+        if (fs.cached[i].valid && fs.cached[i].data[1] == data[1] &&
+            memcmp(fs.cached[i].data, data, FAT_SECTOR_SIZE) == 0) {
+            cached = &fs.cached[i];
+        }
+    }
+    CHECK_EQ(cached != NULL, true);
+    if (cached != NULL) {
+        cached->data[1] = (uint8_t)~data[1];
+        cached->dirty = true;
+        CHECK_EQ(fat_read(&fs, "contiguous", 0, got, 1024, &done), FAT_OK);
+        CHECK_EQ(got[1], (uint8_t)~data[1]);
+        CHECK_EQ(cached->dirty, false);
+        CHECK_EQ(disk[cached->lba * FAT_SECTOR_SIZE + 1], (uint8_t)~data[1]);
     }
 }
 
@@ -829,6 +905,7 @@ int main(void)
     } else {
         test_format_and_files();
         test_full_and_errors();
+        test_read_runs();
         test_small_fat(12);
         test_small_fat(16);
         test_check();
