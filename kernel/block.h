@@ -33,6 +33,7 @@ struct block_device {
     void *context; /* the driver's, passed back to read and write */
     bool (*read)(void *context, uint64_t lba, uint32_t count, void *buffer);
     bool (*write)(void *context, uint64_t lba, uint32_t count, const void *buffer);
+    bool (*flush)(void *context); /* NULL: the device has no cache of its own */
 };
 
 /* Add a copy of `device`; it gets its name's place in the order of
@@ -55,6 +56,10 @@ const struct block_device *block_find(const char *name);
 bool block_read(const struct block_device *device, uint64_t lba, uint32_t count, void *buffer);
 bool block_write(const struct block_device *device, uint64_t lba, uint32_t count,
                  const void *buffer);
+
+/* Every write that returned true onto the medium, past the disk's cache.
+ * False if the disk could not. */
+bool block_flush(const struct block_device *device);
 
 /* For the unit tests: forget every device. */
 void block_reset(void);

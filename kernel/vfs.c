@@ -218,13 +218,18 @@ static bool disk_write(void *context, uint64_t lba, uint32_t count, const void *
     return block_write(context, lba, count, buffer);
 }
 
+static bool disk_flush(void *context)
+{
+    return block_flush(context);
+}
+
 static bool disk_device(struct fat_device *device)
 {
     struct block_device *disk = (struct block_device *)(uintptr_t)block_at(0);
     if (disk == NULL) {
         return false;
     }
-    *device = (struct fat_device){disk, disk_read, disk_write, disk->sectors};
+    *device = (struct fat_device){disk, disk_read, disk_write, disk->sectors, disk_flush};
     return true;
 }
 

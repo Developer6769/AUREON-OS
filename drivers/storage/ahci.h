@@ -37,4 +37,7 @@ void ahci_use_interrupts(void);
 /* Interrupts the controller has raised since ahci_use_interrupts(). */
 uint64_t ahci_interrupt_count(void);
 
+/* Commands that failed or timed out; each is tried once more. */
+uint64_t ahci_error_count(void);
+
 #endif /* AUREON_DRIVERS_STORAGE_AHCI_H */

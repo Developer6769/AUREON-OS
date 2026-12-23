@@ -126,7 +126,10 @@ So after a crash no entry points at freed or unwritten clusters, no two
 files share a cluster, and a file holds either its old content or its new.
 The worst left behind is clusters that nothing uses ("lost"), and a file
 whose chain is longer than its size; `checkfs -f` frees the lost clusters.
-This assumes a single sector write is atomic, as it is on disks.
+This assumes a single sector write is atomic, as it is on disks. Disks keep
+finished writes in a cache of their own and may put them on the medium in
+any order, so at each step above the disk is told to flush that cache
+(ATA FLUSH CACHE EXT, NVMe Flush) before the next is written.
 
 On FAT16 and FAT32, a change also turns off the volume's "cleanly
 unmounted" bit (in entry 1 of the FAT) before it starts, and turns it back
@@ -137,7 +140,8 @@ until `checkfs -f` has repaired it. FAT12 has no such bit.
 `tests/unit/test_fat.c` checks this by cutting each kind of change (append,
 replace, replace below its directory, create, make a directory, remove,
 grow a directory) after every possible number of writes, on FAT32, FAT16
-and FAT12 images, and checking the volume after each cut.
+and FAT12 images, and checking the volume after each cut; and again with an
+arbitrary part of what the disk had not flushed lost as well.
 
 ## Network
 

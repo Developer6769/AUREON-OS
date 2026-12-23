@@ -79,6 +79,11 @@ bool block_write(const struct block_device *device, uint64_t lba, uint32_t count
     return in_range(device, lba, count) && device->write(device->context, lba, count, buffer);
 }
 
+bool block_flush(const struct block_device *device)
+{
+    return device != NULL && (device->flush == NULL || device->flush(device->context));
+}
+
 void block_reset(void)
 {
     device_count = 0;

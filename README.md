@@ -32,7 +32,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
 | **Programs** | 30 ELF programs in ring 3, each in its own address space, on 39 system calls: pipes, `spawn`, `mmap` with demand paging, TCP sockets |
-| **Storage** | AHCI SATA driver; FAT12/16/32 with long names, written in crash-safe order; ext2, read-only; `/proc` and `/dev`; installs itself to disk |
+| **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, read-only; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
 | **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calendar, themes, clock and weather |
 | **Shell** | 81 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
@@ -131,6 +131,8 @@ make test-fallback # boot on the PICs and the PIT, the fallbacks of the APICs
 make test-smp      # boot on four CPUs: stress, TLB shootdown, threads and programs on all
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 make test-virtio  # the network on a virtio-net card
+make test-nvme    # the disk on an NVMe controller
+make test-diskerror # a disk that fails a read, a write and a flush
 make test-install # install on a blank disk, then boot that disk alone
 make tools    # build/tools/mkfs-aureon and fsck-aureon, for disk images on the PC
 ```
@@ -150,8 +152,8 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `drivers/timer/` | 8254 PIT driver |
 | `drivers/input/` | i8042 PS/2 controller, keyboard driver, scancode decoder |
-| `drivers/pci/` | PCI bus scan through the configuration ports, class names, MSI |
-| `drivers/net/`, `drivers/storage/`, `drivers/rtc/` | e1000/e1000e and virtio-net, AHCI (SATA), the CMOS clock |
+| `drivers/pci/` | PCI bus scan through the configuration ports, class names, MSI, MSI-X |
+| `drivers/net/`, `drivers/storage/`, `drivers/rtc/` | e1000/e1000e and virtio-net, AHCI (SATA) and NVMe, the CMOS clock |
 | `drivers/video/` | Framebuffer, bitmap font, text grid and the text console on screen |
 | `lib/` | Code with no hardware dependencies, unit-tested on the host: string and number helpers, line editor, ELF checker, FAT and ext2, RAM filesystem, packet and protocol parsers, AML interpreter, SHA-256, ChaCha20, spinlocks |
 | `user/` | The programs that run in ring 3 (`init`, `sh`, utilities, tests, games) and `aureon.h`, their system-call library |
@@ -169,13 +171,13 @@ image the way `checkfs` does, both with the OS's own FAT code.
   except the breakpoint is reported and the kernel panics.
 - Hardware interrupts reach the CPU through the I/O APIC (the legacy PICs
   only as a fallback), and the tick comes from the LAPIC timer. The e1000e
-  network card and the AHCI disk controller signal with MSI; other network
-  cards (virtio-net: MSI-X only) are polled every 10 ms. The keyboard is
+  network card and the AHCI disk controller signal with MSI, virtio-net with
+  MSI-X; NVMe commands are polled. The keyboard is
   PS/2 only, US layout.
 - The other CPUs start (up to 16, through Limine) and run threads and
   programs, each on its own LAPIC timer tick and run queue, with work
   stealing (tested on 2, 4, 8 and 16 CPUs in QEMU only); the kernel shell
-  and desktop stay on CPU 0, which takes every device interrupt. At most 16
+  and desktop stay on CPU 0, which takes every device interrupt. At most 64
   threads. Waiting (for a program, a pipe, a key) sleeps on wait queues
   until woken, without polling.
 - The shell, the desktop and the network services run in the kernel; only
@@ -232,7 +234,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | 0.10 | Init, shell, utilities | **Done** in user space (`/sbin/init`, `/bin/sh`, `ls cat cp mv rm mkdir grep wc echo env ps top fetch`); the kernel shell still boots first |
 | 0.11 | Networking, hardening | Networking **done** (e1000, virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening **in progress** (SMEP, SMAP, W^X programs, checked user copies, crash-ordered FAT writes done; see [docs/ROADMAP.md](docs/ROADMAP.md)) |
 | 0.12 | SMP | **Experimental**: threads and programs on every CPU (four and eight in QEMU, `make test-smp`, `make test-smp8`); a run queue per CPU with work stealing; device interrupts on CPU 0 |
-| 0.13 | Storage and memory | ext2 read-only **done**; `mmap` with demand paging **done**; ext2 writes, block layer, NVMe planned |
+| 0.13 | Storage and memory | ext2 read-only **done**; `mmap` with demand paging **done**; block layer and NVMe **done**; ext2 writes planned |
 | 1.0 | Experimental release | Planned |
 
 ## License
