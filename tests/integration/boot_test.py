@@ -672,7 +672,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}pci"),
         lit("00:00.0 8086:29c0 host bridge"),
         lit("00:01.0 1234:1111 VGA controller"),
-        lit("00:02.0 8086:10d3 Ethernet controller"),
+        lit("00:02.0 8086:10d3 Ethernet controller (e1000)"),
         lit("00:1f.0 8086:2918 ISA bridge"),
         lit("00:1f.2 8086:2922 SATA controller (ahci)"),
         lit("00:1f.3 8086:2930 SMBus controller"),
