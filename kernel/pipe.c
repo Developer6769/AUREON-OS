@@ -163,8 +163,8 @@ static void test_writer(void *argument)
             panic("pipe self-test: a write was cut short");
         }
     }
+    writer_done = 1; /* first: the reader may see the end at once */
     pipe_release(test_pipe, true);
-    writer_done = 1;
 }
 
 void pipe_self_test(void)
