@@ -1,7 +1,7 @@
 # AUREON OS
 
 [![CI](https://github.com/Developer6769/AUREON-OS/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer6769/AUREON-OS/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: all rights reserved](https://img.shields.io/badge/license-all%20rights%20reserved-red.svg)](LICENSE)
 
 A 64-bit operating system for x86_64, written from scratch in C17 and
 assembly: its own kernel, drivers, filesystems, TCP/IP stack, shell, games and
@@ -237,7 +237,10 @@ image the way `checkfs` does, both with the OS's own FAT code.
 
 ## License
 
-AUREON OS is released under the [MIT License](LICENSE).
+Copyright (c) 2026 Angel Angelov. All rights reserved. You may read the code
+here, but using, copying, changing or sharing it needs written permission: see
+[LICENSE](LICENSE), and open an issue to ask. Versions published earlier under
+the MIT License stay under it.
 
 Third-party components fetched at build time keep their own licenses:
 Limine (BSD-2-Clause) and limine-protocol (0BSD). They are not part of this

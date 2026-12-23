@@ -1,16 +1,33 @@
-MIT License
+AUREON OS License - All Rights Reserved
 
-Copyright (c) 2026 Angel Angelov
+Copyright (c) 2026 Angel Angelov. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This repository is public so that its source code can be read. It is not
+open source.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. You may view the source code, documentation and images in this repository
+   ("the Software") on GitHub, for your own reading. GitHub's Terms of
+   Service separately allow its users to view and fork public repositories
+   within GitHub; this license grants nothing beyond that.
+
+2. Without the copyright holder's prior written permission you may not:
+   - use or run the Software, or any part of it, for any purpose;
+   - copy, modify, merge, translate or make derivative works of it;
+   - publish, distribute, sublicense, rent or sell it, in source or binary
+     form, changed or unchanged;
+   - remove or change this notice or any copyright notice.
+
+3. To ask for permission, open an issue in this repository. Permission is
+   given only in writing by the copyright holder, and covers only what that
+   writing says.
+
+4. Third-party components are not covered by this license. Each stays under
+   its own license, including the Limine bootloader (BSD-2-Clause) and the
+   Limine boot protocol header (0BSD).
+
+5. Versions of the Software published earlier under the MIT License remain
+   available under that license to those who received them under it. This
+   license applies to this version and every later one.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
