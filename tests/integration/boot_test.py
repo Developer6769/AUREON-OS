@@ -1171,6 +1171,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("fputest") + ("ret",), [
         lit(f"{PROMPT}fputest"),
         lit("fputest: SSE and x87 registers kept across 2000 switches, two programs")]),
+    # System calls with random arguments (always the same ones here).
+    (keys_for("fuzz 1") + ("ret",), [
+        lit(f"{PROMPT}fuzz 1"), lit("fuzz: seed 1"),
+        lit("fuzz: 32000 random system calls, and the kernel goes on")]),
     # Pipe hand-offs and wait, timed (docs/SCHEDULER_BENCHMARKS.md).
     (keys_for("waitbench") + ("ret",), [
         lit(f"{PROMPT}waitbench"),

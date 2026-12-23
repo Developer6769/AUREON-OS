@@ -25,6 +25,7 @@ PROGRAM spin
 PROGRAM churn
 PROGRAM spawn
 PROGRAM sandbox
+PROGRAM fuzz
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy
