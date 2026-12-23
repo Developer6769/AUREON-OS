@@ -73,8 +73,10 @@ Each program runs in ring 3, in its own address space, with one thread:
   number of pages (16 bits) below `0x7ffffffff000`, and its `mmap`
   regions start a random number of pages (24 bits) above
   `0x100000000000`, from `kernel/random.c`. `memtest aslr` checks that
-  two runs differ. The code and data are not moved: programs are linked
-  at a fixed address (not position-independent).
+  two runs differ in all three. Programs are static PIEs: the kernel loads
+  them at a random page (28 bits) above `0x200000000000`, and `crt0.c`
+  relocates the pointers in their data. An executable linked at a fixed
+  address (`ET_EXEC`) still runs, where it asks to.
 - **Memory from `mmap`:** zeroed, writable and non-executable; at most
   32 MiB present per program, so one program cannot take all memory.
 - **Giving up rights** (`SYS_RESTRICT`): a program can drop, for itself or
@@ -206,9 +208,8 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
   can be read can be run.
 - **FAT keeps no owners,** so a user cannot share a file on the disk or
   change who may read it.
-- **Partial address randomization:** programs' stacks and `mmap`
-  regions are randomized, but the kernel and programs' code and data load
-  at fixed addresses.
+- **Partial address randomization:** everything of a program is
+  randomized, but the kernel loads at a fixed address.
 - **No encryption:** no TLS; HTTP, DNS and DHCP are in clear text and DHCP
   and ARP answers can be forged by a host on the same network.
 - **Randomness without RDRAND** is not cryptographic.

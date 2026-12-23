@@ -57,7 +57,9 @@ static void copy(uint8_t *to, const uint8_t *from, size_t size)
 }
 
 /* Map and fill one segment's pages. */
-static bool load_segment(uint64_t space, const uint8_t *file, const struct elf_segment *segment)
+/* `base` is added to the address in the file. */
+static bool load_segment(uint64_t space, const uint8_t *file, const struct elf_segment *segment,
+                         uint64_t base)
 {
     uint64_t flags = 0;
     if ((segment->flags & ELF_PF_W) != 0) {
@@ -66,20 +68,20 @@ static bool load_segment(uint64_t space, const uint8_t *file, const struct elf_s
     if ((segment->flags & ELF_PF_X) == 0) {
         flags |= PTE_NO_EXECUTE;
     }
-    const uint64_t first = segment->address & ~(uint64_t)(PAGING_PAGE_SIZE - 1);
-    const uint64_t end = segment->address + segment->memory_size;
-    const uint64_t file_end = segment->address + segment->file_size;
+    const uint64_t address = base + segment->address;
+    const uint64_t first = address & ~(uint64_t)(PAGING_PAGE_SIZE - 1);
+    const uint64_t end = address + segment->memory_size;
+    const uint64_t file_end = address + segment->file_size;
     for (uint64_t page = first; page < end; page += PAGING_PAGE_SIZE) {
         uint8_t *memory = (uint8_t *)(uintptr_t)vmm_space_map_new(space, page, flags);
         if (memory == NULL) {
             return false;
         }
         /* The part of the file's bytes that falls in this page. */
-        const uint64_t from = page > segment->address ? page : segment->address;
+        const uint64_t from = page > address ? page : address;
         const uint64_t to = page + PAGING_PAGE_SIZE < file_end ? page + PAGING_PAGE_SIZE : file_end;
         if (from < to) {
-            copy(memory + (from - page), file + segment->file_offset + (from - segment->address),
-                 to - from);
+            copy(memory + (from - page), file + segment->file_offset + (from - address), to - from);
         }
     }
     return true;
@@ -366,11 +368,12 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
     }
     struct start *start = kmalloc(sizeof *start);
     bool ok = start != NULL;
+    const uint64_t base = image.movable ? PROCESS_IMAGE_BASE + random_page_offset(28) : 0;
     for (size_t i = 0; ok && i < image.segment_count; i++) {
-        ok = load_segment(space, data, &image.segments[i]);
+        ok = load_segment(space, data, &image.segments[i], base);
     }
     if (ok) {
-        start->entry = image.entry;
+        start->entry = base + image.entry;
         start->argc = argc;
         start->stack = build_stack(space, PROCESS_STACK_TOP - random_page_offset(16), argc, argv,
                                    envc, envp, &start->argv);

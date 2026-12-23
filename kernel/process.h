@@ -2,13 +2,12 @@
  * kernel/process.h - User programs: ELF executables run in ring 3.
  *
  * A process is a thread (kernel/sched.h) with its own address space: the
- * program's segments, mapped from 0x400000 or wherever its ELF file puts
- * them, and a 64 KiB stack below PROCESS_STACK_TOP, all in the user half;
- * the kernel half is mapped too, but only ring 0 can touch it. Code is
- * never writable, data never executable. The program starts at its entry
- * point with argc in RDI and argv in RSI, and talks to the kernel through
- * system calls (kernel/syscall.h). A fault in it ends the process with a
- * report, and the kernel goes on.
+ * program's segments, at a random address if it is position-independent (all
+ * in user/ are) or where its ELF file puts them, and a 64 KiB stack below PROCESS_STACK_TOP, all in
+ * the user half; the kernel half is mapped too, but only ring 0 can touch it. Code is never
+ * writable, data never executable. The program starts at its entry point with argc in RDI and argv
+ * in RSI, and talks to the kernel through system calls (kernel/syscall.h). A fault in it ends the
+ * process with a report, and the kernel goes on.
  */
 #ifndef AUREON_KERNEL_PROCESS_H
 #define AUREON_KERNEL_PROCESS_H
@@ -32,7 +31,10 @@
  * PROCESS_MMAP_BASE, pages given on first touch; at most 32 MiB of them
  * present at once. The stack's top is likewise a random number of pages
  * (below 2^16) under PROCESS_STACK_TOP. */
-#define PROCESS_REGIONS      16
+#define PROCESS_REGIONS 16
+/* Position-independent programs are loaded up to 1 TiB above this, at random:
+ * clear of the regions of mmap below it and of the stack. */
+#define PROCESS_IMAGE_BASE   0x0000200000000000ull
 #define PROCESS_MMAP_BASE    0x0000100000000000ull
 #define PROCESS_REGION_SPAN  (64ull << 20)
 #define PROCESS_RESIDENT_MAX 8192 /* pages */

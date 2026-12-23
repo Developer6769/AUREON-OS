@@ -38,7 +38,7 @@ Run in WSL (Ubuntu 24.04, clang 18) on `858d28b`:
 - **SMP:** application processors start, get per-CPU data, TSS and LAPIC,
   take IPIs and TLB-shootdown requests, and run work handed to them by
   self-tests only (`arch/x86_64/smp.c`). They run no threads.
-- **User space:** ring 3 ELF programs (static, fixed address, `ET_EXEC`),
+- **User space:** ring 3 ELF programs (static, position-independent),
   one thread per process, own address space, `syscall` entry with 40-odd
   calls (`docs/SYSCALL_ABI.md`), SMAP/SMEP, file descriptors, pipes,
   `mmap` with demand paging, random stack and mmap bases. `/sbin/init`
@@ -87,7 +87,7 @@ Ordered by impact. Each was confirmed by reading the code named.
 | A9 | Attack surface | The shell (4.4 k lines) and the desktop (1.8 k lines) run in ring 0 and parse user input there. | `kernel/shell.c`, `kernel/desktop.c` |
 | A10 | Concurrency | `wait` polls every tick (`sched_sleep(1)` in a loop) instead of sleeping until the child exits; there are no condition variables or wait queues. | `kernel/syscall.c: sys_wait()`, `kernel/sched.c` **Fixed (W1):** wait queues (`kernel/waitq.c`); `wait`, thread end, pipes, keyboard and serial input, the shell's waits and AHCI completion sleep until woken. |
 | A11 | Interrupts | MSI only; MSI-X (virtio) was not supported, so virtio-net was polled every 10 ms. | `drivers/pci`, `drivers/net/virtio_net.c` **Fixed:** `pci_enable_msix()`, used by virtio-net. |
-| A12 | Executables | Programs load at a fixed address (`ET_EXEC` only, no PIE), so their code is not randomized. | `lib/elf.c` |
+| A12 | Executables | Programs load at a fixed address (`ET_EXEC` only, no PIE), so their code is not randomized. | `lib/elf.c` **Fixed:** programs are static PIEs, loaded at one of 2^28 random pages (`memtest aslr`). |
 | A13 | Security / FPU | The kernel neither saves FPU/SSE state on a switch nor stops programs from using it: it never sets CR4.OSFXSR or CR0.EM/TS itself, so whatever the firmware left decides. Programs are built with `-mno-sse`, but a program that runs SSE or x87 instructions anyway shares those registers with every other program (one could read what another left there). **Fixed:** CR0.EM/TS cleared, MP/NE and CR4.OSFXSR/OSXMMEXCPT set on every CPU; each thread has a 512-byte FXSAVE area, saved and restored at every switch and reset (FCW 0x037F, MXCSR 0x1F80) for a new thread. Programs may use SSE and x87; the kernel still does not (`-mno-sse`, so interrupts need not save it). Test: `fputest` in `make test` (two programs, 2000 switches); dropping FXSAVE/FXRSTOR fails it | `arch/x86_64/`, `kernel/sched.c`, `Makefile` (`-mno-sse`) |
 
 Checked and found sound (no change needed): user-pointer validation

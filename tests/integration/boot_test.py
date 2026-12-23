@@ -859,7 +859,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("fault code") + ("ret",), [
         lit(f"{PROMPT}fault code"),
         lit("fault: about to break the rules (code)"),
-        rf"\[process\] fault: page fault at rip={HEX64}, address 0x00000000004[0-9a-f]{{5}}; "
+        rf"\[process\] fault: page fault at rip={HEX64}, address 0x00002[0-9a-f]{{11}}; "
         r"process ended",
     ]),
     # Bad pointers to system calls are refused, never followed.
@@ -1186,7 +1186,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # ASLR: each program's stack and mmap regions are somewhere else.
     (keys_for("memtest aslr") + ("ret",), [
         lit(f"{PROMPT}memtest aslr"),
-        lit("memtest: the stack and mmap addresses differ between runs")]),
+        lit("memtest: the code, stack and mmap addresses differ between runs")]),
     (keys_for("set") + ("ret",), [lit(f"{PROMPT}set"), r"PWD=/.*", lit("GREETING=hello there"),
                                   lit("N=21")]),
     (keys_for("unset GREETING") + ("ret",), [lit(f"{PROMPT}unset GREETING")]),
