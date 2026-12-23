@@ -79,7 +79,7 @@ firmware and Limine into its own C kernel, which:
   click), and
   a mouse pointer (PS/2 mouse on IRQ 12);
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 78 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 87 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
   `touch`, `cat`, `write`, `append`, `cp`, `mv`, `rm` over one tree: a
