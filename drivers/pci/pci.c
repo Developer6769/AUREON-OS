@@ -10,6 +10,7 @@
 #include "drivers/pci/pci.h"
 
 #include "arch/x86_64/io.h"
+#include "drivers/pci/iommu.h"
 #include "drivers/pci/pci_config.h"
 #include "lib/string.h"
 #include "mm/pmm.h"
@@ -160,19 +161,22 @@ void pci_enable(const struct pci_function *f, uint32_t command)
 
 void *dma_alloc(const struct pci_function *f, unsigned int pages, uint64_t *address)
 {
-    (void)f;
     *address = pmm_alloc_pages(pages);
     if (*address == PMM_NO_PAGE) {
         return NULL;
     }
     void *memory = pmm_physical_to_virtual(*address);
     memset(memory, 0, (size_t)pages * PMM_PAGE_SIZE);
+    if (!iommu_map(f, *address, pages)) {
+        dma_free(f, pages, *address);
+        return NULL;
+    }
     return memory;
 }
 
 void dma_free(const struct pci_function *f, unsigned int pages, uint64_t address)
 {
-    (void)f;
+    iommu_unmap(f, address, pages);
     for (unsigned int i = 0; i < pages; i++) {
         pmm_free_page(address + (uint64_t)i * PMM_PAGE_SIZE);
     }

@@ -236,7 +236,7 @@ SMP_BUSY_COUNT = min(SMP_CPUS, 8)
 FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
-SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "users",
+SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "users",
                  "users-again", "users-refused")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
@@ -1855,6 +1855,18 @@ NVME_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 ]
 
 
+# Every device behind the IOMMU: the disk and the network still work.
+IOMMU_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    *INSTALL_SESSION[:-1],
+    (keys_for("checkfs") + ("ret",), [
+        lit(f"{PROMPT}checkfs"), lit("checking /disk..."), lit("no problems found")]),
+    (keys_for("ping 10.0.2.2 2") + ("ret",), [
+        lit(f"{PROMPT}ping 10.0.2.2 2"),
+        r"reply from 10\.0\.2\.2: seq=2 .*"]),
+    SHUTDOWN_STEP,
+]
+
+
 # User accounts: root makes alice and becomes her; she is kept from root's
 # files, by the shell's commands, by programs and on the disk under any
 # spelling, and from root's commands. Her program and alias end with her
@@ -1973,6 +1985,7 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
     return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
             "installed": INSTALLED_SESSION, "fallback": FALLBACK_SESSION,
             "smp": SMP_SESSION, "diskerror": DISKERROR_SESSION, "nvme": NVME_SESSION,
+            "iommu": IOMMU_SESSION, "iommu-nvme": NVME_SESSION,
             "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
             "users-again": USERS_AGAIN_SESSION}.get(case, SHELL_SESSION)
 
@@ -1995,7 +2008,7 @@ def expected_lines(case: str) -> list[str]:
         lit(f'[boot] command line: "{cmdline}"'),
         lit("[gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10"),
         lit("[tss] loaded: tr=0x28 type=busy"),
-        lit("[idt] loaded: 32 exception gates, 20 IRQ gates, limit=0x0fff"),
+        lit("[idt] loaded: 32 exception gates, 23 IRQ gates, limit=0x0fff"),
         lit("[pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked"),
         lit("[idt] self-test: int3 handled, execution resumed, registers preserved"),
         rf"\[boot\] HHDM offset {HEX64}",
@@ -2054,15 +2067,19 @@ def expected_lines(case: str) -> list[str]:
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
         # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,
         # SATA and SMBus controllers, the standard VGA and the e1000e NIC.
-        lit(f"[pci] {7 if case == 'nvme' else 6} functions found"),
+        lit(f"[pci] {6 + case.endswith('nvme') + case.startswith('iommu')} functions found"),
         lit("[pci]   00:00.0 8086:29c0 host bridge"),
         lit("[pci]   00:01.0 1234:1111 VGA controller"),
         lit("[pci]   00:02.0 1af4:1000 Ethernet controller" if case == "virtio"
             else "[pci]   00:02.0 8086:10d3 Ethernet controller"),
-        *([lit("[pci]   00:03.0 1b36:0010 NVMe controller")] if case == "nvme" else []),
+        *([lit("[pci]   00:03.0 1b36:0010 NVMe controller")] if case.endswith("nvme") else []),
+        *([lit("[pci]   00:04.0 1234:11e8 unknown device")] if case.startswith("iommu") else []),
         lit("[pci]   00:1f.0 8086:2918 ISA bridge"),
         lit("[pci]   00:1f.2 8086:2922 SATA controller"),
         lit("[pci]   00:1f.3 8086:2930 SMBus controller"),
+        *([r"\[iommu\] VT-d on: devices reach only the memory their drivers give them "
+           r"\([34][98]-bit addresses, 0 ranges reserved by firmware\)"]
+          if case.startswith("iommu") else []),
     ]
     if case in ("normal", "virtio"):
         lines = [
@@ -2105,9 +2122,16 @@ def expected_lines(case: str) -> list[str]:
         if case == "installed":
             # Booted from the disk: its filesystem is there from the start.
             lines.append(r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free')
-        if case == "nvme":
+        blocked = [
+            r"\[iommu\] blocked: device 0x0020 writing 0x[0-9a-f]{16}, reason 0x05",
+            lit("[iommu] self-test: a device wrote where it may, and nowhere else"),
+            r"\[net\] DHCP: address 10\.0\.2\.15/24, .*",
+        ] if case.startswith("iommu") else []
+        if case == "iommu":
+            lines += [lit('[ahci] port 0: "QEMU HARDDISK", 64 MiB'), *blocked]
+        if case.endswith("nvme"):
             lines += [lit("[ahci] no SATA disk attached"),
-                      lit('[block] nvme0: "QEMU NVMe Ctrl", 64 MiB'),
+                      lit('[block] nvme0: "QEMU NVMe Ctrl", 64 MiB'), *blocked,
                       lit("[fs] /disk: no FAT filesystem on the disk "
                           "(type 'format disk' to make one)")]
         if case == "fallback":
@@ -2181,6 +2205,9 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "-m", "256M",
         *(["-smp", str(cpus_for(args.case))] if cpus_for(args.case) > 1 else []),
         "-no-reboot",
+        # An IOMMU, before the devices it is for, and a device to test it with.
+        *(["-device", "intel-iommu", "-device", "edu,addr=04.0"]
+          if args.case.startswith("iommu") else []),
         "-display", "none",
         # A battery, in an extra ACPI table (battery_ssdt.py).
         *(["-acpitable", f"file={args.ssdt}"] if getattr(args, "ssdt", None) else []),
@@ -2194,7 +2221,7 @@ def build_command(args: argparse.Namespace) -> list[str]:
         *(["-cdrom", str(args.iso)] if args.case != "installed" else []),
         # The disk, if given: SATA on the AHCI controller's first port, or NVMe.
         *(["-drive", f"if=none,format=raw,id=disk0,file={args.disk}",
-            "-device", "nvme,drive=disk0,serial=aureon,addr=03.0" if args.case == "nvme" else
+            "-device", "nvme,drive=disk0,serial=aureon,addr=03.0" if args.case.endswith("nvme") else
             "ide-hd,drive=disk0,bus=ide.0"] if args.disk else []),
         # The network card q35 has by default, with a port forwarded in.
         "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{HTTPD_HOST_PORT}-:8080,"

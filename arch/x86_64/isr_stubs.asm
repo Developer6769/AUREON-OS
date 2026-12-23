@@ -72,11 +72,10 @@ ISR_WITH_ERROR_CODE  30  ; #SX security exception
 ISR_NO_ERROR_CODE    31  ; reserved
 
 ; Hardware interrupts IRQ 0-15 (ISA: from the PICs or the I/O APIC) on
-; vectors 0x20-0x2f, the LAPIC timer on 0x30, the network card's MSI on
-; 0x31, the disk controller's on 0x32 and the CPUs' IPIs on 0x33. No error
-; code for them.
+; vectors 0x20-0x2f, then the others listed in idt.h. No error code for them.
+STUB_COUNT equ 55           ; IDT_STUB_COUNT, checked by idt_init()
 %assign vector 32
-%rep 20
+%rep STUB_COUNT - 32
 ISR_NO_ERROR_CODE    vector
 %assign vector vector + 1
 %endrep
@@ -137,12 +136,14 @@ isr_common:
 ; Address of each stub, indexed by vector, read by idt_init().
 section .rodata
 align 8
+global isr_stub_table_end
 global isr_stub_table
 isr_stub_table:
 %assign vector 0
-%rep 52
+%rep STUB_COUNT
     dq isr_stub_ %+ vector
 %assign vector vector + 1
 %endrep
+isr_stub_table_end:
 
 section .note.GNU-stack noalloc noexec nowrite progbits

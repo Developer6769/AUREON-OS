@@ -79,6 +79,7 @@ bool pci_enable_msix(const struct pci_function *function, uint8_t apic_id, uint8
 #define PCI_COMMAND_BUS_MASTER    (1u << 2)
 #define PCI_COMMAND_NO_INTERRUPTS (1u << 10)
 #define PCI_REG_BAR(n)            (0x10 + 4 * (n))
+#define PCI_REG_BUSES             0x18 /* of a bridge: the bus behind it in bits 8-15 */
 #define PCI_REG_CAPABILITIES      0x34
 #define PCI_STATUS_CAPABILITIES   (1u << 4)
 #define PCI_CAPABILITY_MSI        0x05

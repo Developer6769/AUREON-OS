@@ -14,6 +14,7 @@ Test categories that do not exist yet are listed as planned.
 | QEMU fault-injection tests | `make test-faults` | Yes | Implemented |
 | QEMU boot test on a virtio-net card | `make test-virtio` | Yes | Implemented |
 | QEMU boot on an NVMe disk: format, install, mount again, run a program from it, `checkfs` | `make test-nvme` | Yes | Implemented |
+| QEMU boot with every device behind an Intel IOMMU, on a SATA and on an NVMe disk: a stray device write blocked and reported, install, `checkfs`, `ping` | `make test-iommu` | Yes | Implemented |
 | Rights a program is without (`sandbox`): reading works; removing, copying, spawning and connecting are refused; a nested sandbox cannot give a right back; `-w` leaves the one | `make test` | Yes | Implemented |
 | User accounts: passwords, login, homes, permissions, pipes; a user's threads, aliases and script end with the session; the accounts and the login after a reboot | `make test-users` | Yes | Implemented |
 | What a user may not do, by commands and by programs, on the disk under another spelling | `make test-users-refused` | Yes | Implemented |
@@ -112,7 +113,7 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    [boot] command line: ""
    [gdt] loaded: cs=0x08 ds=0x10 es=0x10 fs=0x10 gs=0x10 ss=0x10
    [tss] loaded: tr=0x28 type=busy
-   [idt] loaded: 32 exception gates, 17 IRQ gates, limit=0x0fff
+   [idt] loaded: 32 exception gates, 23 IRQ gates, limit=0x0fff
    [pic] IRQ 0-15 remapped to vectors 0x20-0x2f, all masked
    [idt] self-test: int3 handled, execution resumed, registers preserved
    [boot] HHDM offset 0x<16 hex digits>

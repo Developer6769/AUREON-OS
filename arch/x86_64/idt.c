@@ -2,6 +2,7 @@
  * arch/x86_64/idt.c - The Interrupt Descriptor Table. See idt.h.
  */
 #include "arch/x86_64/idt.h"
+#include "kernel/panic.h"
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/gdt.h"
@@ -16,7 +17,7 @@
 #define VECTOR_MACHINE_CHECK 18
 
 /* Addresses of the per-vector entry stubs, defined in isr_stubs.asm. */
-extern const uint64_t isr_stub_table[IDT_STUB_COUNT];
+extern const uint64_t isr_stub_table[IDT_STUB_COUNT], isr_stub_table_end[];
 void isr_stub_128(void);
 void lapic_spurious_stub(void);
 
@@ -41,6 +42,9 @@ static uint8_t ist_for_vector(unsigned int vector)
 
 void idt_init(void)
 {
+    if (isr_stub_table_end - isr_stub_table != IDT_STUB_COUNT) {
+        panic("isr_stubs.asm does not have IDT_STUB_COUNT stubs");
+    }
     /*
      * Interrupt gates (not trap gates) for all exceptions and IRQs: they clear
      * IF on entry, so no maskable interrupt can run on top of a half-handled

@@ -67,4 +67,5 @@ own cache. FAT calls it at each point of its write order (docs/SECURITY.md,
 - The VFS still holds one disk; a second registered device is not mounted
   until the mount table (VFS step 3).
 - The AHCI driver serves one port; the others are not registered.
-- No IOMMU (audit W3): a registered device can still DMA anywhere.
+- Without an Intel IOMMU a registered device can still DMA anywhere
+  ([PCI.md](PCI.md#dma-isolation)).
