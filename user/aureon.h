@@ -376,10 +376,11 @@ static inline long listen(unsigned int port)
     return syscall3(SYS_LISTEN, (long)port, 0, 0);
 }
 
-/* Wait for the next connection to a listened port: its descriptor. */
-static inline long accept(long fd)
+/* Wait for the next connection to a listened port: its descriptor. A read
+ * from it that gets nothing for `read_ms` fails (0: it waits on). */
+static inline long accept(long fd, unsigned long read_ms)
 {
-    return syscall3(SYS_ACCEPT, fd, 0, 0);
+    return syscall3(SYS_ACCEPT, fd, (long)read_ms, 0);
 }
 
 /* Give back a whole region from mmap, with the length given there. */

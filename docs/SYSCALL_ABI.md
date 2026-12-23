@@ -59,7 +59,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 35 | `munmap` | address, length | gives back a whole region from `mmap` (the same length), freeing its pages; 0, or -3 if that is not one region |
 | 36 | `connect` | host, port | a TCP connection to `host` (a name, looked up with DNS, or a dotted address); a descriptor for `read`, `write_fd` and `close`; -10 or -11 |
 | 37 | `listen` | port | listens on TCP `port`; a descriptor for `accept` and `close`; -10 if the port is taken |
-| 38 | `accept` | fd | waits for the next connection to the listened port; its descriptor |
+| 38 | `accept` | fd, read ms | waits for the next connection to the listened port; its descriptor. A `read` of it that gets nothing for `read ms` fails with -10 (0: it waits on) |
 | 39 | `restrict` | own, children | gives up rights for good, for the program itself and for every program it starts: 1 changing files (`write_file`, `append_file`, `open` to write or append, `remove`, `mkdir`), 2 the network (`connect`, `listen`), 4 starting programs (`spawn`, `spawn_io`); what is open stays usable; -3 for any other bit |
 | 40 | `chmod` | path, mode | sets the permission bits (octal, at most 07777); -12 unless the caller owns it or is root; -118 on the disk, /proc and /dev, where they are fixed |
 | 41 | `getuser` | name | the user id the program runs as (0: root); its name, padded with NULs, into 16 bytes unless `name` is 0 |

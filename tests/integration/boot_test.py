@@ -424,6 +424,9 @@ def fetch_from_httpd() -> None:
         return
     print(f"httpd: 200000 bytes to the host in {time.monotonic() - started:.2f} s", flush=True)
     get("/nope")
+    get("/%1b[2J")
+    with socket.create_connection(("127.0.0.1", HTTPD_HOST_PORT), timeout=20) as silent:
+        silent.recv(100)
 
 
 threading.Thread(target=fetch_from_httpd, daemon=True).start()
@@ -549,7 +552,6 @@ COMMANDS = [
     ("wget", "url [file]", "download a file over HTTP"),
     ("sha256", "file ...", "SHA-256 digests of files"),
     ("base64", "[-d] file [out]", "encode a file as text, or decode it"),
-    ("httpd", "[dir] [port]", "serve files over HTTP"),
     ("crc32", "file ...", "CRC-32 and size of files"),
     ("color", "[name]", "the text color (default, red, green, ...)"),
     ("clear", "", "clear the screen"),
@@ -1410,8 +1412,12 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"httpd: 200 GET /readme.txt ({len(chr(10).join(README)) + 1} bytes)"),
         r"httpd: 200 GET / \([0-9]+ bytes\)",
         lit("httpd: 200 GET /disk/big.bin (200000 bytes)"),
-        lit("httpd: 404 GET /nope (0 bytes)")]),
-    (("ctrl-c",), [lit("httpd: stopped after 4 requests")]),
+        lit("httpd: 404 GET /nope (0 bytes)"),
+        # A path cannot steer the terminal, and a client that says nothing
+        # does not keep the server.
+        lit("httpd: 404 GET /?[2J (0 bytes)"),
+        lit("httpd: 400 - - (0 bytes)")]),
+    (("ctrl-c",), [lit("^C")]),
     # User programs with the file and screen system calls.
     (keys_for("tree /disk") + ("ret",), [
         lit(f"{PROMPT}tree /disk"), lit("/disk"), lit("  readme.txt"), lit("  My Projects/"),

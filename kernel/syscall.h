@@ -56,7 +56,7 @@
 #define SYS_MUNMAP   35 /* munmap(address, length): give a whole mmap region back */
 #define SYS_CONNECT  36 /* connect(host, port): a TCP connection, as a descriptor */
 #define SYS_LISTEN   37 /* listen(port): a descriptor to accept connections on */
-#define SYS_ACCEPT   38 /* accept(fd): the next connection to a listened port */
+#define SYS_ACCEPT   38 /* accept(fd, read_ms): the next connection to a listened port */
 /* Give up rights (PROCESS_DENY_*, process.h) for good: restrict(own,
  * children) for the program itself, and for every program it starts. */
 #define SYS_RESTRICT 39

@@ -110,7 +110,8 @@ struct process_file {
     enum process_file_mode mode;
     uint64_t offset; /* where the next read starts; a directory's next entry */
     struct pipe *pipe;
-    int socket; /* the TCP connection or listener's number */
+    int socket;       /* the TCP connection or listener's number */
+    uint64_t read_ms; /* how long a read of the connection waits; 0: no limit */
     char path[PATH_MAX_LENGTH + 1];
     volatile uint32_t references; /* descriptors on it, in every process */
     struct mutex lock;            /* held while its offset is read and moved */
