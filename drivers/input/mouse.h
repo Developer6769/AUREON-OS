@@ -37,9 +37,7 @@ void mouse_take(struct mouse_state *state);
 
 /* Wheel notches turned since the last call: positive toward the user
  * (down), negative away (up). Kept apart from mouse_take(), so the shell can
- * read the wheel without taking the desktop's movement and clicks.
- * shortcut: from USB mice and the vmmouse (QEMU, VMware); a plain PS/2 mouse needs
- * the IntelliMouse 4-byte packets for a wheel. */
+ * read the wheel without taking the desktop's movement and clicks. */
 int32_t mouse_take_wheel(void);
 
 #endif /* AUREON_DRIVERS_INPUT_MOUSE_H */

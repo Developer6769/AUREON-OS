@@ -6,6 +6,7 @@
 #include "arch/x86_64/io.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define I8042_DATA    0x60
@@ -28,6 +29,9 @@
 
 #define MOUSE_SET_DEFAULTS     0xf6
 #define MOUSE_ENABLE_REPORTING 0xf4
+#define MOUSE_SET_SAMPLE_RATE  0xf3
+#define MOUSE_GET_ID           0xf2
+#define MOUSE_ID_WHEEL         3
 
 static bool mouse_enabled;
 
@@ -227,7 +231,22 @@ static bool send_to_mouse(uint8_t value)
     return false;
 }
 
-bool i8042_enable_mouse(void)
+/* A mouse with a wheel says so (and sends a fourth byte from then on) once
+ * the sample rate is set to 200, 100 and 80 in a row: the IntelliMouse
+ * way. Any other mouse just takes the three rates. */
+static bool find_wheel(void)
+{
+    static const uint8_t rates[] = {200, 100, 80};
+    for (size_t i = 0; i < sizeof rates; i++) {
+        if (!send_to_mouse(MOUSE_SET_SAMPLE_RATE) || !send_to_mouse(rates[i])) {
+            return false;
+        }
+    }
+    uint8_t id;
+    return send_to_mouse(MOUSE_GET_ID) && read_data(&id) && id == MOUSE_ID_WHEEL;
+}
+
+bool i8042_enable_mouse(bool *wheel)
 {
     if (mouse_enabled) {
         return true;
@@ -247,7 +266,9 @@ bool i8042_enable_mouse(void)
         config &= (uint8_t)~CONFIG_PORT2_CLOCK_OFF;
         config |= CONFIG_PORT2_IRQ;
         ok = send_command(CMD_WRITE_CONFIG) && send_data(config) &&
-             send_to_mouse(MOUSE_SET_DEFAULTS) && send_to_mouse(MOUSE_ENABLE_REPORTING);
+             send_to_mouse(MOUSE_SET_DEFAULTS);
+        *wheel = ok && find_wheel();
+        ok = ok && send_to_mouse(MOUSE_ENABLE_REPORTING);
     }
     flush_output();
     (void)send_command(CMD_ENABLE_PORT1);

@@ -92,7 +92,7 @@ an unknown name gives `unknown command: <name> (type 'help' for a list)`.
 | Ctrl+C | Abandons the line, printing `^C` |
 | Tab | Completes the command name: see below |
 | PageUp, PageDown | Move the screen's view half a screen back through earlier output, or forward; the next output returns it to the bottom. The last 500 rows that scrolled off are kept; `clear` empties them |
-| Mouse wheel | At the prompt, 3 rows back or forward a notch, like PageUp and PageDown (QEMU and VMware's vmmouse only; a plain PS/2 mouse has no wheel here). `help` ends with a reminder of both |
+| Mouse wheel | At the prompt, 3 rows back or forward a notch, like PageUp and PageDown (a PS/2 mouse, or the vmmouse of QEMU and VMware; not USB mice yet). `help` ends with a reminder of both |
 
 Lines are at most 120 characters; more are ignored, as are other control
 characters. A line joins the history when Enter runs it, unless it is empty
