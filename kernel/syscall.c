@@ -179,6 +179,9 @@ static int64_t write_from_user(const char *path, uint64_t data, uint64_t size, b
 
 static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t size, bool append)
 {
+    if (process_denied(PROCESS_DENY_WRITE)) {
+        return SYSCALL_ERROR_DENIED;
+    }
     char path[PATH_MAX_LENGTH + 1];
     if (!user_path(path_address, path) || !user_range(data, size, false)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
@@ -318,6 +321,9 @@ static int64_t sys_spawn(uint64_t path_address, uint64_t argv_address, uint64_t 
 static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address,
                      struct process_file *in, struct process_file *out)
 {
+    if (process_denied(PROCESS_DENY_SPAWN)) {
+        return SYSCALL_ERROR_DENIED;
+    }
     char path[PATH_MAX_LENGTH + 1];
     if (!user_path(path_address, path)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
@@ -392,6 +398,9 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
     if (mode > OPEN_DIRECTORY) {
         return SYSCALL_ERROR_ARGUMENTS;
     }
+    if ((mode == OPEN_WRITE || mode == OPEN_APPEND) && process_denied(PROCESS_DENY_WRITE)) {
+        return SYSCALL_ERROR_DENIED;
+    }
     const int64_t fd = process_file_new();
     if (fd < 0) {
         return SYSCALL_ERROR_NO_FD;
@@ -465,6 +474,9 @@ static int64_t socket_fd(int socket, enum process_file_mode mode)
 
 static int64_t sys_connect(uint64_t host_address, uint64_t port)
 {
+    if (process_denied(PROCESS_DENY_NETWORK)) {
+        return SYSCALL_ERROR_DENIED;
+    }
     char host[PATH_MAX_LENGTH + 1];
     if (!copy_string_from_user(host, host_address, sizeof host)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
@@ -485,6 +497,9 @@ static int64_t sys_connect(uint64_t host_address, uint64_t port)
 
 static int64_t sys_listen(uint64_t port)
 {
+    if (process_denied(PROCESS_DENY_NETWORK)) {
+        return SYSCALL_ERROR_DENIED;
+    }
     if (port == 0 || port > 65535) {
         return SYSCALL_ERROR_ARGUMENTS;
     }
@@ -685,6 +700,9 @@ static int64_t sys_pipe(uint64_t out)
 
 static int64_t sys_remove(uint64_t path_address)
 {
+    if (process_denied(PROCESS_DENY_WRITE)) {
+        return SYSCALL_ERROR_DENIED;
+    }
     char path[PATH_MAX_LENGTH + 1];
     if (!user_path(path_address, path)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
@@ -709,6 +727,9 @@ static int64_t sys_munmap(uint64_t address, uint64_t length)
 
 static int64_t sys_mkdir(uint64_t path_address)
 {
+    if (process_denied(PROCESS_DENY_WRITE)) {
+        return SYSCALL_ERROR_DENIED;
+    }
     char path[PATH_MAX_LENGTH + 1];
     if (!user_path(path_address, path)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
@@ -1036,6 +1057,13 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_ACCEPT:
         result = sys_accept(frame->rdi);
+        break;
+    case SYS_RESTRICT:
+        if (((frame->rdi | frame->rsi) & ~(uint64_t)PROCESS_DENY_ALL) != 0) {
+            result = SYSCALL_ERROR_ARGUMENTS; /* a right this kernel does not know */
+        } else {
+            process_restrict((uint32_t)frame->rdi, (uint32_t)frame->rsi);
+        }
         break;
     default:
         result = SYSCALL_ERROR_BAD_CALL;

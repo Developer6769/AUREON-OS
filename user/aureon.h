@@ -50,6 +50,12 @@
 #define SYS_CONNECT     36
 #define SYS_LISTEN      37
 #define SYS_ACCEPT      38
+#define SYS_RESTRICT    39
+
+/* Rights restrict_rights() gives up. */
+#define DENY_WRITE   1ul /* changing files */
+#define DENY_NETWORK 2ul
+#define DENY_SPAWN   4ul /* starting programs */
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
@@ -64,6 +70,7 @@
 #define ERR_NO_MEMORY   (-9)
 #define ERR_NETWORK     (-10)
 #define ERR_REFUSED     (-11)
+#define ERR_DENIED      (-12)
 #define ERR_NOT_FOUND   (-101)
 #define ERR_EXISTS      (-102)
 #define ERR_NOT_DIR     (-103)
@@ -479,6 +486,8 @@ static inline const char *error_name(long error)
         return "network error";
     case ERR_REFUSED:
         return "connection refused";
+    case ERR_DENIED:
+        return "not allowed";
     case ERR_NOT_CHILD:
         return "not a child";
     case ERR_BAD_ADDRESS:
@@ -494,6 +503,13 @@ static inline const char *error_name(long error)
     default:
         return "error";
     }
+}
+
+/* Give up rights for good: `own` for this program, and `children` for
+ * every program it starts from now on. */
+static inline long restrict_rights(unsigned long own, unsigned long children)
+{
+    return syscall3(SYS_RESTRICT, (long)own, (long)children, 0);
 }
 
 /* "program: what: error" and a newline. */

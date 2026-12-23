@@ -31,7 +31,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | Area | Highlights |
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
-| **Programs** | 30 ELF programs in ring 3, each in its own address space, on 39 system calls: pipes, `spawn`, `mmap` with demand paging, TCP sockets |
+| **Programs** | 31 ELF programs in ring 3, each in its own address space, on 40 system calls: pipes, `spawn`, `mmap` with demand paging, TCP sockets |
 | **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, read-only; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
 | **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calendar, themes, clock and weather |
@@ -181,7 +181,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
   threads. Waiting (for a program, a pipe, a key) sleeps on wait queues
   until woken, without polling.
 - The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 39 system calls (`spawn` with
+  the programs in `user/` run in user mode, with 40 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
   sockets, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell

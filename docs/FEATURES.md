@@ -55,7 +55,7 @@ firmware and Limine into its own C kernel, which:
   `write_file`, `append_file`, `list`, `clear`, `move_cursor`,
   `screen_size`, `spawn`, `wait`, and the file descriptor calls `open`,
   `close`, `read`, `write_fd`, `seek`, plus `chdir`, `getcwd` and `stat`;
-  39 in all, see [SYSCALL_ABI.md](SYSCALL_ABI.md)) whose pointers are checked; a fault
+  40 in all, see [SYSCALL_ABI.md](SYSCALL_ABI.md)) whose pointers are checked; a fault
   in a program ends only that program, and Ctrl+C or `kill` stops one (on its way back to user
   mode, never in the middle of a system call). Type a program's name or path to run
   it, with `&` to run it in the background: the games `starfall` (steer

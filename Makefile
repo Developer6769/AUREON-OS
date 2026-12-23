@@ -339,7 +339,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # the kernel image by kernel/programs.asm. Built without SSE all the same
 # (simpler code); a program may use the FPU and SSE registers, which the
 # kernel saves at every thread switch (user/fputest.c).
-USER_PROGRAMS := hello fault spin churn tree worm note life starfall spawn copy env \
+USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
                  filetest fputest waitbench
 USER_DIR      := $(BUILD_DIR)/user
