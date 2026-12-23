@@ -122,8 +122,7 @@ Dependencies are in brackets.
 
 ### P3: advanced
 
-IPv6, TLS, USB (xHCI), audio, TCP congestion control (slow start, fast
-retransmit), file permissions and users or capabilities, real-hardware
+IPv6, TLS, USB (xHCI), audio, file permissions and users or capabilities, real-hardware
 testing on a named set of machines.
 
 ## How the order was chosen

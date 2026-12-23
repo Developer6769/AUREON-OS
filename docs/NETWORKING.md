@@ -115,11 +115,17 @@ included, each with a 64 KiB receive ring.
   half the slots may hold connections not yet taken by `tcp_accept()`.
   Beyond that, a SYN is answered with RST. Without these limits, any host
   could keep every slot half-open and stop outgoing connections.
-- **Sending:** `tcp_send()` keeps several segments in flight (go-back-N):
-  it sends while the unacknowledged bytes stay within the peer's advertised
-  window and 8 segments (`SEND_SEGMENTS`), each at most the peer's MSS,
-  then waits for acknowledgements. If nothing new is acknowledged for
-  500 ms, it sends again from the oldest unacknowledged byte. A zero window
+- **Sending:** `tcp_send()` sends while the unacknowledged bytes stay
+  within the peer's advertised window and the congestion window
+  (`lib/tcp_congestion.c`), in segments of at most the peer's MSS, then
+  waits for acknowledgements. The congestion window starts at 10 segments
+  and doubles each round trip (slow start) until a loss, then grows by
+  about a segment a round trip. Three duplicate acknowledgements mean a
+  lost segment: it alone is sent again at once and the window is halved
+  (fast retransmit, with NewReno's recovery for several losses). If nothing
+  is acknowledged for the retransmission timeout, measured from round trips
+  (300 ms to 4 s, doubling each time), everything from the oldest
+  unacknowledged byte is sent again, one segment at first. A zero window
   is probed with one byte every 500 ms, and a window update wakes the
   sender at once. The data stays in the caller's buffer until all of it is
   acknowledged, so `tcp_send()` returns only then; it gives up with
@@ -181,9 +187,7 @@ result is not checked, only that the desktop goes on working.
 
 ## Known limitations
 
-- **Simple TCP:** at most 8 segments in flight, a fixed limit rather than
-  congestion control (no slow start, no fast retransmit); go-back-N
-  resends everything after a loss; no window scaling, no selective
+- **Simple TCP:** no window scaling, no selective
   acknowledgement, no out-of-order buffering on receive.
 - **No TIME-WAIT:** a closed connection's slot is reused at once.
 - **No IP fragment reassembly**, and no IP options are interpreted.

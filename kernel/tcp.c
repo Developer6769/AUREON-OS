@@ -11,19 +11,17 @@
 #include "kernel/net_internal.h"
 #include "kernel/random.h"
 #include "lib/net.h"
+#include "lib/string.h"
+#include "lib/tcp_congestion.h"
 #include "mm/kheap.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define BUFFER_SIZE   65536u
-#define OUR_MSS       (NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_TCP_HEADER)
-#define RETRANSMIT_MS 500
-/* Segments tcp_send() keeps in flight at most, within the peer's window. A
- * fixed limit, not congestion control: it only keeps one send from
- * flooding a slow path with a whole 64 KiB window at once. */
-#define SEND_SEGMENTS  8
+#define BUFFER_SIZE    65536u
+#define OUR_MSS        (NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_TCP_HEADER)
+#define RETRANSMIT_MS  500 /* a FIN, and a closed window's probe */
 #define CONNECT_RESEND 1000
 #define FIRST_PORT     40000
 /* A half-open connection (SYN answered, no ACK yet) is dropped after this,
@@ -51,10 +49,13 @@ struct connection {
     uint32_t send_next;
     uint32_t receive_next;
     uint16_t peer_mss;
-    uint32_t peer_window; /* bytes the peer last said it can take */
-    uint32_t wait_mark;   /* send_unacked when tcp_send() began to wait */
-    uint32_t wait_window; /* and peer_window then */
-    uint8_t *buffer;      /* received data: a ring of BUFFER_SIZE bytes */
+    uint32_t peer_window;             /* bytes the peer last said it can take */
+    uint32_t wait_mark;               /* send_unacked when tcp_send() began to wait */
+    uint32_t wait_window;             /* and peer_window then */
+    struct tcp_congestion congestion; /* set up by the first tcp_send() */
+    uint32_t duplicates;              /* acknowledgements of send_unacked again, in a row */
+    uint32_t recover;                 /* send_next at the last loss: no new one is seen before it */
+    uint8_t *buffer;                  /* received data: a ring of BUFFER_SIZE bytes */
     size_t head, count;
     bool fin_received, reset;
     int listener;         /* for an incoming connection, the listener's number; else -1 */
@@ -281,6 +282,12 @@ void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
     }
     if ((in.flags & NET_TCP_ACK) != 0 && seq_after_or_equal(in.acknowledgment, c->send_unacked) &&
         seq_after_or_equal(c->send_next, in.acknowledgment)) {
+        if (in.acknowledgment != c->send_unacked) {
+            c->duplicates = 0;
+        } else if (in.payload_size == 0 && (in.flags & NET_TCP_FIN) == 0 &&
+                   in.window == c->peer_window && c->send_unacked != c->send_next) {
+            c->duplicates++; /* it got a segment, but not the one it needs next */
+        }
         /* No window scaling is offered, so the window is in bytes. */
         c->send_unacked = in.acknowledgment;
         c->peer_window = in.window;
@@ -333,11 +340,20 @@ static bool all_acknowledged(const struct connection *c)
     return c->send_unacked == c->send_next || c->reset;
 }
 
+/* Duplicate acknowledgements say the segment at send_unacked was lost (and
+ * not only that segments of before the last loss came twice). */
+static bool loss_seen(const struct connection *c)
+{
+    return c->duplicates >= TCP_DUPLICATE_ACKS && !c->congestion.recovering &&
+           seq_after_or_equal(c->send_unacked, c->recover);
+}
+
 /* Since tcp_send() began to wait: something new acknowledged, the window
- * opened wider, or a reset. */
+ * opened wider, a segment lost, or a reset. */
 static bool progressed(const struct connection *c)
 {
-    return c->send_unacked != c->wait_mark || c->peer_window > c->wait_window || c->reset;
+    return c->send_unacked != c->wait_mark || c->peer_window > c->wait_window || loss_seen(c) ||
+           c->reset;
 }
 
 static bool readable(const struct connection *c)
@@ -501,13 +517,26 @@ int tcp_accept(int listener, uint64_t timeout_ms)
     }
 }
 
+/* Send bytes[offset..offset + n) of a send that began at sequence `first`.
+ * False if the card had no room for it. */
+static bool send_piece(struct connection *c, const uint8_t *bytes, uint32_t first, size_t offset,
+                       size_t n)
+{
+    memcpy(net_frame_out() + NET_ETH_HEADER + NET_IP_HEADER + NET_TCP_HEADER, bytes + offset, n);
+    return send_segment(net_frame_out(), c, NET_TCP_ACK | NET_TCP_PSH, first + (uint32_t)offset, n);
+}
+
 /*
- * Go-back-N: keep sending while the bytes in flight stay within the
- * peer's window and SEND_SEGMENTS segments, then wait for acknowledgements.
- * If none comes for RETRANSMIT_MS, send again from the oldest byte not
- * acknowledged. The data stays in the caller's buffer until every byte is
- * acknowledged, so it needs no copy. A zero window is probed with one byte
- * each RETRANSMIT_MS. Gives up after `timeout_ms` with no progress.
+ * Keep sending while the bytes in flight stay within the peer's window and
+ * the congestion window (lib/tcp_congestion.h), then wait for
+ * acknowledgements. Three duplicates of one mean a lost segment: that one
+ * is sent again at once, and after each partial acknowledgement the next
+ * hole's, until everything sent before the loss has arrived. If nothing is
+ * acknowledged for the timeout, go back and send everything again from the
+ * oldest byte not acknowledged. The data stays in the caller's buffer until
+ * every byte is acknowledged, so it needs no copy. A zero window is probed
+ * with one byte each RETRANSMIT_MS. Gives up after `timeout_ms` with no
+ * progress.
  */
 static int send_locked(struct connection *c, const uint8_t *bytes, size_t size, uint64_t timeout_ms)
 {
@@ -515,15 +544,25 @@ static int send_locked(struct connection *c, const uint8_t *bytes, size_t size, 
     if (segment == 0) {
         segment = 1;
     }
+    struct tcp_congestion *congestion = &c->congestion;
     const uint32_t first = c->send_next; /* the sequence number of bytes[0] */
-    size_t sent = 0;                     /* bytes sent at least once, or resent up to */
+    if (congestion->segment == 0) {
+        tcp_congestion_init(congestion, (uint32_t)segment);
+    }
+    /* Everything before is acknowledged: no loss of before matters. */
+    tcp_congestion_recovered(congestion);
+    c->recover = first;
+    c->duplicates = 0;
+    size_t sent = 0; /* bytes sent at least once, or resent up to */
     size_t acknowledged = 0;
     uint64_t progress_at = net_now_ms(); /* when something was last acknowledged */
+    bool timing = false;                 /* a segment sent once, for the round trip: */
+    size_t timed_end = 0;                /* where it ends */
+    uint64_t timed_at = 0;               /* when it was sent */
     int result = TCP_OK;
     while (acknowledged < size) {
         /* Fill the window. */
-        const size_t limit_by_count = SEND_SEGMENTS * segment;
-        size_t window = c->peer_window < limit_by_count ? c->peer_window : limit_by_count;
+        size_t window = c->peer_window < congestion->window ? c->peer_window : congestion->window;
         if (window == 0 && sent == acknowledged && net_now_ms() - progress_at >= RETRANSMIT_MS) {
             window = 1; /* a probe, so a reopened window is heard of */
         }
@@ -535,38 +574,67 @@ static int send_locked(struct connection *c, const uint8_t *bytes, size_t size, 
             if (n > window - (sent - acknowledged)) {
                 n = window - (sent - acknowledged);
             }
-            uint8_t *payload = net_frame_out() + NET_ETH_HEADER + NET_IP_HEADER + NET_TCP_HEADER;
-            for (size_t i = 0; i < n; i++) {
-                payload[i] = bytes[sent + i];
+            if (!send_piece(c, bytes, first, sent, n)) {
+                break; /* the card is busy: more after the next acknowledgement */
             }
-            const uint32_t sequence = first + (uint32_t)sent;
-            send_segment(net_frame_out(), c, NET_TCP_ACK | NET_TCP_PSH, sequence, n);
             sent += n;
             if (seq_before(c->send_next, first + (uint32_t)sent)) {
                 c->send_next = first + (uint32_t)sent;
+                if (!timing) {
+                    timing = true;
+                    timed_end = sent;
+                    timed_at = net_now_ms();
+                }
             }
         }
         /* Wait for an acknowledgement, at most until a resend is due. */
+        const uint64_t resend_ms = c->peer_window == 0 ? RETRANSMIT_MS : congestion->timeout_ms;
         c->wait_mark = c->send_unacked;
         c->wait_window = c->peer_window;
-        const uint64_t until = net_now_ms() + RETRANSMIT_MS;
+        const uint64_t until = net_now_ms() + resend_ms;
         wait_until(c, progressed, until);
         if (c->reset || c->state != ESTABLISHED) {
             result = c->reset ? TCP_RESET : TCP_CLOSED;
             break;
         }
+        const uint32_t in_flight = c->send_next - c->send_unacked;
         const size_t now_acknowledged = (size_t)(c->send_unacked - first);
         if (now_acknowledged > acknowledged && now_acknowledged <= size) {
+            if (timing && now_acknowledged >= timed_end) {
+                tcp_congestion_round_trip(congestion, (uint32_t)(net_now_ms() - timed_at));
+                timing = false;
+            }
+            tcp_congestion_acknowledged(congestion, (uint32_t)(now_acknowledged - acknowledged));
             acknowledged = now_acknowledged;
             progress_at = net_now_ms();
             if (sent < acknowledged) {
                 sent = acknowledged;
             }
-        } else if (net_now_ms() >= until || net_now_ms() - progress_at >= RETRANSMIT_MS) {
+            if (congestion->recovering) {
+                if (seq_after_or_equal(c->send_unacked, c->recover)) {
+                    tcp_congestion_recovered(congestion);
+                } else { /* the next hole */
+                    const size_t left = sent - acknowledged;
+                    send_piece(c, bytes, first, acknowledged, left < segment ? left : segment);
+                }
+            }
+        } else if (loss_seen(c) && sent > acknowledged) {
+            tcp_congestion_lost(congestion, in_flight);
+            c->recover = c->send_next;
+            timing = false; /* its acknowledgement could be for either copy */
+            const size_t left = sent - acknowledged;
+            send_piece(c, bytes, first, acknowledged, left < segment ? left : segment);
+        } else if (net_now_ms() >= until || net_now_ms() - progress_at >= resend_ms) {
             if (net_now_ms() - progress_at >= timeout_ms) {
                 result = TCP_TIMEOUT;
                 break;
             }
+            if (c->peer_window != 0 && in_flight != 0) { /* not merely a probe */
+                tcp_congestion_timed_out(congestion, in_flight);
+                c->recover = c->send_next;
+            }
+            c->duplicates = 0;
+            timing = false;
             sent = acknowledged; /* go back: resend from the oldest byte */
         }
     }
