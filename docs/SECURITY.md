@@ -77,6 +77,11 @@ Each program runs in ring 3, in its own address space, with one thread:
   them at a random page (28 bits) above `0x200000000000`, and `crt0.c`
   relocates the pointers in their data. An executable linked at a fixed
   address (`ET_EXEC`) still runs, where it asks to.
+- **A user's share** (root excepted): 16 threads (programs and shell jobs),
+  64 MiB in the `mmap` regions of all their programs, 16 MiB of files and
+  directories kept in memory (`/tmp`, `/home`). Past it a program does not
+  start, a page fault ends the program, or a write says "no space left"
+  (`memtest share`, `make test-users`).
 - **Memory from `mmap`:** zeroed, writable and non-executable; at most
   32 MiB present per program, so one program cannot take all memory.
 - **Giving up rights** (`SYS_RESTRICT`): a program can drop, for itself or
@@ -201,8 +206,8 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 
 ## Known weaknesses
 
-- **Users are not kept from using everything up:** there are no quotas, so
-  one user can fill the memory, the disk or the thread table.
+- **The disk has no quota,** so one user can fill it. Kernel memory behind
+  pipes, sockets and open files is limited per program only.
 - **No groups;** the group's permission bits are kept and shown, and allow
   nobody anything. The execute bit of files is not checked: a program that
   can be read can be run.

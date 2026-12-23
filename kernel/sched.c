@@ -677,10 +677,16 @@ static struct thread *spawn_locked(uint64_t space, const char *name, void (*entr
         return NULL; /* its user is leaving: see sched_end_user() */
     }
     struct thread *t = NULL;
-    for (size_t i = 1; i < SCHED_MAX_THREADS && t == NULL; i++) {
-        if (threads[i].state == SCHED_UNUSED) {
+    unsigned int theirs = 0;
+    for (size_t i = 1; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state != SCHED_UNUSED) {
+            theirs += threads[i].state != SCHED_DEAD && threads[i].uid == uid;
+        } else if (t == NULL) {
             t = &threads[i];
         }
+    }
+    if (uid != 0 && theirs >= SCHED_USER_THREADS) {
+        return NULL;
     }
     if (t == NULL || !make_stack(t, entry, argument)) {
         return NULL;

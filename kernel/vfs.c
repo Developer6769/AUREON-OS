@@ -31,6 +31,10 @@ static bool disk_mounted;
 /* A disk without FAT that holds ext2 is mounted from it, read-only. */
 static struct ext2_fs disk_ext2;
 static bool disk_is_ext2;
+/* What one user's files in memory may take, root's excepted, and what each
+ * file or directory counts as besides its bytes. */
+#define USER_MEMORY_FILES_MAX (16u << 20)
+#define USER_NODE_BYTES       1024u
 static struct mutex tree_mutex = MUTEX_INIT("vfs");
 
 /* ---- Taking turns -------------------------------------------------------- */
@@ -132,7 +136,7 @@ const char *vfs_error_name(enum vfs_error error)
     case VFS_IO_ERROR:
         return "disk error";
     case VFS_FULL:
-        return "disk full";
+        return "no space left";
     case VFS_DAMAGED:
         return "filesystem damaged";
     case VFS_NO_DISK:
@@ -935,6 +939,42 @@ enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t 
     return unlock(VFS_OK);
 }
 
+/* What the user's files and directories in memory take, in bytes. */
+static size_t memory_used_by(uint32_t uid)
+{
+    size_t used = 0;
+    const struct ramfs_node *n = memory_fs.root;
+    for (;;) {
+        if (n->uid == uid) {
+            used += USER_NODE_BYTES + n->capacity;
+        }
+        if (n->first_child != NULL) {
+            n = n->first_child;
+            continue;
+        }
+        while (n != memory_fs.root && n->next_sibling == NULL) {
+            n = n->parent;
+        }
+        if (n == memory_fs.root) {
+            return used;
+        }
+        n = n->next_sibling;
+    }
+}
+
+/* May the running user's files in memory grow by `bytes`? `file`: the one
+ * that grows, counted as its owner's; NULL: a new one. */
+static bool may_grow(const struct ramfs_node *file, size_t bytes)
+{
+    const uint32_t uid = sched_current_uid();
+    const uint32_t owner = file != NULL ? file->uid : uid;
+    if (uid == 0 || owner == 0) {
+        return true;
+    }
+    const size_t used = memory_used_by(owner);
+    return used <= USER_MEMORY_FILES_MAX && bytes <= USER_MEMORY_FILES_MAX - used;
+}
+
 enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append)
 {
     if (!memory_ready) {
@@ -966,7 +1006,11 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
         return unlock(from_fat(fat_write(&disk_fs, disk_path, data, (uint32_t)size, append)));
     }
     struct ramfs_node *file;
-    const bool made = ramfs_lookup(&memory_fs, memory_fs.root, path, NULL) == NULL;
+    const struct ramfs_node *old = ramfs_lookup(&memory_fs, memory_fs.root, path, NULL);
+    const bool made = old == NULL;
+    if (!may_grow(old, size + (made ? USER_NODE_BYTES : 0))) {
+        return unlock(VFS_FULL);
+    }
     enum ramfs_error e = ramfs_create(&memory_fs, memory_fs.root, path, &file);
     if (e == RAMFS_OK) {
         file->uid = made ? sched_current_uid() : file->uid;
@@ -1033,6 +1077,9 @@ enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data,
             }
             enum ramfs_error e;
             struct ramfs_node *file = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+            if (file != NULL && !may_grow(file, size)) {
+                return unlock(VFS_FULL);
+            }
             if (file != NULL) {
                 e = ramfs_write_at(&memory_fs, file, (size_t)offset, data, size);
             }
@@ -1062,6 +1109,9 @@ enum vfs_error vfs_mkdir(const char *path)
     }
     if (disk_path != NULL) {
         return unlock(from_fat(fat_mkdir(&disk_fs, disk_path)));
+    }
+    if (!may_grow(NULL, USER_NODE_BYTES)) {
+        return unlock(VFS_FULL);
     }
     const enum ramfs_error e = ramfs_mkdir(&memory_fs, memory_fs.root, path);
     if (e == RAMFS_OK) {

@@ -1984,6 +1984,11 @@ USERS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (type_line("ls -l /tmp/hers"), [
         lit(f"{ALICE}ls -l /tmp/hers"), r"-rw-r--r--  alice +4  hers"]),
     (type_line("alias whoarethey echo stolen"), [lit(f"{ALICE}alias whoarethey echo stolen")]),
+    # Her share of the machine is limited, and hers again afterwards.
+    (type_line("memtest share"), [
+        r"\[process\] memtest: page fault .*",
+        r"memtest: 2 of 3 programs held 30 MiB, 15 of 24 started, 1[45] of 26 files .*"]),
+    (type_line("memtest"), [lit(f"{ALICE}memtest"), r"memtest: 20 rounds of 8 MiB .*"]),
     # A kernel job, and a program whose parent is gone.
     (type_line("primes 999999999 &"), [r"\[[0-9]+\] primes started in the background"]),
     (type_line('sh -c "spin 1000 > /dev/null &"'), [r"^\[[0-9]+\]$"]),
@@ -2003,6 +2008,8 @@ USERS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     refused(PROMPT, "grep spin /tmp/ps", "grep: no matching lines"),
     (type_line("cat /disk/home/alice/notes.txt"), [
         lit(f"{PROMPT}cat /disk/home/alice/notes.txt"), lit("remember")]),
+    (type_line("memtest share"), [ # root's is not limited
+        r"memtest: 3 of 3 programs held 30 MiB, 24 of 24 started, 26 of 26 files .*"]),
     (type_line("deluser bob"), [r"deluser: removed; .*: bob"]),
     SHUTDOWN_STEP,
 ]

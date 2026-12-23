@@ -9,6 +9,8 @@
  *   memtest after   touch a region after munmap: the program faults
  *   memtest limit   touch more than 32 MiB: the program faults
  *   memtest where   print where this run's stack and first region are
+ *   memtest share   how much of the machine this user gets: memory,
+ *                   programs, files in memory
  *   memtest aslr    run "memtest where" twice: the places must differ
  */
 #include "aureon.h"
@@ -188,8 +190,94 @@ static int aslr(void)
     return 0;
 }
 
+static int idle(void)
+{
+    for (;;) {
+        sleep_ms(1000);
+    }
+}
+
+/* What one user may have: programs that each hold 30 MiB, programs in all,
+ * and files in memory. Prints the counts; root's are the machine's. */
+static int hold(void)
+{
+    volatile char *a = (volatile char *)mmap(30ul << 20);
+    for (unsigned long at = 0; at < (30ul << 20); at += PAGE) {
+        a[at] = 1;
+    }
+    print("+"); /* into share()'s pipe */
+    return idle();
+}
+
+static int share(void)
+{
+    static char *const hold_args[] = {"memtest", "hold", NULL};
+    static char *const idle_args[] = {"memtest", "idle", NULL};
+    static char block[65536];
+    long children[24];
+    int held = 0, started = 0, files = 0;
+    for (int i = 0; i < 3; i++) {
+        long fds[2];
+        char mark;
+        if (pipe(fds) < 0) {
+            return fail("no pipe");
+        }
+        const struct spawn_io io = {environ, -1, fds[1]};
+        children[i] = spawn_io("/bin/memtest", hold_args, &io);
+        close(fds[1]);
+        held += children[i] > 0 && read(fds[0], &mark, 1) == 1;
+        close(fds[0]);
+    }
+    for (int i = 0; i < 3; i++) {
+        if (children[i] > 0) {
+            kill(children[i]);
+            wait_program(children[i]);
+        }
+    }
+    while (started < 24 && (children[started] = spawn_program("/bin/memtest", idle_args)) > 0) {
+        started++;
+    }
+    for (int i = 0; i < started; i++) {
+        kill(children[i]);
+        wait_program(children[i]);
+    }
+    char name[] = "/tmp/share-a";
+    for (; files < 26; files++) {
+        name[sizeof name - 2] = (char)('a' + files);
+        long wrote = 0;
+        for (int i = 0; i < 16 && wrote >= 0; i++) {
+            wrote = append_file(name, block, sizeof block);
+        }
+        if (wrote < 0) {
+            remove(name);
+            break;
+        }
+    }
+    for (int i = 0; i < files; i++) {
+        name[sizeof name - 2] = (char)('a' + i);
+        remove(name);
+    }
+    print("memtest: ");
+    print_number((unsigned long)held);
+    print(" of 3 programs held 30 MiB, ");
+    print_number((unsigned long)started);
+    print(" of 24 started, ");
+    print_number((unsigned long)files);
+    print(" of 26 files of 1 MiB written\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "hold") == 0) {
+        return hold();
+    }
+    if (argc == 2 && strcmp(argv[1], "idle") == 0) {
+        return idle();
+    }
+    if (argc == 2 && strcmp(argv[1], "share") == 0) {
+        return share();
+    }
     if (argc == 2 && strcmp(argv[1], "where") == 0) {
         return where();
     }

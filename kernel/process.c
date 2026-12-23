@@ -157,6 +157,7 @@ static uint64_t build_stack(uint64_t space, uint64_t top, size_t argc, char *con
  * Changed only under process_lock (taken before the scheduler's). */
 static struct process {
     uint32_t id;     /* its thread's id; 0: a free slot */
+    uint32_t uid;    /* whose memory it counts as */
     uint32_t parent; /* the thread that spawned it */
     bool exited;
     int status;
@@ -416,6 +417,7 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 p->resident = 0;
                 p->mmap_base = PROCESS_MMAP_BASE + random_page_offset(24);
                 p->id = id;
+                p->uid = sched_current_uid();
                 p->parent = sched_current_id();
                 p->exited = false;
                 p->denied = p->children_denied = denied;
@@ -519,11 +521,31 @@ bool process_munmap(uint64_t address, uint64_t length)
     return true;
 }
 
+/* Count one more page as the program's, unless that is over its limit or
+ * its user's. Under the lock, so that two programs cannot both take a user's
+ * last page. */
+static bool count_page(struct process *p)
+{
+    const bool enabled = spin_lock_irqsave(&process_lock);
+    uint64_t theirs = 0;
+    for (size_t i = 0; p->uid != 0 && i < PROCESS_MAX; i++) {
+        const struct process *other = &processes[i];
+        if (other->id != 0 && !other->exited && other->uid == p->uid) {
+            theirs += other->resident;
+        }
+    }
+    const bool ok = p->resident < PROCESS_RESIDENT_MAX && theirs < PROCESS_USER_RESIDENT_MAX;
+    if (ok) {
+        p->resident++;
+    }
+    spin_unlock_irqrestore(&process_lock, enabled);
+    return ok;
+}
+
 bool process_demand_page(uint64_t address)
 {
     struct process *p = find(sched_current_id());
-    if (p == NULL || address < p->mmap_base || address >= region_start(p, PROCESS_REGIONS) ||
-        p->resident >= PROCESS_RESIDENT_MAX) {
+    if (p == NULL || address < p->mmap_base || address >= region_start(p, PROCESS_REGIONS)) {
         return false;
     }
     const uint64_t slot = (address - p->mmap_base) / PROCESS_REGION_SPAN;
@@ -531,10 +553,13 @@ bool process_demand_page(uint64_t address)
     if (page >= region_start(p, slot) + p->region_pages[slot] * PAGE_SIZE) {
         return false; /* past the region's end, or a free slot */
     }
+    if (!count_page(p)) {
+        return false;
+    }
     if (vmm_space_map_new(sched_current_space(), page, PTE_WRITABLE | PTE_NO_EXECUTE) == 0) {
+        p->resident--;
         return false; /* no memory left: the program faults */
     }
-    p->resident++;
     return true;
 }
 
