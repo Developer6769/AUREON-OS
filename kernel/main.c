@@ -934,6 +934,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     battery_init();
     net_start_receiver();
     ahci_use_interrupts();
+    nvme_use_interrupts();
     xhci_start();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */

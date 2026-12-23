@@ -177,9 +177,9 @@ image the way `checkfs` does, both with the OS's own FAT code.
   except the breakpoint is reported and the kernel panics.
 - Hardware interrupts reach the CPU through the I/O APIC (the legacy PICs
   only as a fallback), and the tick comes from the LAPIC timer. The e1000e
-  network card and the AHCI disk controller signal with MSI, virtio-net with
-  MSI-X; NVMe commands are polled. The keyboard is
-  PS/2 only, US layout.
+  network card and the AHCI disk controller signal with MSI, virtio-net
+  and NVMe with MSI-X. Keyboards are PS/2 or USB (not behind a hub), US
+  layout.
 - The other CPUs start (up to 16, through Limine) and run threads and
   programs, each on its own LAPIC timer tick and run queue, with work
   stealing (tested on 2, 4, 8 and 16 CPUs in QEMU only); the kernel shell

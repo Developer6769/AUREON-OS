@@ -14,4 +14,8 @@ struct pci_driver;
 
 extern const struct pci_driver nvme_driver;
 
+/* Let commands sleep until the controller's interrupt instead of polling.
+ * After the scheduler and the local APIC. Nothing without a disk. */
+void nvme_use_interrupts(void);
+
 #endif /* AUREON_DRIVERS_STORAGE_NVME_H */

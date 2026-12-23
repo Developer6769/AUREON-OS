@@ -2194,6 +2194,8 @@ def expected_lines(case: str) -> list[str]:
                       rf"{SMP_CPUS} CPUs; [0-9]+ kernel mappings, [0-9]+ user spaces made and "
                       r"destroyed \([0-9]+ pinned, all ran where pinned\), [0-9]+ wake-ups while 3 "
                       r"sleepers ended, [0-9]+ shootdowns, [0-9]+ steals; nothing lost$"]
+        if case.endswith("nvme"):
+            lines += [lit("[nvme] commands complete by interrupt (MSI-X, vector 0x36)")]
         if case == "usb":
             lines += [r"\[usb\] xHCI controller, [1-9][0-9]* ports",
                       r"\[usb\] port [0-9]+: keyboard", r"\[usb\] port [0-9]+: mouse"]
