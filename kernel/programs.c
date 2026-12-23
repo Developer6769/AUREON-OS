@@ -39,6 +39,7 @@ DECLARE(fetch);
 DECLARE(filetest);
 DECLARE(fputest);
 DECLARE(waitbench);
+DECLARE(sandbox);
 
 #define PROGRAM(name)                                                                              \
     {                                                                                              \
@@ -52,6 +53,7 @@ const struct program programs[] = {
     PROGRAM(cat),      PROGRAM(ls),    PROGRAM(cp),       PROGRAM(mv),      PROGRAM(rm),
     PROGRAM(mkdir),    PROGRAM(grep),  PROGRAM(wc),       PROGRAM(ps),      PROGRAM(top),
     PROGRAM(memtest),  PROGRAM(fetch), PROGRAM(filetest), PROGRAM(fputest), PROGRAM(waitbench),
+    PROGRAM(sandbox),
 };
 
 const size_t program_count = sizeof programs / sizeof programs[0];

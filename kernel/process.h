@@ -143,6 +143,23 @@ void process_file_share(int64_t fd, struct process_file *f);
 struct process_file *process_stdin(void);
 struct process_file *process_stdout(void);
 
+/*
+ * Rights a program can be without. It gives them up itself, or its parent
+ * did for its children; nothing gives one back, and every program it starts
+ * is without them too. What it already has open stays usable, so it can be
+ * handed a file or a pipe to write to and nothing else.
+ */
+#define PROCESS_DENY_WRITE   1u /* change files: open to write, write, remove, mkdir */
+#define PROCESS_DENY_NETWORK 2u /* connect, listen */
+#define PROCESS_DENY_SPAWN   4u /* start programs */
+#define PROCESS_DENY_ALL     7u
+
+/* Take rights from the running program and from its later children. */
+void process_restrict(uint32_t own, uint32_t children);
+
+/* Whether the running program is without this right. */
+bool process_denied(uint32_t right);
+
 /* The running program's open file `fd`, or NULL. Only the program itself
  * touches its files, so no lock is needed. */
 struct process_file *process_file(int64_t fd);

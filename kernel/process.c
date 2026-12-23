@@ -158,7 +158,8 @@ static struct process {
     uint32_t parent; /* the thread that spawned it */
     bool exited;
     int status;
-    uint64_t exit_order; /* to give up the oldest unwaited exit first */
+    uint32_t denied, children_denied; /* PROCESS_DENY_*: only ever added to */
+    uint64_t exit_order;              /* to give up the oldest unwaited exit first */
     char cwd[PATH_MAX_LENGTH + 1];
     struct process_file *files[PROCESS_FILES]; /* NULL: not open */
     struct process_file *std_in, *std_out;     /* NULL: the console */
@@ -316,6 +317,21 @@ bool process_is_child(uint32_t id)
     return child;
 }
 
+void process_restrict(uint32_t own, uint32_t children)
+{
+    struct process *p = find(sched_current_id());
+    if (p != NULL) {
+        p->denied |= own;
+        p->children_denied |= children;
+    }
+}
+
+bool process_denied(uint32_t right)
+{
+    const struct process *p = find(sched_current_id());
+    return p != NULL && (p->denied & right) != 0;
+}
+
 const char *process_cwd(void)
 {
     const struct process *p = find(sched_current_id());
@@ -372,7 +388,10 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
         if (p == NULL) {
             *error = "too many programs";
         } else {
-            const char *cwd = process_cwd(); /* the spawner's */
+            const char *cwd = process_cwd();                         /* the spawner's */
+            const struct process *parent = find(sched_current_id()); /* NULL: the kernel */
+            const uint32_t denied =
+                parent != NULL && parent != p ? parent->denied | parent->children_denied : 0;
             id = sched_spawn_in(space, name, run, start);
             if (id == 0) {
                 *error = "too many threads";
@@ -396,6 +415,7 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 p->id = id;
                 p->parent = sched_current_id();
                 p->exited = false;
+                p->denied = p->children_denied = denied;
             }
         }
         spin_unlock_irqrestore(&process_lock, enabled);

@@ -77,6 +77,13 @@ Each program runs in ring 3, in its own address space, with one thread:
   at a fixed address (not position-independent).
 - **Memory from `mmap`:** zeroed, writable and non-executable; at most
   32 MiB present per program, so one program cannot take all memory.
+- **Giving up rights** (`SYS_RESTRICT`): a program can drop, for itself or
+  for the programs it starts, the right to change files, to use the network
+  or to start programs. Nothing gives a right back, and children inherit
+  what is missing. Descriptors already open stay usable. `sandbox program`
+  runs one without any of the three (`-w`, `-n`, `-s` leave it one). It
+  limits what a program may change, not what it may read; a program started
+  without `sandbox` has every right.
 - **Faults:** a CPU exception in ring 3 ends the program with status 139
   and a line on the console; the kernel carries on.
 - **Ending:** Ctrl+C (status 130) and `kill` (status 137) end a program at
@@ -166,8 +173,9 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 
 ## Known weaknesses
 
-- **No access control:** no users, no file permissions; any program can
-  read and write any file through system calls, including the disk.
+- **No access control by user:** no users, no file permissions; any program
+  not started by `sandbox` can write any file through system calls,
+  including the disk, and every program can read any file.
 - **Partial address randomization:** programs' stacks and `mmap`
   regions are randomized, but the kernel and programs' code and data load
   at fixed addresses.

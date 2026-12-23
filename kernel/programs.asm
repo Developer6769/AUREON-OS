@@ -24,6 +24,7 @@ PROGRAM fault
 PROGRAM spin
 PROGRAM churn
 PROGRAM spawn
+PROGRAM sandbox
 PROGRAM copy
 PROGRAM env
 PROGRAM memtest

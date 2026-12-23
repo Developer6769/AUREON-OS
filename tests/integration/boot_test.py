@@ -892,6 +892,25 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     ]),
     (keys_for("spawn nothing") + ("ret",), [
         lit(f"{PROMPT}spawn nothing"), lit("spawn: nothing: no such file or directory")]),
+    # A program without rights: it reads, but cannot change files, start
+    # programs or use the network, nor get a right back by starting a
+    # sandbox that would leave it one. With -w it may change files.
+    (keys_for("sandbox wc readme.txt") + ("ret",), [
+        lit(f"{PROMPT}sandbox wc readme.txt"), r" +3 +[0-9]+ +[0-9]+ readme\.txt"]),
+    (keys_for("sandbox rm readme.txt") + ("ret",), [
+        lit(f"{PROMPT}sandbox rm readme.txt"), lit("rm: readme.txt: not allowed")]),
+    (keys_for("sandbox -s sandbox -w rm readme.txt") + ("ret",), [
+        lit(f"{PROMPT}sandbox -s sandbox -w rm readme.txt"), lit("rm: readme.txt: not allowed")]),
+    (keys_for("sandbox cp readme.txt /tmp/no") + ("ret",), [
+        lit(f"{PROMPT}sandbox cp readme.txt /tmp/no"), r"cp: .*: not allowed"]),
+    (keys_for("sandbox spawn hello") + ("ret",), [
+        lit(f"{PROMPT}sandbox spawn hello"), lit("spawn: hello: not allowed")]),
+    (keys_for("sandbox fetch http://10.0.2.2/") + ("ret",), [
+        lit(f"{PROMPT}sandbox fetch http://10.0.2.2/"), r"fetch: .*not allowed"]),
+    (keys_for("sandbox -w mkdir /tmp/yes") + ("ret",), [
+        lit(f"{PROMPT}sandbox -w mkdir /tmp/yes")]),
+    (keys_for("sandbox -w rm /tmp/yes") + ("ret",), [
+        lit(f"{PROMPT}sandbox -w rm /tmp/yes")]),
     # Open files: copy reads and writes through descriptors; fault files
     # breaks each rule of open files once.
     (keys_for("echo one two three > /tmp/src") + ("ret",), [
