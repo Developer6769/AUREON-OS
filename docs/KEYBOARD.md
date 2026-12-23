@@ -10,7 +10,7 @@ IRQ 1.
 | i8042 controller setup (`drivers/input/i8042.c`) | **Implemented and verified at boot** |
 | Keyboard driver on IRQ 1 (`drivers/input/keyboard.c`) | **Implemented and verified by typing in QEMU** |
 | Keyboard LEDs, other layouts, key repeat settings | Planned |
-| USB keyboards | Not planned yet (need USB host controller drivers) |
+| USB keyboards | **Implemented**, see [USB.md](USB.md) |
 
 ## The path of a key press
 
@@ -148,5 +148,4 @@ test fail with `Hellpo, World!`.
 - **No keyboard LEDs.** Caps Lock works but its light is not set.
 - **Keypad digits type nothing.** Num Lock is not tracked.
 - **Key repeat uses the keyboard's defaults.**
-- **PS/2 only.** Machines with only USB keyboards rely on firmware PS/2
-  emulation, which may be turned off once the OS takes over.
+- **USB keyboards behind a hub** are not found ([USB.md](USB.md)).

@@ -120,7 +120,8 @@ Dependencies are in brackets.
 
 ### P3: advanced
 
-IPv6, TLS, USB (xHCI), audio, groups and quotas, real-hardware
+IPv6, TLS, USB hubs and storage (keyboards and mice are done,
+[USB.md](USB.md)), audio, groups and quotas, real-hardware
 testing on a named set of machines.
 
 ## How the order was chosen

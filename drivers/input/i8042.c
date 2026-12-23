@@ -128,6 +128,10 @@ static bool send_to_keyboard(uint8_t value)
     return false;
 }
 
+/* i8042_init() found a controller. Without one every wait below runs to its
+ * limit. */
+static bool controller_works;
+
 enum i8042_result i8042_init(void)
 {
     /* Stop both devices from sending while the controller is set up. */
@@ -153,6 +157,7 @@ enum i8042_result i8042_init(void)
     if (check != config) {
         return I8042_CONFIG_NOT_TAKEN;
     }
+    controller_works = true; /* with or without a keyboard on it */
 
     if (!send_command(CMD_ENABLE_PORT1)) {
         return I8042_NO_CONTROLLER;
@@ -226,6 +231,9 @@ bool i8042_enable_mouse(void)
 {
     if (mouse_enabled) {
         return true;
+    }
+    if (!controller_works) {
+        return false;
     }
     /* Quiet while the second port is set up; the keyboard's IRQ must not
      * take the replies meant for here. */

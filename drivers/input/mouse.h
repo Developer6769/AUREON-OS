@@ -12,8 +12,14 @@
 #define MOUSE_RIGHT  (1u << 1)
 #define MOUSE_MIDDLE (1u << 2)
 
-/* Turn the mouse on (once; later calls only report). False if none. */
+/* Turn the PS/2 mouse on (once; later calls only report). False if there is
+ * no mouse, a USB one included. */
 bool mouse_init(void);
+
+/* For drivers/usb: there is a USB mouse, and what it reports: MOUSE_* held,
+ * movement (y downward) and wheel notches away from the user. */
+void mouse_usb_found(void);
+void mouse_feed(uint8_t buttons, int32_t dx, int32_t dy, int32_t notches_up);
 
 struct mouse_state {
     int32_t dx, dy;       /* moved since the last mouse_take(); y grows downward */
@@ -32,7 +38,7 @@ void mouse_take(struct mouse_state *state);
 /* Wheel notches turned since the last call: positive toward the user
  * (down), negative away (up). Kept apart from mouse_take(), so the shell can
  * read the wheel without taking the desktop's movement and clicks.
- * shortcut: from the vmmouse only (QEMU, VMware); a plain PS/2 mouse needs
+ * shortcut: from USB mice and the vmmouse (QEMU, VMware); a plain PS/2 mouse needs
  * the IntelliMouse 4-byte packets for a wheel. */
 int32_t mouse_take_wheel(void);
 

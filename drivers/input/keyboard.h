@@ -23,6 +23,10 @@
  */
 enum i8042_result keyboard_init(void);
 
+/* A set 1 scancode from a USB keyboard (drivers/usb), handled as if it came
+ * from the PS/2 one. Works whatever keyboard_init() returned. */
+void keyboard_feed(uint8_t scancode);
+
 /* Take the oldest queued byte into `*c`: a character, or a KEY_CODE_* (0x80
  * and up, so negative where char is signed). Returns false if none is
  * queued. Never blocks. */

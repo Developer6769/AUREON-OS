@@ -18,25 +18,21 @@
  * one; the bound keeps a misbehaving controller from holding the CPU. */
 #define BYTES_PER_IRQ 16u
 
-static struct scancode_decoder decoder;
+static struct scancode_decoder decoder, usb_decoder;
 static struct ring_buffer typed;
-/* The IRQ handler is the queue's one producer; readers, on any CPU, take
- * turns as its consumer. */
+/* The queue has one producer at a time, the IRQ handler or a USB keyboard's
+ * thread; readers, on any CPU, take turns as its consumer. */
+static struct spinlock producer_lock = SPINLOCK_INIT("keyboard: producer lock taken twice");
 static struct spinlock reader_lock = SPINLOCK_INIT("keyboard: reader lock taken twice");
 static volatile uint64_t event_count = 0;
 static volatile bool interrupt_requested;
 static volatile bool catching; /* Ctrl+C is an interrupt, not a key */
 
-static void keyboard_irq_handler(struct interrupt_frame *frame)
+static void take_scancode(struct scancode_decoder *from, uint8_t byte)
 {
-    (void)frame;
-    uint8_t byte;
-
-    for (unsigned int i = 0; i < BYTES_PER_IRQ && i8042_read_keyboard_byte(&byte); i++) {
-        struct key_event event;
-        if (!scancode_decode(&decoder, byte, &event)) {
-            continue;
-        }
+    const bool enabled = spin_lock_irqsave(&producer_lock);
+    struct key_event event;
+    if (scancode_decode(from, byte, &event)) {
         event_count = event_count + 1;
         const uint8_t typed_byte = scancode_typed_byte(&event);
         if (typed_byte == KEYBOARD_CTRL_C && catching) {
@@ -45,12 +41,30 @@ static void keyboard_irq_handler(struct interrupt_frame *frame)
             (void)ring_buffer_put(&typed, typed_byte);
         }
     }
+    spin_unlock_irqrestore(&producer_lock, enabled);
+}
+
+static void keyboard_irq_handler(struct interrupt_frame *frame)
+{
+    (void)frame;
+    uint8_t byte;
+
+    for (unsigned int i = 0; i < BYTES_PER_IRQ && i8042_read_keyboard_byte(&byte); i++) {
+        take_scancode(&decoder, byte);
+    }
+    wait_wake_all(&input_wait);
+}
+
+void keyboard_feed(uint8_t scancode)
+{
+    take_scancode(&usb_decoder, scancode);
     wait_wake_all(&input_wait);
 }
 
 enum i8042_result keyboard_init(void)
 {
     scancode_decoder_init(&decoder);
+    scancode_decoder_init(&usb_decoder);
     ring_buffer_init(&typed);
 
     const enum i8042_result result = i8042_init();

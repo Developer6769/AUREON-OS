@@ -134,6 +134,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 make test-virtio  # the network on a virtio-net card
 make test-nvme    # the disk on an NVMe controller
 make test-iommu   # every device behind an Intel IOMMU
+make test-usb     # a USB keyboard and mouse, no PS/2
 make test-users   # accounts: log in, reboot, log in again
 make test-users-refused # what a user may not do
 make test-diskerror # a disk that fails a read, a write and a flush
@@ -156,7 +157,8 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `drivers/timer/` | 8254 PIT driver |
 | `drivers/input/` | i8042 PS/2 controller, keyboard driver, scancode decoder |
-| `drivers/pci/` | PCI bus scan through the configuration ports, class names, MSI, MSI-X |
+| `drivers/pci/` | PCI bus scan through the configuration ports, class names, driver matching, MSI, MSI-X, DMA isolation (VT-d) |
+| `drivers/usb/` | xHCI controller, USB keyboards and mice |
 | `drivers/net/`, `drivers/storage/`, `drivers/rtc/` | e1000/e1000e and virtio-net, AHCI (SATA) and NVMe, the CMOS clock |
 | `drivers/video/` | Framebuffer, bitmap font, text grid and the text console on screen |
 | `lib/` | Code with no hardware dependencies, unit-tested on the host: string and number helpers, line editor, ELF checker, FAT and ext2, RAM filesystem, packet and protocol parsers, AML interpreter, SHA-256, ChaCha20, spinlocks |
@@ -219,6 +221,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 - [Timer](docs/TIMER.md)
 - [Keyboard](docs/KEYBOARD.md)
 - [PCI](docs/PCI.md)
+- [USB keyboards and mice](docs/USB.md)
 - [Networking](docs/NETWORKING.md)
 - [Security](docs/SECURITY.md)
 - [Shell](docs/SHELL.md)

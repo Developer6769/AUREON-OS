@@ -77,6 +77,9 @@ jobs:
       - name: Devices behind an IOMMU (Intel VT-d) in QEMU
         run: make test-iommu
 
+      - name: USB keyboard and mouse, without PS/2, in QEMU
+        run: make test-usb
+
       - name: User accounts and file permissions in QEMU
         run: make test-users test-users-refused
 

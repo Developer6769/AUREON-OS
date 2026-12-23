@@ -236,7 +236,7 @@ SMP_BUSY_COUNT = min(SMP_CPUS, 8)
 FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
-SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "users",
+SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "usb", "users",
                  "users-again", "users-refused")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
@@ -1544,8 +1544,8 @@ def type_keys(monitor: Path, keys: tuple[str, ...]) -> None:
         connection.connect(str(monitor))
         read_until_prompt(connection)  # the greeting
         for key in keys:
-            # A monitor command of its own (the mouse), or a key.
-            command = key if key.startswith("mouse_") else f"sendkey {key}"
+            # A monitor command of its own (the mouse, a device), or a key.
+            command = key if key.startswith(("mouse_", "device_")) else f"sendkey {key}"
             connection.sendall(f"{command}\n".encode("ascii"))
             read_until_prompt(connection)
             time.sleep(KEY_INTERVAL_SECONDS)
@@ -1873,6 +1873,30 @@ IOMMU_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 ]
 
 
+# The keyboard and the mouse on USB, and no PS/2 controller at all: typing with
+# Shift, a held key, Ctrl+C, the mouse in the desktop, then the keyboard
+# unplugged with a key down and another plugged in.
+USB_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("echo ") + ("shift-u", "shift-s", "shift-b", "shift-1", "ret"), [
+        lit(f"{PROMPT}echo USB!"), lit("USB!")]),
+    (keys_for("echo ") + ("a 900", "ret"), [
+        rf"{re.escape(PROMPT)}echo a{{5,40}}", r"a{5,40}"]),
+    (keys_for("pci") + ("ret",), [
+        lit(f"{PROMPT}pci"), lit("00:05.0 1b36:000d USB controller (xhci)")]),
+    (keys_for("spin 1000") + ("ret", "ctrl-c"), [lit(f"{PROMPT}spin 1000"), r"\**\^C"]),
+    (keys_for("desktop") + ("ret",), [
+        lit(f"{PROMPT}desktop"),
+        lit("[desktop] mouse: click selects, double-click opens")]),
+    (("down", "ret"), [lit("[desktop] Files: /")]),
+    (("mouse_move 0 -105", "mouse_move 0 -105") + mouse_double_click(),
+     [lit("[desktop] Files: /bin")]),
+    (("esc", "esc", "device_del kbd0"), [r".*\[usb\] port 5: unplugged"]),
+    (("device_add usb-kbd,id=kbd1,port=3",), [r".*\[usb\] port [0-9]+: keyboard"]),
+    (keys_for("echo back") + ("ret",), [r"(aureon> )?echo back", lit("back")]),
+    SHUTDOWN_STEP,
+]
+
+
 # User accounts: root makes alice and becomes her; she is kept from root's
 # files, by the shell's commands, by programs and on the disk under any
 # spelling, and from root's commands. Her program and alias end with her
@@ -1991,7 +2015,7 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
     return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
             "installed": INSTALLED_SESSION, "fallback": FALLBACK_SESSION,
             "smp": SMP_SESSION, "diskerror": DISKERROR_SESSION, "nvme": NVME_SESSION,
-            "iommu": IOMMU_SESSION, "iommu-nvme": NVME_SESSION,
+            "iommu": IOMMU_SESSION, "iommu-nvme": NVME_SESSION, "usb": USB_SESSION,
             "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
             "users-again": USERS_AGAIN_SESSION}.get(case, SHELL_SESSION)
 
@@ -2070,16 +2094,18 @@ def expected_lines(case: str) -> list[str]:
         lit("[pipe] self-test: 12288 bytes through a 4096-byte pipe in order; the end "
             "seen when the writer left; a write with no reader failed"),
         lit("[random] ChaCha20, seeded and reseeded from RDRAND"),
+        r"\[kbd\] not available: .*" if case == "usb" else
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
         # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,
         # SATA and SMBus controllers, the standard VGA and the e1000e NIC.
-        lit(f"[pci] {6 + case.endswith('nvme') + case.startswith('iommu')} functions found"),
+        lit(f"[pci] {6 + case.endswith('nvme') + case.startswith(('iommu', 'usb'))} functions found"),
         lit("[pci]   00:00.0 8086:29c0 host bridge"),
         lit("[pci]   00:01.0 1234:1111 VGA controller"),
         lit("[pci]   00:02.0 1af4:1000 Ethernet controller" if case == "virtio"
             else "[pci]   00:02.0 8086:10d3 Ethernet controller"),
         *([lit("[pci]   00:03.0 1b36:0010 NVMe controller")] if case.endswith("nvme") else []),
         *([lit("[pci]   00:04.0 1234:11e8 unknown device")] if case.startswith("iommu") else []),
+        *([lit("[pci]   00:05.0 1b36:000d USB controller")] if case == "usb" else []),
         lit("[pci]   00:1f.0 8086:2918 ISA bridge"),
         lit("[pci]   00:1f.2 8086:2922 SATA controller"),
         lit("[pci]   00:1f.3 8086:2930 SMBus controller"),
@@ -2164,6 +2190,9 @@ def expected_lines(case: str) -> list[str]:
                       rf"{SMP_CPUS} CPUs; [0-9]+ kernel mappings, [0-9]+ user spaces made and "
                       r"destroyed \([0-9]+ pinned, all ran where pinned\), [0-9]+ wake-ups while 3 "
                       r"sleepers ended, [0-9]+ shootdowns, [0-9]+ steals; nothing lost$"]
+        if case == "usb":
+            lines += [r"\[usb\] xHCI controller, [1-9][0-9]* ports",
+                      r"\[usb\] port [0-9]+: keyboard", r"\[usb\] port [0-9]+: mouse"]
         lines += [lit("[boot] early initialization complete"),
                   lit("[shell] AUREON OS shell; type 'help' for commands")]
         for _keys, step_lines in session_for(case):
@@ -2204,7 +2233,9 @@ def typing_points(case: str) -> dict[int, tuple[str, ...]]:
 def build_command(args: argparse.Namespace) -> list[str]:
     return [
         *shlex.split(args.qemu),
-        "-machine", "q35",
+        "-machine", "q35,i8042=off" if args.case == "usb" else "q35",
+        *(["-device", "intel-iommu", "-device", "qemu-xhci,addr=05.0", "-device", "usb-kbd,id=kbd0",
+           "-device", "usb-mouse"] if args.case == "usb" else []),
         # QEMU's default processor, plus SMEP and SMAP, which the kernel
         # turns on, and RDRAND, to seed the random generator.
         "-cpu", "qemu64,+smep,+smap,+rdrand",
