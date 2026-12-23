@@ -182,8 +182,8 @@ Smaller findings from the same pass:
   a query with its first consumer.)
 - **TCP:** header parsing is unit-tested (`tests/unit/test_net.c`), but
   the state machine in `kernel/tcp.c` had no fuzz test. **Fixed:**
-  `tests/unit/test_tcp.c` runs it against a hostile peer. It found that data
-  on a stray SYN was taken into an open connection, one byte off.
+  `tests/unit/test_tcp.c` runs it against a hostile peer. Sending data on
+  SYNs too, it found that such data was taken into an open connection, one byte off.
 - **ext2** is read-only; FAT is the only writable disk filesystem.
 
 **Selected next task: W1, wait queues.** It has no dependencies, it is

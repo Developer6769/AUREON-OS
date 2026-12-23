@@ -1,293 +1,281 @@
 /*
- * tests/unit/test_tcp.c - Host-side test of kernel/tcp.c against a hostile
- * peer, with the network below it replaced: segments with random flags,
- * sizes, numbers and windows, most of them near what the connection
- * expects, arrive whenever TCP looks for frames. Under AddressSanitizer and
- * UndefinedBehaviorSanitizer, so a byte outside a buffer ends the test.
- *
- * Every byte the peer sends is a function of its sequence number, so what
- * tcp_receive() hands out shows whether bytes were lost, doubled or moved.
+ * tests/unit/test_tcp.c - The TCP state machine (kernel/tcp.c) under random
+ * segments and random calls: a hostile peer that knows every sequence
+ * number. The network below it is replaced by this file, whose "waits" move
+ * the clock and deliver more segments. After every step the connection
+ * table must be consistent, and what tcp_receive() returns must be the
+ * bytes that belong at those sequence numbers. ASan and UBSan watch the
+ * rest. Included, not linked, to see the table.
  */
 #include "kernel/tcp.c"
 
-#include "tests/unit/unit_test.h"
+#include "unit_test.h"
 
 #include <stdlib.h>
 
-#define US   0x0a00020fu
-#define PEER 0x0a000202u
-#define PORT 80
+#define OUR_IP  0x0a00020fu
+#define PEER_IP 0x0a000202u
 
-static uint64_t state = 88172645463325252ull, now;
-static uint8_t out[NIC_FRAME_MAX], reply[NIC_FRAME_MAX];
-static bool honest; /* the peer only answers as it should */
-static unsigned long sent, received, established;
-static int allocated;
+static uint64_t now, random_state = 88172645463325252ull;
+static uint8_t out_frame[NIC_FRAME_MAX], reply_frame[NIC_FRAME_MAX];
+static size_t blocks, segments_in, segments_out, bytes_checked, established;
+static int depth; /* of net_poll_locked(): one level of segments is enough */
 
-static uint64_t next_random(void)
+static uint32_t rnd(uint32_t below)
 {
-    state ^= state << 13;
-    state ^= state >> 7;
-    state ^= state << 17;
-    return state;
+    random_state ^= random_state << 13;
+    random_state ^= random_state >> 7;
+    random_state ^= random_state << 17;
+    return (uint32_t)(random_state >> 20) % below;
 }
 
-/* ---- What tcp.c calls ---------------------------------------------------- */
+/* The byte a peer sends at this sequence number. */
+static uint8_t pattern(uint32_t sequence)
+{
+    return (uint8_t)(sequence * 31 + (sequence >> 8));
+}
+
+void *kmalloc(size_t size)
+{
+    if (rnd(50) == 0) {
+        return NULL;
+    }
+    blocks++;
+    return malloc(size);
+}
+
+void kfree(void *p)
+{
+    blocks -= p != NULL;
+    free(p);
+}
+
+uint32_t random_u32(void)
+{
+    return rnd(4) == 0 ? 0xffffff00u + rnd(256) : rnd(UINT32_MAX); /* near the wrap, often */
+}
+
+uint32_t random_below(uint32_t limit)
+{
+    return rnd(limit);
+}
+
+bool net_info(uint8_t mac[6], struct net_config *config)
+{
+    memset(mac, 2, 6);
+    *config = (struct net_config){.address = OUR_IP, .netmask = 0xffffff00u};
+    return true;
+}
 
 void net_lock(void)
 {
 }
+
 void net_unlock(void)
 {
 }
+
 uint64_t net_now_ms(void)
 {
     return now;
 }
+
 net_ip net_address(void)
 {
-    return US;
+    return OUR_IP;
 }
-uint8_t *net_frame_out(void)
-{
-    return out;
-}
-uint8_t *net_frame_reply(void)
-{
-    return reply;
-}
-void net_wait_locked(void)
-{
-    now += 1 + next_random() % 200;
-}
-bool net_info(uint8_t mac[6], struct net_config *config)
-{
-    memset(mac, 2, 6);
-    memset(config, 0, sizeof *config);
-    config->address = US;
-    return true;
-}
+
 bool net_next_hop_locked(net_ip ip, uint8_t mac[6])
 {
     (void)ip;
     memset(mac, 4, 6);
-    return true;
+    return rnd(20) != 0;
 }
-uint32_t random_u32(void)
+
+uint8_t *net_frame_out(void)
 {
-    /* Near the end of the numbers often, so that they wrap. */
-    return next_random() % 2 == 0 ? 0xffffffffu - (uint32_t)(next_random() % 5000)
-                                  : (uint32_t)next_random();
+    return out_frame;
 }
-uint32_t random_below(uint32_t bound)
+
+uint8_t *net_frame_reply(void)
 {
-    return (uint32_t)(next_random() % bound);
-}
-void *kmalloc(size_t size)
-{
-    if (next_random() % 64 == 0) {
-        return NULL;
-    }
-    allocated++;
-    return malloc(size);
-}
-void kfree(void *pointer)
-{
-    allocated -= pointer != NULL;
-    free(pointer);
+    return reply_frame;
 }
 
 bool net_send_ip_frame(uint8_t *frame, const uint8_t mac[6], net_ip destination, uint8_t protocol,
                        size_t payload_size)
 {
     (void)mac;
-    struct net_tcp segment;
     CHECK_EQ(protocol, NET_PROTO_TCP);
     CHECK_EQ(payload_size <= NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER, 1);
-    CHECK_EQ(net_tcp_parse(frame + NET_ETH_HEADER + NET_IP_HEADER, payload_size, US, destination,
-                           &segment),
+    struct net_tcp sent;
+    CHECK_EQ(net_tcp_parse(frame + NET_ETH_HEADER + NET_IP_HEADER, payload_size, OUR_IP,
+                           destination, &sent),
              1);
-    sent++;
-    return next_random() % 32 != 0;
+    segments_out++;
+    return rnd(10) != 0; /* the card is full sometimes */
 }
 
-/* ---- The peer ------------------------------------------------------------ */
-
-static uint8_t byte_at(uint32_t sequence)
+/* What must hold between any two steps. */
+static bool consistent(void)
 {
-    return (uint8_t)(sequence * 31 + (sequence >> 8));
-}
-
-static uint32_t near(uint32_t value)
-{
-    switch (next_random() % 8) {
-    case 0:
-        return (uint32_t)next_random();
-    case 1:
-        return value + (uint32_t)(next_random() % 3000) - 1500;
-    case 2:
-        return value + (uint32_t)(next_random() % 3) - 1;
-    default:
-        return value;
-    }
-}
-
-static void deliver(uint16_t from, uint16_t to, uint8_t flags, uint32_t sequence,
-                    uint32_t acknowledgment, uint16_t window_size, uint16_t mss, size_t size)
-{
-    /* A buffer of the exact size: a read past it is caught. */
-    const size_t header = net_tcp_header_size(flags);
-    uint8_t *bytes = malloc(header + size);
-    for (size_t i = 0; i < size; i++) {
-        bytes[header + i] = byte_at(sequence + (uint32_t)i + ((flags & NET_TCP_SYN) != 0));
-    }
-    const struct net_tcp segment = {.source_port = from,
-                                    .destination_port = to,
-                                    .sequence = sequence,
-                                    .acknowledgment = acknowledgment,
-                                    .flags = flags,
-                                    .window = window_size};
-    const size_t n = net_tcp_build(bytes, header + size, PEER, US, &segment, mss, size);
-    CHECK_EQ(n, header + size);
-    if (!honest && next_random() % 32 == 0) {
-        bytes[next_random() % n] ^= (uint8_t)(1u << next_random() % 8);
-    }
-    static const uint8_t mac[6] = {4, 4, 4, 4, 4, 4};
-    const struct net_ip_packet ip = {.protocol = NET_PROTO_TCP,
-                                     .source = PEER,
-                                     .destination = US,
-                                     .payload = bytes,
-                                     .payload_size = n};
-    tcp_input(mac, &ip);
-    free(bytes);
-}
-
-static void check_connections(void)
-{
-    int buffers = 0;
+    size_t buffers = 0;
+    int waiting = 0;
     for (int i = 0; i < TCP_CONNECTIONS; i++) {
         const struct connection *c = &connections[i];
+        const bool has_buffer = c->state != FREE && c->state != LISTEN;
         buffers += c->buffer != NULL;
-        if (c->state == FREE || c->state == LISTEN) {
-            continue;
+        waiting += has_buffer && c->listener >= 0 && !c->accepted;
+        if ((c->buffer != NULL) != has_buffer || c->count > BUFFER_SIZE || c->head >= BUFFER_SIZE ||
+            seq_before(c->send_next, c->send_unacked) ||
+            (has_buffer && c->listener >= 0 && !c->accepted &&
+             connections[c->listener].state != LISTEN)) {
+            return false;
         }
-        CHECK_EQ(c->buffer != NULL, 1);
-        CHECK_EQ(c->count <= BUFFER_SIZE && c->head < BUFFER_SIZE, 1);
-        CHECK_EQ(seq_after_or_equal(c->send_next, c->send_unacked), 1);
     }
-    CHECK_EQ(buffers, allocated);
+    return buffers == blocks && waiting <= BACKLOG_MAX;
+}
+
+/* One segment from the peer: for a connection there is, mostly, with
+ * numbers at or near the ones it expects. */
+static void random_segment(void)
+{
+    static uint8_t segment[NIC_FRAME_MAX];
+    struct net_tcp h = {.source_port = (uint16_t)(1000 + rnd(12)),
+                        .destination_port = (uint16_t)(80 + rnd(3)),
+                        .sequence = random_u32(),
+                        .acknowledgment = random_u32(),
+                        .window = (uint16_t)(rnd(4) == 0 ? rnd(3) : rnd(65536))};
+    static const uint8_t usual[] = {NET_TCP_ACK,
+                                    NET_TCP_ACK,
+                                    NET_TCP_ACK | NET_TCP_PSH,
+                                    NET_TCP_SYN,
+                                    NET_TCP_ACK | NET_TCP_FIN,
+                                    NET_TCP_SYN | NET_TCP_ACK,
+                                    NET_TCP_RST};
+    h.flags = rnd(8) == 0 ? (uint8_t)rnd(64) : usual[rnd(sizeof usual)];
+    const struct connection *c = &connections[rnd(TCP_CONNECTIONS)];
+    if (c->state == LISTEN) {
+        h.destination_port = c->local_port;
+    } else if (c->state != FREE) {
+        h.source_port = c->remote_port;
+        h.destination_port = c->local_port;
+        static const int32_t off[] = {0, 0, 0, 0, 0, -1, 1, -700, 700, 70000};
+        h.sequence = c->receive_next + (uint32_t)off[rnd(10)];
+        h.acknowledgment = (rnd(2) != 0 ? c->send_next : c->send_unacked) + (uint32_t)off[rnd(10)];
+        if (c->state == SYN_SENT && rnd(3) != 0) {
+            h.flags = NET_TCP_SYN | NET_TCP_ACK;
+            h.acknowledgment = c->send_next;
+        }
+    }
+    const size_t size = rnd(2) == 0 ? 0 : rnd(OUR_MSS - 3); /* room for the option */
+    const uint32_t first = h.sequence + ((h.flags & NET_TCP_SYN) != 0);
+    const size_t header = net_tcp_header_size(h.flags); /* a SYN's has the MSS option */
+    for (size_t i = 0; i < size; i++) {
+        segment[header + i] = pattern(first + (uint32_t)i);
+    }
+    size_t n =
+        net_tcp_build(segment, sizeof segment, PEER_IP, OUR_IP, &h, (uint16_t)rnd(65536), size);
+    CHECK_EQ(n != 0, 1);
+    if (rnd(30) == 0) {
+        segment[rnd((uint32_t)n)] ^= (uint8_t)(1 + rnd(255)); /* damaged: dropped */
+    }
+    if (rnd(60) == 0) {
+        n = rnd((uint32_t)n + 1); /* cut short */
+    }
+    static const uint8_t mac[6] = {4, 4, 4, 4, 4, 4};
+    const struct net_ip_packet ip = {.source = PEER_IP,
+                                     .destination = OUR_IP,
+                                     .protocol = NET_PROTO_TCP,
+                                     .payload = segment,
+                                     .payload_size = n};
+    segments_in++;
+    tcp_input(mac, &ip);
 }
 
 void net_poll_locked(void)
 {
-    for (unsigned int n = (unsigned int)(next_random() % 4); n > 0; n--) {
-        const struct connection *c = &connections[next_random() % TCP_CONNECTIONS];
-        const uint16_t mss = honest ? 1460 : (uint16_t)next_random();
-        if (c->state == FREE) {
-            continue;
+    if (depth == 0) {
+        depth++;
+        for (uint32_t n = rnd(4); n > 0; n--) {
+            random_segment();
         }
-        if (c->state == LISTEN) {
-            deliver((uint16_t)(1024 + next_random() % 16), c->local_port, NET_TCP_SYN, random_u32(),
-                    0, 8192, mss, 0);
-            continue;
-        }
-        uint8_t flags = NET_TCP_ACK;
-        size_t size = next_random() % 2 == 0 ? next_random() % 1400 : 0;
-        uint32_t sequence = c->receive_next;
-        uint32_t acknowledgment = c->send_next;
-        if (c->state == SYN_SENT) {
-            flags |= NET_TCP_SYN;
-            sequence = random_u32();
-            size = 0;
-        }
-        uint16_t window_size = 8192;
-        if (!honest) {
-            if (next_random() % 8 == 0) {
-                flags = (uint8_t)next_random();
-            }
-            flags |= next_random() % 64 == 0 ? NET_TCP_FIN : 0;
-            sequence = near(sequence);
-            acknowledgment = near(next_random() % 2 == 0 ? c->send_next : c->send_unacked);
-            window_size =
-                next_random() % 4 == 0 ? (uint16_t)(next_random() % 4) : (uint16_t)next_random();
-        }
-        deliver(c->remote_port, c->local_port, flags, sequence, acknowledgment, window_size, mss,
-                size);
-        check_connections();
+        depth--;
     }
 }
 
-/* ---- The programs above --------------------------------------------------- */
-
-/* The connection's next byte to hand out has this sequence number. */
-static uint32_t position(int id)
+void net_wait_locked(void)
 {
-    const struct connection *c = &connections[id];
-    return c->receive_next - (uint32_t)c->count - (c->fin_received ? 1 : 0);
+    now += 1 + rnd(200);
 }
 
-static void use_connection(int id)
+static void receive_and_check(int slot)
 {
-    static uint8_t data[20000];
-    established++;
-    for (unsigned int i = (unsigned int)(next_random() % 12); i > 0; i--) {
-        if (next_random() % 3 == 0) {
-            const int result = tcp_send(id, data, next_random() % sizeof data, 3000);
-            CHECK_EQ(result == TCP_OK || result == TCP_TIMEOUT || result == TCP_RESET ||
-                         result == TCP_CLOSED,
-                     1);
-            if (honest) {
-                CHECK_EQ(result == TCP_OK || result == TCP_TIMEOUT, 1);
-            }
-            continue;
-        }
-        const size_t size = 1 + next_random() % 9000;
-        uint8_t *buffer = malloc(size);
-        const uint32_t at = position(id);
-        const long got = tcp_receive(id, buffer, size, 500);
-        CHECK_EQ(got <= (long)size, 1);
-        long wrong = 0;
-        for (long k = 0; k < got; k++) {
-            wrong += buffer[k] != byte_at(at + (uint32_t)k);
-        }
-        CHECK_EQ(wrong, 0);
-        received += got > 0 ? (unsigned long)got : 0;
-        free(buffer);
+    static uint8_t data[BUFFER_SIZE];
+    const struct connection *c = &connections[slot];
+    if (c->state == FREE || c->state == LISTEN) {
+        return;
     }
-}
-
-static void rounds(int count)
-{
-    for (int round = 0; round < count; round++) {
-        const int listener = tcp_listen(PORT);
-        for (int i = 0; i < 4; i++) {
-            const int id =
-                next_random() % 2 == 0 ? tcp_connect(PEER, 443, 3000) : tcp_accept(listener, 3000);
-            if (id >= 0) {
-                use_connection(id);
-                tcp_close(id);
-            }
-        }
-        if (listener >= 0) {
-            tcp_close(listener);
-        }
-        check_connections();
-        for (int i = 0; i < TCP_CONNECTIONS; i++) {
-            CHECK_EQ(connections[i].state, FREE);
-        }
-        CHECK_EQ(allocated, 0);
+    const uint32_t end = c->receive_next - c->fin_received;
+    const uint32_t start = end - (uint32_t)c->count; /* the next byte's number */
+    const long got = tcp_receive(slot, data, 1 + rnd(sizeof data), rnd(3) * 50);
+    bool right = true;
+    for (long i = 0; i < got; i++) {
+        right &= data[i] == pattern(start + (uint32_t)i);
     }
+    CHECK_EQ(right, 1);
+    bytes_checked += got > 0 ? (size_t)got : 0;
 }
 
 int main(void)
 {
-    honest = true;
-    rounds(300);
-    CHECK_EQ(established > 100 && received > 100000 && sent > 1000, 1);
-    honest = false;
-    established = received = 0;
-    rounds(3000);
-    CHECK_EQ(established > 1000 && received > 100000, 1);
-
+    static uint8_t data[8000];
+    for (int i = 0; i < TCP_CONNECTIONS; i++) {
+        connections[i].listener = -1;
+    }
+    bool sound = true;
+    for (int step = 0; step < 300000 && sound; step++) {
+        const int slot = (int)rnd(TCP_CONNECTIONS);
+        const bool stream = connections[slot].state != FREE && connections[slot].state != LISTEN &&
+                            (connections[slot].listener < 0 || connections[slot].accepted);
+        const uint32_t action = rnd(100);
+        if (action < 80) {
+            random_segment();
+        } else if (action < 90) {
+            if (stream) {
+                receive_and_check(slot);
+            }
+        } else if (action < 92) {
+            if (stream) {
+                tcp_send(slot, data, rnd(sizeof data), 500);
+            }
+        } else if (action < 94) {
+            tcp_listen((uint16_t)(80 + rnd(3)));
+        } else if (action < 97) {
+            established += tcp_accept(slot, rnd(2) * 50) >= 0;
+        } else if (action < 98) {
+            established += tcp_connect(PEER_IP, (uint16_t)(1000 + rnd(12)), 800) >= 0;
+        } else if (stream || rnd(8) == 0) {
+            tcp_close(slot);
+        }
+        now += rnd(20);
+        sound = consistent();
+        if (!sound) {
+            fprintf(stderr, "step %d (action %u): the connection table is inconsistent\n", step,
+                    action);
+        }
+    }
+    CHECK_EQ(sound, 1);
+    for (int i = 0; i < TCP_CONNECTIONS; i++) {
+        tcp_close(i);
+    }
+    for (int i = 0; i < TCP_CONNECTIONS; i++) {
+        tcp_close(i); /* what a listener's end released */
+    }
+    CHECK_EQ(blocks, 0u);
+    /* The run reached the states it is meant to test. */
+    CHECK_EQ(established > 100 && bytes_checked > 100000 && segments_out > 10000, 1);
+    fprintf(stderr, "tcp: %zu segments in, %zu out, %zu connections, %zu bytes checked\n",
+            segments_in, segments_out, established, bytes_checked);
     UNIT_TEST_MAIN_END("tcp");
 }
