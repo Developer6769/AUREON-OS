@@ -307,7 +307,6 @@ RUN_DISK := $(BUILD_DIR)/disk.img
 QEMU_FLAGS := \
 	-machine q35 \
 	-m 256M \
-	-no-reboot \
 	-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 	-drive if=pflash,format=raw,file=$(OVMF_VARS_COPY) \
 	-cdrom $(ISO_IMAGE) \
@@ -422,7 +421,7 @@ $(OVMF_VARS_COPY): $(OVMF_VARS)
 
 # Headless: serial console on this terminal. Quit QEMU with Ctrl-A then X.
 run: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
-	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio
+	$(QEMU) $(QEMU_FLAGS) -no-reboot -display none -serial mon:stdio
 
 # With a display window (framebuffer), serial still on this terminal, and
 # the PC speaker played through PulseAudio (WSLg and most Linux desktops
@@ -433,7 +432,7 @@ run-gui: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
 
 # Freeze at startup and wait for GDB on localhost:1234. See docs/BUILDING.md.
 debug: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
-	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio -s -S
+	$(QEMU) $(QEMU_FLAGS) -no-reboot -display none -serial mon:stdio -s -S
 
 # The tests start from the system variable store; boot_test.py gives each boot
 # its own copy, so one interrupted run cannot leave a corrupt store behind.
