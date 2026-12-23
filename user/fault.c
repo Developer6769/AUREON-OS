@@ -180,8 +180,9 @@ int main(int argc, char **argv)
     if (what[0] == 'd') {
         /* Its own directory, from the shell at start: a later cd in the
          * shell must not move where "mark" is looked for. Silent until
-         * then: it runs in the background, beside the shell's prompt. */
-        sleep_ms(2000);
+         * then: it runs in the background, beside the shell's prompt, while the
+         * test types two more lines (2 s, more on a busy machine). */
+        sleep_ms(6000);
         char text[32] = {0};
         const long got = read_file("mark", text, sizeof text - 1);
         print(got > 0 ? "fault: mark in my directory: " : "fault: no mark in my directory\n");

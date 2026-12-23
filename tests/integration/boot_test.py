@@ -29,6 +29,7 @@ import os
 import dataclasses
 import datetime
 import queue
+import random
 import re
 import shlex
 import shutil
@@ -386,9 +387,20 @@ threading.Thread(target=HTTP_SERVER.serve_forever, daemon=True).start()
 # guest's port 8080. Once httpd says it is serving, a thread fetches pages
 # from it; each request goes out only if the one before came back right, so
 # the guest's log of requests shows that they did.
-with socket.socket() as _probe:
-    _probe.bind(("127.0.0.1", 0))
-    HTTPD_HOST_PORT = _probe.getsockname()[1]
+def free_port(kind: socket.SocketKind) -> int:
+    """A free host port for QEMU to forward, below the ones the system hands
+    out by itself: another test running now could be given one of those."""
+    while True:
+        port = random.randrange(10000, 32000)
+        with socket.socket(socket.AF_INET, kind) as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
+
+
+HTTPD_HOST_PORT = free_port(socket.SOCK_STREAM)
 HTTPD_SERVING = threading.Event()
 
 
@@ -446,9 +458,7 @@ def serve_udp_echo() -> None:
 
 
 threading.Thread(target=serve_udp_echo, daemon=True).start()
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as _probe:
-    _probe.bind(("127.0.0.1", 0))
-    UDP_LISTEN_HOST_PORT = _probe.getsockname()[1]
+UDP_LISTEN_HOST_PORT = free_port(socket.SOCK_DGRAM)
 UDP_LISTENING = threading.Event()
 
 
@@ -884,8 +894,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("fault dir &") + ("ret",), [
         lit(f"{PROMPT}fault dir &"), r"\[[0-9]+\] fault started in the background"]),
     (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
-    (keys_for("sleep 4") + ("ret",), [
-        lit(f"{PROMPT}sleep 4"), lit("fault: mark in my directory: here")]),
+    (keys_for("sleep 7") + ("ret",), [
+        lit(f"{PROMPT}sleep 7"), lit("fault: mark in my directory: here")]),
     (keys_for("rm /tmp/mark") + ("ret",), [lit(f"{PROMPT}rm /tmp/mark")]),
     # A program starts a child and waits for it: spawn and wait.
     (keys_for("spawn hello x") + ("ret",), [
