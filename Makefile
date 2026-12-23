@@ -399,7 +399,7 @@ $(ISO_IMAGE): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
 FALLBACK_ISO := $(BUILD_DIR)/fallback.iso
 
 $(FALLBACK_ISO): $(KERNEL_ELF) $(LIMINE_CONF) $(DEPS_STAMP)
-	$(call build_iso,$(BUILD_DIR)/fallback-root,$@,ioapic=off lapictimer=off)
+	$(call build_iso,$(BUILD_DIR)/fallback-root,$@,ioapic=off lapictimer=off dhcplease=4)
 
 # Fault-injection images: the same kernel, booted with selftest=<case> (see
 # kernel/selftest.h). One image per case.

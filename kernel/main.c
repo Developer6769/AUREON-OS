@@ -905,6 +905,11 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     init_serial_input();
     init_pci();
     net_init();
+    const char *seconds;
+    size_t seconds_length;
+    if (cmdline_find(kernel_cmdline, "dhcplease", &seconds, &seconds_length)) {
+        net_limit_lease((uint32_t)parse_decimal(&seconds, seconds + seconds_length));
+    }
     net_dhcp();
     vfs_init();
     vfs_mount_disk();

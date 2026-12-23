@@ -63,6 +63,15 @@ int main(void)
     CHECK_EQ(message[249], 54);
     CHECK_EQ(net_get32(message + 251), 0x0a000202u);
 
+    /* To renew: the address as the client's own, neither option. */
+    CHECK_EQ(net_get32(message + 12), 0);
+    CHECK_EQ(dhcp_build(message, sizeof message, DHCP_REQUEST, 7, mac, 0x0a00020f, 0, NULL),
+             DHCP_BUILD_SIZE);
+    CHECK_EQ(net_get16(message + 10), 0);
+    CHECK_EQ(net_get32(message + 12), 0x0a00020fu);
+    CHECK_EQ(message[242], DHCP_REQUEST);
+    CHECK_EQ(message[243], 55);
+
     struct dhcp_reply reply;
     size_t n = make_reply(message, 42, DHCP_OFFER, false);
     CHECK_EQ(dhcp_parse(message, n, 42, mac, &reply), true);

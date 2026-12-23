@@ -217,7 +217,7 @@ POWER_EXIT_SECONDS = 10
 # Fallback: the PICs and the PIT, as on a machine with no usable I/O APIC
 # or LAPIC timer: the keyboard must still type, and `sleep` must still wake.
 # Ends turning the machine off.
-FALLBACK_CMDLINE = "ioapic=off lapictimer=off"
+FALLBACK_CMDLINE = "ioapic=off lapictimer=off dhcplease=4"
 # SMP: four CPUs. The APs start, every CPU allocates at once, a TLB
 # shootdown reaches them all; then every CPU runs threads: pinned and free
 # kernel threads at once, then four programs at once, after which every
@@ -1807,6 +1807,12 @@ FALLBACK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("sleep 1") + ("ret",), [lit(f"{PROMPT}sleep 1")]),
     (keys_for("uptime") + ("ret",), [
         lit(f"{PROMPT}uptime"), r"up [0-9]+\.[0-9]{2} s \([1-9][0-9]* timer ticks\)"]),
+    # A 4-second DHCP lease: more than one passes, and the address stays.
+    (keys_for("sleep 5") + ("ret",), [lit(f"{PROMPT}sleep 5")]),
+    (keys_for("ifconfig") + ("ret",), [
+        lit(f"{PROMPT}ifconfig"),
+        lit("      address 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3"),
+        r"      DHCP lease: [1-4] s left, renewed [1-9][0-9]* times?"]),
     SHUTDOWN_STEP,
 ]
 

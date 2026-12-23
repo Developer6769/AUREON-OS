@@ -28,7 +28,9 @@ enum dhcp_type {
 };
 
 /* A DISCOVER, or a REQUEST for `requested` from `server` (both ignored for
- * a DISCOVER), into `out` (DHCP_BUILD_SIZE bytes or more). The size, or 0. */
+ * a DISCOVER), into `out` (DHCP_BUILD_SIZE bytes or more). A REQUEST with
+ * `server` 0 is one to renew the lease of `requested`, which is in use. The
+ * size, or 0. */
 size_t dhcp_build(uint8_t *out, size_t size, enum dhcp_type type, uint32_t xid,
                   const uint8_t mac[6], net_ip requested, net_ip server, const char *hostname);
 

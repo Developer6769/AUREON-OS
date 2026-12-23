@@ -30,6 +30,14 @@ void net_init(void);
  * logs the result. False (keeping the old ones) if none answered. */
 bool net_dhcp(void);
 
+/* Treat every lease as no longer than this (dhcplease= on the command line):
+ * for testing its renewal. */
+void net_limit_lease(uint32_t seconds);
+
+/* The DHCP lease: the time left and how often it was renewed. False without
+ * one (a fixed address, or a lease with no end). */
+bool net_lease(uint32_t *seconds_left, uint32_t *renewals);
+
 /* Whether there is a card; its MAC address and the configuration if so. */
 bool net_info(uint8_t mac[6], struct net_config *config);
 

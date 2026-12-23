@@ -2512,6 +2512,14 @@ static void command_ifconfig(size_t argc, char **argv)
     write_ip(config.gateway);
     console_write(", DNS ");
     write_ip(config.dns);
+    uint32_t left, renewals;
+    if (net_lease(&left, &renewals)) {
+        console_write("\n      DHCP lease: ");
+        write_dec(left);
+        console_write(" s left, renewed ");
+        write_dec(renewals);
+        console_write(renewals == 1 ? " time" : " times");
+    }
     uint64_t sent, received, errors;
     nic_counters(&sent, &received, &errors);
     console_write("\n      frames: ");
