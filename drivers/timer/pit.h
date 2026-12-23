@@ -36,4 +36,9 @@ void pit_stop_interrupts(void);
 uint32_t pit_divisor(void);
 uint64_t pit_tick_length_ns(void);
 
+/* The PC speaker, which channel 2 drives: a square wave of `hz` (silence
+ * for a frequency the PIT cannot make), and off. */
+void pit_speaker_tone(uint32_t hz);
+void pit_speaker_off(void);
+
 #endif /* AUREON_DRIVERS_TIMER_PIT_H */
