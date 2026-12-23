@@ -52,8 +52,9 @@ const char *i8042_result_name(enum i8042_result result);
 bool i8042_read_keyboard_byte(uint8_t *byte);
 
 /* Turn on the mouse on the second port, reporting on IRQ 12. False if
- * there is none. Once is enough; again does nothing. */
-bool i8042_enable_mouse(void);
+ * there is none. Once is enough; again does nothing. *wheel: it has one,
+ * and its packets are 4 bytes. */
+bool i8042_enable_mouse(bool *wheel);
 
 /* A waiting byte from the mouse, without waiting. */
 bool i8042_read_mouse_byte(uint8_t *byte);

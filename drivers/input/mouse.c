@@ -1,7 +1,8 @@
 /*
  * drivers/input/mouse.c - The PS/2 mouse. See mouse.h.
  *
- * Each packet is three bytes: buttons and signs, then the X and Y movement
+ * Each packet is three bytes, four from a mouse with a wheel (the last is its
+ * notches, 4 bits): buttons and signs, then the X and Y movement
  * (9-bit two's complement with the sign bits from the first byte; Y grows
  * upward). The first byte always has bit 3 set, which is how a lost byte is
  * noticed and the stream put back in step.
@@ -32,8 +33,9 @@
  * bound only guards against a controller that never empties. */
 #define BYTES_PER_IRQ 4096u
 
-static uint8_t packet[3];
+static uint8_t packet[4];
 static unsigned int have;
+static bool has_wheel;
 static volatile int32_t moved_x, moved_y;
 static volatile uint8_t held;
 static volatile uint32_t clicks;
@@ -145,6 +147,9 @@ static void take_packet(void)
     }
     if (!absolute) { /* with the vmmouse, the buttons come from it */
         set_buttons(flags & (MOUSE_LEFT | MOUSE_RIGHT | MOUSE_MIDDLE));
+        if (has_wheel) {
+            wheel = wheel + (int32_t)(packet[3] & 7) - (int32_t)(packet[3] & 8);
+        }
     }
 }
 
@@ -158,7 +163,7 @@ static void mouse_irq_handler(struct interrupt_frame *frame)
             continue; /* out of step: wait for a first byte */
         }
         packet[have++] = byte;
-        if (have == 3) {
+        if (have == (has_wheel ? 4u : 3u)) {
             take_packet();
             have = 0;
         }
@@ -176,7 +181,7 @@ bool mouse_init(void)
         return true;
     }
     const bool enabled = cpu_interrupts_save();
-    ready = i8042_enable_mouse();
+    ready = i8042_enable_mouse(&has_wheel);
     if (ready) {
         absolute = vmmouse_enable();
         irq_register(I8042_MOUSE_IRQ, mouse_irq_handler);

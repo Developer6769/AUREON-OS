@@ -1698,12 +1698,14 @@ def check_screen(monitor: Path, captured: list[str], pending: str,
         # compared without trailing spaces.
         expected.extend((row.rstrip(), colors[i * columns:(i + 1) * columns])
                         for i, row in enumerate(rows_text))
+    # The mouse wheel moves the view 3 rows a notch.
     # PageUp moves the view back half a screen at a time, as far as the
     # scrollback goes; the cursor bar is not drawn while it is moved.
     oldest = min(max(len(expected) - rows, 0), SCROLLBACK_ROWS)
     back = 0
     for key in keys:
-        step = {"pgup": rows // 2, "pgdn": -(rows // 2)}.get(key, 0)
+        step = {"pgup": rows // 2, "pgdn": -(rows // 2),
+                "mouse_move 0 0 1": 3, "mouse_move 0 0 -1": -3}.get(key, 0)
         back = min(max(back + step, 0), oldest)
     visible = expected[max(len(expected) - rows - back, 0):len(expected) - back]
     cursor = (len(as_shown(pending)), len(visible) - 1) if back == 0 else None
@@ -1742,6 +1744,10 @@ VIRTIO_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
                                f"wget {HTTP_URL}/hello.txt /tmp/hello.txt", "cat /tmp/hello.txt",
                                "ifconfig")
 ] + [
+    # The wheel of a PS/2 mouse (this machine has no vmmouse) moves the view.
+    ((ScreenCheck(PROMPT, ("mouse_move 0 0 1",) * 3 + ("mouse_move 0 0 -1",)), "ret")
+     + keys_for("echo wheel") + ("ret",), [
+        lit(PROMPT.rstrip()), lit(f"{PROMPT}echo wheel"), lit("wheel")]),
     # 200000 bytes: the receive ring goes round many times.
     (keys_for(f"wget {HTTP_URL}/big.bin /tmp") + ("ret",), [
         lit(f"{PROMPT}wget {HTTP_URL}/big.bin /tmp"),
@@ -2239,7 +2245,7 @@ def typing_points(case: str) -> dict[int, tuple[str, ...]]:
 def build_command(args: argparse.Namespace) -> list[str]:
     return [
         *shlex.split(args.qemu),
-        "-machine", "q35,i8042=off" if args.case == "usb" else "q35",
+        "-machine", {"usb": "q35,i8042=off", "virtio": "q35,vmport=off"}.get(args.case, "q35"),
         *(["-device", "intel-iommu", "-device", "qemu-xhci,addr=05.0", "-device", "usb-kbd,id=kbd0",
            "-device", "usb-mouse"] if args.case == "usb" else []),
         # QEMU's default processor, plus SMEP and SMAP, which the kernel
