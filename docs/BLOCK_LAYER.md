@@ -9,11 +9,10 @@ small and change no driver's behaviour; the rest builds on them.
   directly and asked `ahci_disk()` for the size. One AHCI disk was the only
   disk there could be; virtio-blk or NVMe would have meant editing the VFS.
   Nothing checked a request's range before the driver.
-- **Drivers:** `kmain()` calls each driver's init in a fixed order
-  (`ahci_init()`, `nic_init()`, ...), and each looks through the PCI
-  functions itself (`pci_find_class()`, the NIC's own id list). Nothing
-  records which driver took which device, and two drivers could take the
-  same one.
+- **Drivers:** `kmain()` called each driver's init in a fixed order
+  (`ahci_init()`, `nic_init()`, ...), and each looked through the PCI
+  functions itself. Nothing recorded which driver took which device, and
+  two drivers could take the same one.
 
 ## 2. Target
 
@@ -23,7 +22,7 @@ small and change no driver's behaviour; the rest builds on them.
  block devices                         kernel/block.c: "ahci0", "nvme0", later "vblk0"
    │ read / write (context)
  drivers                               drivers/storage/ahci.c, nvme.c, later virtio_blk.c
-   ▲ probe(function)
+   ▲ attach(function)
  PCI driver registry                   one table: class or vendor:device → driver
    ▲
  pci_scan()                            drivers/pci/pci.c
@@ -39,23 +38,22 @@ small and change no driver's behaviour; the rest builds on them.
 - The VFS mounts the first registered device at `/disk`. Several disks and
   a mount table come with VFS step 3 (docs/VFS_DESIGN.md).
 - `struct pci_driver`: a name, what it matches (class/subclass/interface,
-  or vendor and device ids), and `probe(function)`. The registry walks the
-  functions once, offers each to the first matching driver, and records
-  the owner; `/proc/pci` (or the `pci` command) shows it.
+  or vendor and device ids), and `attach(function)`. The registry offers
+  each driver the functions it matches and records the owner; the `pci`
+  command shows it.
 
 ## 3. Steps
 
 1. **Block devices (done):** `kernel/block.c`, AHCI registers `ahci0`, the
    VFS mounts through it. Unit test with a RAM disk (`test_block`).
-2. **PCI driver registry:** the table and probe; AHCI and the network
-   cards converted; owner per function shown. No change in which device a
-   driver takes.
+2. **PCI driver registry (done):** `drivers/pci/pci.c`; AHCI, NVMe and the
+   network cards converted. See [PCI.md](PCI.md).
 3. **virtio-blk:** a second storage driver, tested in QEMU, registering
    `vblk0`.
 4. **Request queues:** a queue per device, requests completed by interrupt
    and waited for with wait queues (kernel/waitq.c), so callers need not
    hold the driver's lock for the whole transfer.
-5. **NVMe (done, ahead of 2 to 4):** `drivers/storage/nvme.c` registers
+5. **NVMe (done, ahead of 3 and 4):** `drivers/storage/nvme.c` registers
    `nvme0`: namespace 1, one pair of I/O queues, one command at a time,
    polled. The VFS mounts the first registered disk, so with a SATA disk
    too, that one is `/disk`.

@@ -11,6 +11,7 @@
 #include "drivers/net/virtio_net.h"
 
 #include "arch/x86_64/io.h"
+#include "drivers/net/nic.h"
 #include "drivers/pci/pci.h"
 #include "kernel/console.h"
 #include "lib/string.h"
@@ -76,7 +77,6 @@ struct queue {
 };
 
 static uint16_t io;
-static bool running;
 static bool have_status;
 static const struct pci_function *device;
 static uint16_t config_move; /* MSIX_CONFIG_MOVE once MSI-X is on */
@@ -112,25 +112,23 @@ static bool setup_queue(unsigned int index)
     const uint64_t avail_end = 16u * q->size + 6u + 2u * q->size;
     const uint64_t bytes = align_page(avail_end) + align_page(6u + 8u * q->size);
     const uint64_t pages = bytes / PMM_PAGE_SIZE;
-    const uint64_t phys = pmm_alloc_pages(pages);
-    if (phys == PMM_NO_PAGE) {
+    uint64_t phys;
+    uint8_t *base = dma_alloc(device, (unsigned int)pages, &phys);
+    if (base == NULL) {
         return false;
-    }
-    uint8_t *base = pmm_physical_to_virtual(phys);
-    for (uint64_t i = 0; i < bytes; i++) {
-        base[i] = 0;
     }
     q->desc = (volatile struct desc *)(volatile void *)base;
     q->avail = (volatile uint16_t *)(volatile void *)(base + 16u * q->size);
     q->used = (volatile uint16_t *)(volatile void *)(base + align_page(avail_end));
     for (unsigned int i = 0; i < BUFFERS; i += 2) {
-        const uint64_t page = pmm_alloc_page();
-        if (page == PMM_NO_PAGE) {
+        uint64_t page;
+        uint8_t *memory = dma_alloc(device, 1, &page);
+        if (memory == NULL) {
             return false;
         }
         for (unsigned int k = 0; k < 2; k++) {
             q->buffer_phys[i + k] = page + k * BUFFER_SIZE;
-            q->buffers[i + k] = (uint8_t *)pmm_physical_to_virtual(page) + k * BUFFER_SIZE;
+            q->buffers[i + k] = memory + k * BUFFER_SIZE;
         }
     }
     for (unsigned int i = 0; i < BUFFERS; i++) {
@@ -143,19 +141,6 @@ static bool setup_queue(unsigned int index)
     return true;
 }
 
-static const struct pci_function *find_card(void)
-{
-    for (size_t i = 0; i < pci_function_count(); i++) {
-        const struct pci_function *f = pci_function_at(i);
-        /* 0x1000: the transitional network device, with the legacy
-         * interface. */
-        if (f->vendor_id == 0x1af4 && f->device_id == 0x1000) {
-            return f;
-        }
-    }
-    return NULL;
-}
-
 static void fail(const char *why)
 {
     outb((uint16_t)(io + REG_STATUS), STATUS_FAILED);
@@ -164,11 +149,114 @@ static void fail(const char *why)
     console_putc('\n');
 }
 
-bool virtio_net_init(void)
+static bool link_up(void)
 {
-    const struct pci_function *card = find_card();
-    if (card == NULL) {
+    return !have_status || (inw((uint16_t)(io + REG_NET_STATUS + config_move)) & 1) != 0;
+}
+
+/* Queue `index`'s events by MSI-X entry `entry`, or none for NO_VECTOR. */
+static bool set_queue_vector(uint16_t index, uint16_t entry)
+{
+    outw((uint16_t)(io + REG_QUEUE_SELECT), index);
+    outw((uint16_t)(io + REG_QUEUE_VECTOR), entry);
+    return inw((uint16_t)(io + REG_QUEUE_VECTOR)) == entry;
+}
+
+static bool enable_interrupts(uint8_t apic_id, uint8_t vector)
+{
+    if (!pci_enable_msix(device, apic_id, vector)) {
         return false;
+    }
+    config_move = MSIX_CONFIG_MOVE;
+    outw((uint16_t)(io + REG_CONFIG_VECTOR), NO_VECTOR);
+    /* Sent buffers are taken back at the next send: no interrupt for them. */
+    set_queue_vector(TX, NO_VECTOR);
+    return set_queue_vector(RX, 0);
+}
+
+static bool send(const void *frame, size_t size)
+{
+    struct queue *tx = &queues[TX];
+    /* Take back the buffers the device has finished with. */
+    while (tx->last_used != tx->used[1]) {
+        tx->last_used++;
+        tx_in_flight--;
+    }
+    if (tx_in_flight == BUFFERS) {
+        return false;
+    }
+    const unsigned int d = tx_next;
+    tx_next = (tx_next + 1) % BUFFERS;
+    uint8_t *buffer = tx->buffers[d];
+    memset(buffer, 0, HEADER_SIZE); /* no checksum offload, no segmentation */
+    memcpy(buffer + HEADER_SIZE, frame, size);
+    tx->desc[d].length = (uint32_t)(HEADER_SIZE + size);
+    const uint16_t index = tx->avail[1];
+    tx->avail[2 + index % tx->size] = (uint16_t)d;
+    barrier();
+    tx->avail[1] = (uint16_t)(index + 1);
+    tx_in_flight++;
+    barrier();
+    outw((uint16_t)(io + REG_QUEUE_NOTIFY), TX);
+    frames_sent++;
+    return true;
+}
+
+static size_t receive(void *buffer)
+{
+    struct queue *rx = &queues[RX];
+    for (;;) {
+        if (rx->last_used == rx->used[1]) {
+            return 0;
+        }
+        barrier();
+        const volatile struct used_elem *e = &used_ring(rx)[rx->last_used % rx->size];
+        const uint32_t id = e->id;
+        const uint32_t length = e->length;
+        rx->last_used++;
+        size_t size = 0;
+        const bool good =
+            id < BUFFERS && length > HEADER_SIZE && length - HEADER_SIZE <= NIC_FRAME_MAX;
+        if (good) {
+            size = length - HEADER_SIZE;
+            memcpy(buffer, rx->buffers[id] + HEADER_SIZE, size);
+        }
+        if (id < BUFFERS) { /* the buffer back to the device */
+            const uint16_t index = rx->avail[1];
+            rx->avail[2 + index % rx->size] = (uint16_t)id;
+            barrier();
+            rx->avail[1] = (uint16_t)(index + 1);
+            barrier();
+            outw((uint16_t)(io + REG_QUEUE_NOTIFY), RX);
+        }
+        if (good) {
+            frames_received++;
+            return size;
+        }
+        frames_bad++;
+    }
+}
+
+static void counters(uint64_t *sent, uint64_t *received, uint64_t *errors)
+{
+    *sent = frames_sent;
+    *received = frames_received;
+    *errors = frames_bad;
+}
+
+static struct nic virtio_nic = {
+    .driver = "virtio-net",
+    .link_up = link_up,
+    .send = send,
+    .receive = receive,
+    .counters = counters,
+    .enable_interrupts = enable_interrupts,
+};
+
+static bool attach(const struct pci_function *card)
+{
+    if (nic_driver()[0] != '\0') {
+        return false; /* one network card is used */
     }
     const uint32_t bar = pci_read32(card, PCI_REG_BAR(0));
     if ((bar & 1) == 0) {
@@ -177,9 +265,7 @@ bool virtio_net_init(void)
     }
     device = card;
     io = (uint16_t)(bar & ~3u);
-    pci_write32(card, PCI_REG_COMMAND,
-                (pci_read32(card, PCI_REG_COMMAND) & 0xffffu) | PCI_COMMAND_IO |
-                    PCI_COMMAND_BUS_MASTER | PCI_COMMAND_NO_INTERRUPTS);
+    pci_enable(card, PCI_COMMAND_IO | PCI_COMMAND_BUS_MASTER);
 
     outb((uint16_t)(io + REG_STATUS), 0); /* reset */
     outb((uint16_t)(io + REG_STATUS), STATUS_ACKNOWLEDGE);
@@ -209,135 +295,15 @@ bool virtio_net_init(void)
     outb((uint16_t)(io + REG_STATUS), STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_DRIVER_OK);
     barrier();
     outw((uint16_t)(io + REG_QUEUE_NOTIFY), RX);
-    running = true;
 
-    static const char hex[] = "0123456789abcdef";
-    char text[18];
-    for (int i = 0; i < 6; i++) {
-        text[3 * i] = hex[mac_address[i] >> 4];
-        text[3 * i + 1] = hex[mac_address[i] & 15];
-        text[3 * i + 2] = i < 5 ? ':' : '\0';
-    }
-    char description[PCI_DESCRIPTION_SIZE];
-    pci_describe(card, description, sizeof description);
-    console_write("[net] ");
-    console_write(description);
-    console_write(" (virtio-net), MAC ");
-    console_write(text);
-    console_write(virtio_net_link_up() ? ", link up\n" : ", link down\n");
+    memcpy(virtio_nic.mac, mac_address, sizeof mac_address);
+    char description[PCI_DESCRIPTION_SIZE + sizeof " (virtio-net)"];
+    pci_describe(card, description, PCI_DESCRIPTION_SIZE);
+    memcpy(description + strlen(description), " (virtio-net)", sizeof " (virtio-net)");
+    nic_register(&virtio_nic, description);
     return true;
 }
 
-bool virtio_net_present(uint8_t mac[6])
-{
-    if (running) {
-        for (int i = 0; i < 6; i++) {
-            mac[i] = mac_address[i];
-        }
-    }
-    return running;
-}
-
-bool virtio_net_link_up(void)
-{
-    if (!running) {
-        return false;
-    }
-    return !have_status || (inw((uint16_t)(io + REG_NET_STATUS + config_move)) & 1) != 0;
-}
-
-/* Queue `index`'s events by MSI-X entry `entry`, or none for NO_VECTOR. */
-static bool set_queue_vector(uint16_t index, uint16_t entry)
-{
-    outw((uint16_t)(io + REG_QUEUE_SELECT), index);
-    outw((uint16_t)(io + REG_QUEUE_VECTOR), entry);
-    return inw((uint16_t)(io + REG_QUEUE_VECTOR)) == entry;
-}
-
-bool virtio_net_enable_interrupts(uint8_t apic_id, uint8_t vector)
-{
-    if (!running || !pci_enable_msix(device, apic_id, vector)) {
-        return false;
-    }
-    config_move = MSIX_CONFIG_MOVE;
-    outw((uint16_t)(io + REG_CONFIG_VECTOR), NO_VECTOR);
-    /* Sent buffers are taken back at the next send: no interrupt for them. */
-    set_queue_vector(TX, NO_VECTOR);
-    return set_queue_vector(RX, 0);
-}
-
-bool virtio_net_send(const void *frame, size_t size)
-{
-    if (!running || size == 0 || size > VIRTIO_NET_FRAME_MAX) {
-        return false;
-    }
-    struct queue *tx = &queues[TX];
-    /* Take back the buffers the device has finished with. */
-    while (tx->last_used != tx->used[1]) {
-        tx->last_used++;
-        tx_in_flight--;
-    }
-    if (tx_in_flight == BUFFERS) {
-        return false;
-    }
-    const unsigned int d = tx_next;
-    tx_next = (tx_next + 1) % BUFFERS;
-    uint8_t *buffer = tx->buffers[d];
-    memset(buffer, 0, HEADER_SIZE); /* no checksum offload, no segmentation */
-    memcpy(buffer + HEADER_SIZE, frame, size);
-    tx->desc[d].length = (uint32_t)(HEADER_SIZE + size);
-    const uint16_t index = tx->avail[1];
-    tx->avail[2 + index % tx->size] = (uint16_t)d;
-    barrier();
-    tx->avail[1] = (uint16_t)(index + 1);
-    tx_in_flight++;
-    barrier();
-    outw((uint16_t)(io + REG_QUEUE_NOTIFY), TX);
-    frames_sent++;
-    return true;
-}
-
-size_t virtio_net_receive(void *buffer)
-{
-    if (!running) {
-        return 0;
-    }
-    struct queue *rx = &queues[RX];
-    for (;;) {
-        if (rx->last_used == rx->used[1]) {
-            return 0;
-        }
-        barrier();
-        const volatile struct used_elem *e = &used_ring(rx)[rx->last_used % rx->size];
-        const uint32_t id = e->id;
-        const uint32_t length = e->length;
-        rx->last_used++;
-        size_t size = 0;
-        const bool good =
-            id < BUFFERS && length > HEADER_SIZE && length - HEADER_SIZE <= VIRTIO_NET_FRAME_MAX;
-        if (good) {
-            size = length - HEADER_SIZE;
-            memcpy(buffer, rx->buffers[id] + HEADER_SIZE, size);
-        }
-        if (id < BUFFERS) { /* the buffer back to the device */
-            const uint16_t index = rx->avail[1];
-            rx->avail[2 + index % rx->size] = (uint16_t)id;
-            barrier();
-            rx->avail[1] = (uint16_t)(index + 1);
-            barrier();
-            outw((uint16_t)(io + REG_QUEUE_NOTIFY), RX);
-        }
-        if (good) {
-            frames_received++;
-            return size;
-        }
-        frames_bad++;
-    }
-}
-
-void virtio_net_counters(uint64_t *sent, uint64_t *received, uint64_t *errors)
-{
-    *sent = frames_sent;
-    *received = frames_received;
-    *errors = frames_bad;
-}
+/* 0x1000: the transitional network device, with the legacy interface. */
+static const struct pci_match virtio_matches[] = {PCI_MATCH_DEVICE(0x1af4, 0x1000)};
+const struct pci_driver virtio_net_driver = {"virtio-net", virtio_matches, 1, attach};

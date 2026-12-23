@@ -73,7 +73,7 @@ tested in QEMU only, never on real hardware.
 | ext2 | `lib/ext2.c` | Partial: read-only (files, directories, holes, indirect blocks); mounted at `/disk` when the disk holds no FAT; no writes, links or ext3/4 features |
 | Block devices | `kernel/block.c` | Implemented ([BLOCK_LAYER.md](BLOCK_LAYER.md), step 1): drivers register a named device (sector count, read and write); every request is range-checked there; the VFS mounts the first device at `/disk`. No request queue yet; one disk mounted |
 | Block storage | `drivers/storage/ahci.c`, `nvme.c` | Partial: one AHCI port, completed by MSI (polled without it), restarted after a failed command, which is tried once more; one NVMe namespace, polled; a one-page bounce buffer and one command at a time each; the file system flushes the disk's own cache; no request queue |
-| PCI | `drivers/pci/` | Partial: bus scan by port I/O; no driver registration or matching |
+| PCI | `drivers/pci/` | Implemented ([PCI.md](PCI.md)): bus scan by port I/O, a driver table matched by ids or class, MSI and MSI-X; no hot-plug, no ECAM |
 | Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`; frames handled by the `net` thread, on the e1000e's MSI or virtio-net's MSI-X; the older 82540EM is polled every 10 ms |
 | Network stack | `kernel/net.c`, `kernel/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |
 | Console and shell | `kernel/console.c`, `kernel/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |

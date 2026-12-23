@@ -24,7 +24,9 @@
 #include "arch/x86_64/tss.h"
 #include "drivers/input/i8042.h"
 #include "drivers/input/keyboard.h"
+#include "drivers/net/e1000.h"
 #include "drivers/net/nic.h"
+#include "drivers/net/virtio_net.h"
 #include "drivers/pci/pci.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/storage/ahci.h"
@@ -687,6 +689,14 @@ static void init_pci(void)
     if (found > pci_function_count()) {
         console_write("[pci]   (only the first 64 are listed)\n");
     }
+
+    /* In this order: of two disks, or two network cards, the first is used. */
+    static const struct pci_driver *const drivers[] = {&ahci_driver, &nvme_driver, &e1000_driver,
+                                                       &virtio_net_driver};
+    pci_attach_drivers(drivers, sizeof drivers / sizeof drivers[0]);
+    if (nic_driver()[0] == '\0') {
+        console_write("[net] no supported network card\n");
+    }
 }
 
 /* Sleep forever, waking only for interrupts (the timer keeps ticking). */
@@ -867,9 +877,6 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     const bool have_keyboard = init_keyboard();
     init_serial_input();
     init_pci();
-    ahci_init();
-    nvme_init();
-    nic_init();
     net_init();
     net_dhcp();
     vfs_init();

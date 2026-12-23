@@ -85,11 +85,10 @@ Dependencies are in brackets.
    wake-ups (a per-thread wake-up flag); `wait`, thread end, pipes,
    keyboard and serial input (COM1 on IRQ 4), the kernel shell's waits and
    AHCI completion sleep until woken. Left: the desktop's input loop. [6]
-9. **Block-device layer and driver registry** (audit A4, A5; in progress,
-   [BLOCK_LAYER.md](BLOCK_LAYER.md)): done, a `struct block_device`
-   registered by drivers and mounted by the VFS (AHCI as `ahci0`); next,
-   PCI drivers matched from one table; then virtio-blk, request queues and
-   NVMe. [8]
+9. **Block-device layer and driver registry** (audit A4, A5; done,
+   [BLOCK_LAYER.md](BLOCK_LAYER.md)): a `struct block_device` registered by
+   drivers and mounted by the VFS (`ahci0`, `nvme0`), and PCI drivers
+   matched from one table. Left: virtio-blk, request queues. [8]
 
 ### P2: capabilities
 
@@ -115,8 +114,7 @@ Dependencies are in brackets.
    `memtest`); copy-on-write waits for `fork`. [P1.1]
 6. **Storage:** ext2 read-only is done (`lib/ext2.c`: a disk without FAT
    that holds ext2 mounts at `/disk`, read-only; fuzzed in `test_ext2`).
-   Left: ext2 writes, a block device interface with a request queue,
-   NVMe, a driver registry with PCI matching. [P1.5]
+   Left: ext2 writes, a request queue. [P1.5]
 7. **Desktop in user space:** a framebuffer mapping and input events by
    system call; a window manager process. [P1.2, 2.1]
 

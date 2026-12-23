@@ -3,77 +3,72 @@
  */
 #include "drivers/net/nic.h"
 
-#include "drivers/net/e1000.h"
-#include "drivers/net/virtio_net.h"
 #include "kernel/console.h"
+#include "lib/string.h"
 
-enum driver { NONE, E1000, VIRTIO };
-static enum driver driver;
+static const struct nic *card;
 
-bool nic_init(void)
+void nic_register(const struct nic *nic, const char *description)
 {
-    if (e1000_init()) {
-        driver = E1000;
-    } else if (virtio_net_init()) {
-        driver = VIRTIO;
-    } else {
-        console_write("[net] no supported network card\n");
-        return false;
+    static const char hex[] = "0123456789abcdef";
+    char text[18];
+    for (int i = 0; i < 6; i++) {
+        text[3 * i] = hex[nic->mac[i] >> 4];
+        text[3 * i + 1] = hex[nic->mac[i] & 15];
+        text[3 * i + 2] = i < 5 ? ':' : '\0';
     }
-    return true;
+    card = nic;
+    console_write("[net] ");
+    console_write(description);
+    console_write(", MAC ");
+    console_write(text);
+    console_write(nic->link_up() ? ", link up\n" : ", link down\n");
 }
 
 const char *nic_driver(void)
 {
-    return driver == E1000 ? "e1000" : driver == VIRTIO ? "virtio-net" : "";
+    return card != NULL ? card->driver : "";
 }
 
 bool nic_enable_interrupts(uint8_t apic_id, uint8_t vector)
 {
-    return driver == E1000    ? e1000_enable_interrupts(apic_id, vector)
-           : driver == VIRTIO ? virtio_net_enable_interrupts(apic_id, vector)
-                              : false;
+    return card != NULL && card->enable_interrupts(apic_id, vector);
 }
 
 void nic_interrupt_ack(void)
 {
-    if (driver == E1000) {
-        e1000_interrupt_ack();
+    if (card != NULL && card->interrupt_ack != NULL) {
+        card->interrupt_ack();
     }
 }
 
 bool nic_present(uint8_t mac[6])
 {
-    return driver == E1000    ? e1000_present(mac)
-           : driver == VIRTIO ? virtio_net_present(mac)
-                              : false;
+    if (card != NULL) {
+        memcpy(mac, card->mac, 6);
+    }
+    return card != NULL;
 }
 
 bool nic_link_up(void)
 {
-    return driver == E1000 ? e1000_link_up() : driver == VIRTIO ? virtio_net_link_up() : false;
+    return card != NULL && card->link_up();
 }
 
 bool nic_send(const void *frame, size_t size)
 {
-    return driver == E1000    ? e1000_send(frame, size)
-           : driver == VIRTIO ? virtio_net_send(frame, size)
-                              : false;
+    return card != NULL && size != 0 && size <= NIC_FRAME_MAX && card->send(frame, size);
 }
 
 size_t nic_receive(void *buffer)
 {
-    return driver == E1000    ? e1000_receive(buffer)
-           : driver == VIRTIO ? virtio_net_receive(buffer)
-                              : 0;
+    return card != NULL ? card->receive(buffer) : 0;
 }
 
 void nic_counters(uint64_t *sent, uint64_t *received, uint64_t *errors)
 {
     *sent = *received = *errors = 0;
-    if (driver == E1000) {
-        e1000_counters(sent, received, errors);
-    } else if (driver == VIRTIO) {
-        virtio_net_counters(sent, received, errors);
+    if (card != NULL) {
+        card->counters(sent, received, errors);
     }
 }

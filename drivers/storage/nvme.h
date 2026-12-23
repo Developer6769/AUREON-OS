@@ -10,10 +10,8 @@
 #ifndef AUREON_DRIVERS_STORAGE_NVME_H
 #define AUREON_DRIVERS_STORAGE_NVME_H
 
-#include <stdbool.h>
+struct pci_driver;
 
-/* Find the controller, start it and register its disk. False if there is
- * none, or not one it can use (logged). */
-bool nvme_init(void);
+extern const struct pci_driver nvme_driver;
 
 #endif /* AUREON_DRIVERS_STORAGE_NVME_H */
