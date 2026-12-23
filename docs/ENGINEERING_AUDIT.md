@@ -181,8 +181,9 @@ Smaller findings from the same pass:
   callers, was removed in the cleanup pass after 40a298a; bring back such
   a query with its first consumer.)
 - **TCP:** header parsing is unit-tested (`tests/unit/test_net.c`), but
-  the state machine in `kernel/tcp.c` (677 lines, untrusted input) has
-  no fuzz test, unlike AML and ext2.
+  the state machine in `kernel/tcp.c` had no fuzz test. **Fixed:**
+  `tests/unit/test_tcp.c` runs it against a hostile peer. It found that data
+  on a stray SYN was taken into an open connection, one byte off.
 - **ext2** is read-only; FAT is the only writable disk filesystem.
 
 **Selected next task: W1, wait queues.** It has no dependencies, it is

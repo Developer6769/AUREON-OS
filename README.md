@@ -37,7 +37,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
 | **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calendar, themes, clock and weather |
 | **Shell** | 81 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
-| **Tests** | 51 unit test programs, and a QEMU session of 905 checked lines typed on a virtual keyboard and read back from the screen |
+| **Tests** | 55 unit test programs, and a QEMU session of 905 checked lines typed on a virtual keyboard and read back from the screen |
 
 The whole list, with a boot log, is in [Features in detail](docs/FEATURES.md).
 
