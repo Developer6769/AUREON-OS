@@ -65,10 +65,11 @@ tested in QEMU only, never on real hardware.
 | Wait queues | `kernel/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), and AHCI completion. Not yet: the desktop's input loop, the network thread |
 | SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Experimental (four CPUs in QEMU, `make test-smp`): APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
-| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 40 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP sockets; no `fork` or signals |
+| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 42 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP sockets; no `fork` or signals |
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
-| FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; no permissions (FAT has none) |
+| FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; owners follow from the path (FAT keeps none) |
+| Users | `kernel/users.c`, `lib/accounts.c`, checks in `kernel/vfs.c` | Implemented: accounts, login, owners and permission bits; no groups (see SECURITY.md) |
 | ext2 | `lib/ext2.c` | Partial: read-only (files, directories, holes, indirect blocks); mounted at `/disk` when the disk holds no FAT; no writes, links or ext3/4 features |
 | Block devices | `kernel/block.c` | Implemented ([BLOCK_LAYER.md](BLOCK_LAYER.md), step 1): drivers register a named device (sector count, read and write); every request is range-checked there; the VFS mounts the first device at `/disk`. No request queue yet; one disk mounted |
 | Block storage | `drivers/storage/ahci.c`, `nvme.c` | Partial: one AHCI port, completed by MSI (polled without it), restarted after a failed command, which is tried once more; one NVMe namespace, polled; a one-page bounce buffer and one command at a time each; the file system flushes the disk's own cache; no request queue |
@@ -97,7 +98,7 @@ battery, the network receiver thread, then the shell. See [BOOT_PROCESS.md](BOOT
 
 Today the shell, the desktop, the text editor and every network service
 run in the kernel, as kernel threads. Only the programs in `user/` run in
-ring 3, through 40 system calls; among them a shell (`/bin/sh`, started by
+ring 3, through 42 system calls; among them a shell (`/bin/sh`, started by
 `/sbin/init`) with pipes and redirection, and the basic file utilities. What keeps the rest in the kernel:
 
 | To move to user space | Missing first |

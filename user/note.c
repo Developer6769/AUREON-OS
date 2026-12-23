@@ -1,16 +1,16 @@
 /*
  * user/note.c - Keep notes: "note some text" adds a line to
- * /home/notes.txt; then (or with no text) the notes are shown.
+ * notes.txt in the home directory; then (or with no text) the notes are shown.
  */
 #include "aureon.h"
-
-#define NOTES "/home/notes.txt"
 
 static char line[1024];
 static char notes[8192];
 
 int main(int argc, char **argv)
 {
+    char path[256];
+    home_path("/notes.txt", path, sizeof path);
     size_t n = 0;
     for (int i = 1; i < argc; i++) {
         for (const char *c = argv[i]; *c != '\0' && n + 2 < sizeof line; c++) {
@@ -22,7 +22,7 @@ int main(int argc, char **argv)
     }
     if (n > 0) {
         line[n++] = '\n';
-        const long written = append_file(NOTES, line, n);
+        const long written = append_file(path, line, n);
         if (written < 0) {
             print("note: cannot save: ");
             print(error_name(written));
@@ -30,7 +30,7 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    const long size = read_file(NOTES, notes, sizeof notes);
+    const long size = read_file(path, notes, sizeof notes);
     if (size == ERR_NOT_FOUND) {
         print("no notes yet: note some text\n");
         return 0;

@@ -8,7 +8,7 @@ its authors, and it should not be trusted with anything valuable.
 
 | Source | Trusted? |
 |---|---|
-| The person at the keyboard | Fully. The shell runs in the kernel and every command has full access: there are no users, logins or file permissions. |
+| The person at the keyboard | As the user they log in as; as root while root has no password. Anyone who can take the disk out, or start the machine from another one, can read it: nothing is encrypted. |
 | The kernel and the bootloader | Fully. There is no secure boot or signature check. |
 | User programs (ELF files in `/bin`, on the disk, or downloaded) | No. A program must not be able to read or change the kernel, another program, or anything outside its own memory, except through system calls. |
 | Disk contents (FAT volumes) | No. A crafted or damaged volume must not corrupt kernel memory or write outside itself. |
@@ -88,6 +88,32 @@ Each program runs in ring 3, in its own address space, with one thread:
   and a line on the console; the kernel carries on.
 - **Ending:** Ctrl+C (status 130) and `kill` (status 137) end a program at
   its next return to user mode.
+
+## Users and files
+
+- **Off until asked for:** with no accounts the machine starts as root, as
+  before. `passwd` gives root a password; from then on it asks for a name
+  and password at boot and after `logout`. `adduser` and `deluser` are
+  root's; an id is never given out twice.
+- **Passwords** are kept as PBKDF2-HMAC-SHA256, 50,000 rounds, with a
+  random 16-byte salt each, in `/disk/etc/accounts`, which only root can
+  read. A wrong guess costs a second; an unknown name takes as long as a
+  known one. A damaged file lets nobody in. Without a FAT disk accounts
+  last until the machine stops.
+- **Identity** is the thread's (`sched_current_uid()`), inherited by every
+  thread and program it starts; no call changes a program's.
+- **Files** have an owner and permission bits, checked in `permit()` in
+  `kernel/vfs.c`, which every file operation of the shell, the desktop and
+  programs goes through, on each read and write (not only at `open`).
+  `/tmp` is sticky. On FAT, `/disk/etc` is root's alone, `/disk/home/NAME`
+  is NAME's alone and the rest is root's to change and everyone's to read,
+  in any spelling of the case. ext2 uses its own owners and bits.
+- **Root only:** `format`, `mount`, `umount`, `checkfs`, `install`, setting
+  the time zone, `chown`, and ending another user's threads.
+- **Leaving an account** ends all of its threads before a password is
+  typed, since a program left behind could read the keyboard, and clears
+  the screen, history, variables and aliases. The change of user waits for
+  the whole line or script to end, so none of it runs as the next user.
 
 ## System calls
 
@@ -173,9 +199,13 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 
 ## Known weaknesses
 
-- **No access control by user:** no users, no file permissions; any program
-  not started by `sandbox` can write any file through system calls,
-  including the disk, and every program can read any file.
+- **Users are not kept from using everything up:** there are no quotas, so
+  one user can fill the memory, the disk or the thread table.
+- **No groups;** the group's permission bits are kept and shown, and allow
+  nobody anything. The execute bit of files is not checked: a program that
+  can be read can be run.
+- **FAT keeps no owners,** so a user cannot share a file on the disk or
+  change who may read it.
 - **Partial address randomization:** programs' stacks and `mmap`
   regions are randomized, but the kernel and programs' code and data load
   at fixed addresses.

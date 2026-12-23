@@ -37,6 +37,7 @@ struct thread {
     struct fpu_state fpu; /* saved while not running */
     enum sched_state state;
     uint32_t id;
+    uint32_t uid; /* the user it runs as; 0: root */
     char name[SCHED_NAME_MAX + 1];
     uint64_t rsp;       /* saved while not running */
     uint64_t stack;     /* bottom, from vmm_alloc_pages(); 0 for thread 0 and APs' idle */
@@ -87,6 +88,7 @@ __attribute__((noreturn)) void sched_thread_start(void (*entry)(void *), void *a
 static struct thread threads[SCHED_MAX_THREADS];
 static struct cpu_sched cpus[SMP_CPU_MAX];
 static uint32_t next_id;
+static uint32_t ending_uid; /* a user sched_end_user() is ending, or 0 */
 static volatile uint64_t switches;
 static bool initialized;
 static uint64_t tsc_at_init, ticks_at_init; /* to turn TSC cycles into time */
@@ -670,6 +672,10 @@ static struct thread *spawn_locked(uint64_t space, const char *name, void (*entr
                                    void *argument, int cpu_allowed)
 {
     reap();
+    const uint32_t uid = running()->uid;
+    if (uid != 0 && uid == ending_uid) {
+        return NULL; /* its user is leaving: see sched_end_user() */
+    }
     struct thread *t = NULL;
     for (size_t i = 1; i < SCHED_MAX_THREADS && t == NULL; i++) {
         if (threads[i].state == SCHED_UNUSED) {
@@ -681,6 +687,7 @@ static struct thread *spawn_locked(uint64_t space, const char *name, void (*entr
     }
     t->space = space;
     t->id = next_id++;
+    t->uid = uid;
     t->ticks = 0;
     t->on_cpu = 0;
     t->cpu_allowed = cpu_allowed;
@@ -848,28 +855,70 @@ bool sched_wake(uint32_t id)
     return t != NULL;
 }
 
+/* sched_lock held; `t` is not running on this CPU. */
+static void kill_locked(struct thread *t)
+{
+    if (!t->killed) { /* a second kill does not extend the grace period */
+        t->kill_deadline = pit_ticks() + SCHED_KILL_GRACE_TICKS;
+    }
+    t->killed = true;
+    __atomic_store_n(&reap_wanted, 1, __ATOMIC_SEQ_CST);
+    /* A user program ends at its next return to user mode (see
+     * syscall_dispatch() and irq_dispatch()), on whichever CPU it runs.
+     * A kernel thread ends when it lets go of its last mutex
+     * (mutex_unlock()), or by itself once it sees
+     * sched_exit_requested(), freeing what it holds; one that does
+     * neither within the grace period is ended by reap(), and its
+     * release hook frees what it owns. */
+    ask_to_end(t);
+}
+
 bool sched_kill(uint32_t id)
 {
     const bool enabled = spin_lock_irqsave(&sched_lock);
+    const struct thread *self = this_cpu()->current;
     struct thread *t = find(id);
-    const bool found = t != NULL && t != &threads[0] && t != this_cpu()->current;
+    const bool found =
+        t != NULL && t != &threads[0] && t != self && (self->uid == 0 || self->uid == t->uid);
     if (found) {
-        if (!t->killed) { /* a second kill does not extend the grace period */
-            t->kill_deadline = pit_ticks() + SCHED_KILL_GRACE_TICKS;
-        }
-        t->killed = true;
-        __atomic_store_n(&reap_wanted, 1, __ATOMIC_SEQ_CST);
-        /* A user program ends at its next return to user mode (see
-         * syscall_dispatch() and irq_dispatch()), on whichever CPU it runs.
-         * A kernel thread ends when it lets go of its last mutex
-         * (mutex_unlock()), or by itself once it sees
-         * sched_exit_requested(), freeing what it holds; one that does
-         * neither within the grace period is ended by reap(), and its
-         * release hook frees what it owns. */
-        ask_to_end(t);
+        kill_locked(t);
     }
     spin_unlock_irqrestore(&sched_lock, enabled);
     return found;
+}
+
+uint32_t sched_current_uid(void)
+{
+    return running()->uid;
+}
+
+void sched_set_current_uid(uint32_t uid)
+{
+    running()->uid = uid;
+}
+
+void sched_end_user(uint32_t uid)
+{
+    for (bool left = true; left;) {
+        left = false;
+        const bool enabled = spin_lock_irqsave(&sched_lock);
+        ending_uid = uid;
+        for (size_t i = 1; i < SCHED_MAX_THREADS; i++) {
+            struct thread *t = &threads[i];
+            if (t->state != SCHED_UNUSED && t->state != SCHED_DEAD && t->uid == uid &&
+                t != this_cpu()->current) {
+                kill_locked(t);
+                left = true;
+            }
+        }
+        if (!left) {
+            ending_uid = 0;
+        }
+        spin_unlock_irqrestore(&sched_lock, enabled);
+        if (left) {
+            sched_sleep(1);
+        }
+    }
 }
 
 /* ---- Mutexes ------------------------------------------------------------ */

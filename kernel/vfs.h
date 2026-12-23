@@ -7,6 +7,20 @@
  * resolves what is typed against its current directory first.
  *
  * Calls from different threads take turns.
+ *
+ * Every file has an owner and permission bits, checked in every call here
+ * against the user the calling thread runs as (sched_current_uid()); root
+ * may do anything. A path needs search permission (x) on each directory
+ * above it; making or removing an entry needs write permission on its
+ * directory, and in one with the sticky bit (/tmp) only the entry's or the
+ * directory's owner may remove it. The execute bit of files is not looked
+ * at: a program that can be read can be run. There are no groups: the
+ * group's bits are kept and shown, and give nobody anything.
+ *
+ * FAT keeps no owners, so on it they follow from the path: /disk/etc is
+ * root's alone, /disk/home/NAME is NAME's alone, and the rest is root's,
+ * for everyone to read. ext2 has its own; /proc is for reading, /dev for
+ * everyone.
  */
 #ifndef AUREON_KERNEL_VFS_H
 #define AUREON_KERNEL_VFS_H
@@ -38,12 +52,22 @@ enum vfs_error {
     VFS_NOT_FAT,
     VFS_DISK_TOO_SMALL,
     VFS_READ_ONLY, /* in /proc */
+    VFS_DENIED,    /* the permissions do not allow it */
+    VFS_NO_OWNERS, /* chmod or chown where they are fixed */
 };
 
 struct vfs_stat {
     bool directory;
     uint64_t size;
+    uint32_t uid;  /* the owner */
+    uint16_t mode; /* permission bits, as chmod takes them */
 };
+
+/* What permission bits allow, for the owner (<< 6) and for others. */
+#define VFS_READ   4u
+#define VFS_WRITE  2u
+#define VFS_SEARCH 1u /* pass through a directory */
+#define VFS_STICKY 01000u
 
 typedef void (*vfs_list_fn)(void *context, const char *name, bool directory, uint64_t size);
 
@@ -76,6 +100,14 @@ const char *vfs_disk_type(void);
 size_t vfs_memory_bytes(void);
 
 enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat);
+
+/* Whether the caller may do `want` (VFS_READ, ...) with what is at `path`:
+ * VFS_OK, VFS_DENIED, or VFS_NOT_FOUND. */
+enum vfs_error vfs_access(const char *path, unsigned int want);
+
+/* Change the permission bits (the owner or root), or the owner (root). */
+enum vfs_error vfs_chmod(const char *path, uint16_t mode);
+enum vfs_error vfs_chown(const char *path, uint32_t uid);
 
 /* List a directory (ramfs: sorted by name; FAT: in on-disk order). */
 enum vfs_error vfs_list(const char *path, vfs_list_fn callback, void *context);

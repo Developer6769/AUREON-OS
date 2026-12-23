@@ -35,7 +35,7 @@ Each is its own commit, with a test where the fault can be produced.
 | # | Severity | Finding | Where |
 |---|---|---|---|
 | F4 | Medium | The I/O APIC routes only the ISA IRQs. MSI (the e1000e, AHCI) and MSI-X (virtio-net) work. Every device interrupt goes to CPU 0 | `arch/x86_64/pic.c`, `lapic.c`, `kernel/acpi.c` |
-| F10 | Info | No access control at all: no users, no file permissions | design |
+| F10 | Info | No access control at all: no users, no file permissions | **Fixed**: accounts, owners, permission bits |
 
 ## Roadmap
 
@@ -122,7 +122,7 @@ Dependencies are in brackets.
 
 ### P3: advanced
 
-IPv6, TLS, USB (xHCI), audio, file permissions and users or capabilities, real-hardware
+IPv6, TLS, USB (xHCI), audio, groups and quotas, real-hardware
 testing on a named set of machines.
 
 ## How the order was chosen

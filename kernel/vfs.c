@@ -10,6 +10,7 @@
 #include "kernel/procfs.h"
 #include "kernel/programs.h"
 #include "kernel/sched.h"
+#include "kernel/users.h"
 #include "kernel/version.h"
 #include "lib/ext2.h"
 #include "lib/fat.h"
@@ -142,6 +143,10 @@ const char *vfs_error_name(enum vfs_error error)
         return "disk too small for FAT32";
     case VFS_READ_ONLY:
         return "read-only";
+    case VFS_DENIED:
+        return "not allowed";
+    case VFS_NO_OWNERS:
+        return "permissions are fixed here";
     }
     return "unknown error";
 }
@@ -171,6 +176,11 @@ void vfs_init(void)
      * /bin. */
     ramfs_mkdir(&memory_fs, memory_fs.root, "bin");
     ramfs_mkdir(&memory_fs, memory_fs.root, "sbin");
+    struct ramfs_node *tmp = ramfs_lookup(&memory_fs, memory_fs.root, "tmp", NULL);
+    if (tmp != NULL) {
+        tmp->mode = VFS_STICKY | 0777;
+    }
+    ramfs_mkdir(&memory_fs, memory_fs.root, "run"); /* each user's own: kernel/users.c */
     struct ramfs_node *bin = ramfs_lookup(&memory_fs, memory_fs.root, "bin", NULL);
     struct ramfs_node *sbin = ramfs_lookup(&memory_fs, memory_fs.root, "sbin", NULL);
     for (size_t i = 0; bin != NULL && sbin != NULL && i < program_count; i++) {
@@ -178,6 +188,7 @@ void vfs_init(void)
         if (ramfs_create(&memory_fs, dir, programs[i].name, &file) == RAMFS_OK) {
             ramfs_write(&memory_fs, file, programs[i].start,
                         (size_t)(programs[i].end - programs[i].start), false);
+            file->mode = 0755;
         }
     }
     memory_ready = true;
@@ -406,6 +417,222 @@ static const char *in_dev(const char *path)
     return path + sizeof DEVFS_PATH;
 }
 
+/* ---- Permissions ----------------------------------------------------------- */
+
+struct owner {
+    uint32_t uid;
+    uint16_t mode;
+};
+
+/* Whether the part of a path at `c` is `name`, in any case, as FAT's names
+ * are found. */
+static bool part_is(const char *c, size_t length, const char *name)
+{
+    size_t i = 0;
+    for (; i < length && name[i] != '\0'; i++) {
+        const char lower = c[i] >= 'A' && c[i] <= 'Z' ? (char)(c[i] + 32) : c[i];
+        if (lower != name[i]) {
+            return false;
+        }
+    }
+    return i == length && name[i] == '\0';
+}
+
+static size_t part_length(const char *c)
+{
+    size_t n = 0;
+    while (c[n] != '\0' && c[n] != '/') {
+        n++;
+    }
+    return n;
+}
+
+/* The owner of a path on the FAT disk ("" or "/a/b"), from the path alone.
+ * An unknown name under /home is root's alone. */
+static struct owner fat_owner(const char *path)
+{
+    const struct owner everyone_reads = {0, 0755}, roots_alone = {0, 0700};
+    if (*path == '\0') {
+        return everyone_reads;
+    }
+    const char *first = path + 1;
+    const size_t first_length = part_length(first);
+    if (part_is(first, first_length, "etc")) {
+        return roots_alone;
+    }
+    if (!part_is(first, first_length, "home") || first[first_length] == '\0') {
+        return everyone_reads;
+    }
+    const char *second = first + first_length + 1;
+    const size_t second_length = part_length(second);
+    char name[ACCOUNT_NAME_MAX + 1];
+    if (second_length > ACCOUNT_NAME_MAX) {
+        return roots_alone;
+    }
+    for (size_t i = 0; i < second_length; i++) {
+        name[i] = second[i] >= 'A' && second[i] <= 'Z' ? (char)(second[i] + 32) : second[i];
+    }
+    name[second_length] = '\0';
+    uint32_t uid;
+    return users_find(name, &uid) ? (struct owner){uid, 0700} : roots_alone;
+}
+
+/* The owner of what is at `path`; false if nothing is. The tree is locked. */
+static bool owner_of(const char *path, struct owner *owner)
+{
+    if (in_proc(path) != NULL) {
+        *owner = (struct owner){0, 0444};
+        return true;
+    }
+    if (in_dev(path) != NULL) {
+        *owner = (struct owner){0, 0666};
+        return true;
+    }
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        struct ext2_stat st;
+        if (ext2_stat(&disk_ext2, *disk_path ? disk_path : "/", &st) != EXT2_OK) {
+            return false;
+        }
+        *owner = (struct owner){st.uid, st.mode};
+        return true;
+    }
+    if (disk_path != NULL) {
+        struct fat_stat st;
+        *owner = fat_owner(disk_path);
+        return fat_stat(&disk_fs, disk_path, &st) == FAT_OK;
+    }
+    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, NULL);
+    if (node == NULL) {
+        return false;
+    }
+    *owner = (struct owner){node->uid, node->mode};
+    return true;
+}
+
+static bool allows(const struct owner *owner, uint32_t uid, unsigned int want)
+{
+    const unsigned int bits = uid == owner->uid ? owner->mode >> 6 : owner->mode;
+    return (bits & want) == want;
+}
+
+/* What permit() is asked for, besides VFS_READ and the others. */
+#define ADD_ENTRY    8u
+#define REMOVE_ENTRY 16u
+
+/*
+ * Whether the calling thread's user may do `want` with `path`. Writing to a
+ * path where nothing is needs what ADD_ENTRY does. VFS_OK also where
+ * something on the way is missing: the operation then says so itself. The
+ * tree is locked, and stays so until the operation is done.
+ */
+static enum vfs_error permit(const char *path, unsigned int want)
+{
+    const uint32_t uid = sched_current_uid();
+    if (uid == 0) {
+        return VFS_OK;
+    }
+    struct owner above = {0, 0}, owner;
+    if (strcmp(path, "/") != 0) {
+        char prefix[PATH_MAX_LENGTH + 1];
+        for (size_t i = 0; path[i] != '\0'; i++) {
+            if (i > PATH_MAX_LENGTH - 1) {
+                return VFS_DENIED;
+            }
+            if (path[i] == '/') {
+                prefix[i == 0 ? 1 : i] = '\0';
+                prefix[0] = '/';
+                if (!owner_of(prefix, &above)) {
+                    return VFS_OK;
+                }
+                if (!allows(&above, uid, VFS_SEARCH)) {
+                    return VFS_DENIED;
+                }
+            }
+            prefix[i] = path[i];
+        }
+    }
+    const bool exists = owner_of(path, &owner);
+    if (want == REMOVE_ENTRY) {
+        if (!exists) {
+            return VFS_OK;
+        }
+        const bool sticky = (above.mode & VFS_STICKY) != 0;
+        return allows(&above, uid, VFS_WRITE) && (!sticky || uid == owner.uid || uid == above.uid)
+                   ? VFS_OK
+                   : VFS_DENIED;
+    }
+    if (want == ADD_ENTRY || (want == VFS_WRITE && !exists)) {
+        return exists || allows(&above, uid, VFS_WRITE) ? VFS_OK : VFS_DENIED;
+    }
+    return !exists || allows(&owner, uid, want) ? VFS_OK : VFS_DENIED;
+}
+
+enum vfs_error vfs_access(const char *path, unsigned int want)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    lock();
+    struct owner owner;
+    const enum vfs_error denied = permit(path, want);
+    if (denied != VFS_OK) {
+        return unlock(denied);
+    }
+    return unlock(owner_of(path, &owner) ? VFS_OK : VFS_NOT_FOUND);
+}
+
+/* The file in memory whose owner or bits the caller may change. */
+static enum vfs_error owned_node(const char *path, struct ramfs_node **node)
+{
+    const enum vfs_error denied = permit(path, 0);
+    if (denied != VFS_OK) {
+        return denied;
+    }
+    if (on_disk(path) != NULL || path_within(path, PROCFS_PATH) || path_within(path, DEVFS_PATH)) {
+        return VFS_NO_OWNERS;
+    }
+    enum ramfs_error e;
+    *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+    return from_ramfs(e);
+}
+
+enum vfs_error vfs_chmod(const char *path, uint16_t mode)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    lock();
+    struct ramfs_node *node;
+    const enum vfs_error error = owned_node(path, &node);
+    if (error != VFS_OK) {
+        return unlock(error);
+    }
+    const uint32_t uid = sched_current_uid();
+    if (uid != 0 && uid != node->uid) {
+        return unlock(VFS_DENIED);
+    }
+    node->mode = mode & 07777;
+    return unlock(VFS_OK);
+}
+
+enum vfs_error vfs_chown(const char *path, uint32_t uid)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    if (sched_current_uid() != 0) {
+        return VFS_DENIED;
+    }
+    lock();
+    struct ramfs_node *node;
+    const enum vfs_error error = owned_node(path, &node);
+    if (error == VFS_OK) {
+        node->uid = uid;
+    }
+    return unlock(error);
+}
+
 enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat)
 {
     if (!memory_ready) {
@@ -423,11 +650,18 @@ enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat)
             return exists ? VFS_NO_MEMORY : VFS_NOT_FOUND;
         }
         kfree(data);
-        stat->directory = false;
-        stat->size = size;
+        *stat = (struct vfs_stat){false, size, 0, proc != NULL ? 0444 : 0666};
         return VFS_OK;
     }
     lock();
+    const enum vfs_error denied = permit(path, 0);
+    if (denied != VFS_OK) {
+        return unlock(denied);
+    }
+    struct owner owner = {0, 0};
+    (void)owner_of(path, &owner);
+    stat->uid = owner.uid;
+    stat->mode = owner.mode;
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
         struct ext2_stat st;
@@ -495,6 +729,10 @@ enum vfs_error vfs_list(const char *path, vfs_list_fn callback, void *context)
         return devfs_exists(dev) ? VFS_NOT_DIRECTORY : VFS_NOT_FOUND;
     }
     lock();
+    const enum vfs_error denied = permit(path, VFS_READ);
+    if (denied != VFS_OK) {
+        return unlock(denied);
+    }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL) {
         struct list_forward f = {callback, context};
@@ -544,6 +782,10 @@ enum vfs_error vfs_read_all(const char *path, void **data, size_t *size)
         return VFS_OK;
     }
     lock();
+    const enum vfs_error denied = permit(path, VFS_READ);
+    if (denied != VFS_OK) {
+        return unlock(denied);
+    }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
         struct ext2_stat st;
@@ -646,6 +888,10 @@ enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t 
         return VFS_OK;
     }
     lock();
+    const enum vfs_error denied = permit(path, VFS_READ);
+    if (denied != VFS_OK) {
+        return unlock(denied);
+    }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
         uint32_t got;
@@ -705,6 +951,10 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
         return VFS_IS_DIRECTORY;
     }
     lock();
+    const enum vfs_error denied = permit(path, VFS_WRITE);
+    if (denied != VFS_OK) {
+        return unlock(denied);
+    }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
         return unlock(VFS_READ_ONLY);
@@ -716,8 +966,10 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
         return unlock(from_fat(fat_write(&disk_fs, disk_path, data, (uint32_t)size, append)));
     }
     struct ramfs_node *file;
+    const bool made = ramfs_lookup(&memory_fs, memory_fs.root, path, NULL) == NULL;
     enum ramfs_error e = ramfs_create(&memory_fs, memory_fs.root, path, &file);
     if (e == RAMFS_OK) {
+        file->uid = made ? sched_current_uid() : file->uid;
         e = ramfs_write(&memory_fs, file, data, size, append);
     }
     return unlock(from_ramfs(e));
@@ -732,6 +984,10 @@ enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data,
         lock();
         if (on_disk(path) == NULL) {
             /* A file in memory: written in place, in one turn. */
+            const enum vfs_error denied = permit(path, VFS_WRITE);
+            if (denied != VFS_OK) {
+                return unlock(denied);
+            }
             enum ramfs_error e;
             struct ramfs_node *file = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
             if (file != NULL) {
@@ -779,6 +1035,10 @@ enum vfs_error vfs_mkdir(const char *path)
         return VFS_READ_ONLY;
     }
     lock();
+    const enum vfs_error denied = permit(path, ADD_ENTRY);
+    if (denied != VFS_OK) {
+        return unlock(denied);
+    }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
         return unlock(VFS_READ_ONLY);
@@ -786,7 +1046,11 @@ enum vfs_error vfs_mkdir(const char *path)
     if (disk_path != NULL) {
         return unlock(from_fat(fat_mkdir(&disk_fs, disk_path)));
     }
-    return unlock(from_ramfs(ramfs_mkdir(&memory_fs, memory_fs.root, path)));
+    const enum ramfs_error e = ramfs_mkdir(&memory_fs, memory_fs.root, path);
+    if (e == RAMFS_OK) {
+        ramfs_lookup(&memory_fs, memory_fs.root, path, NULL)->uid = sched_current_uid();
+    }
+    return unlock(from_ramfs(e));
 }
 
 enum vfs_error vfs_remove(const char *path, const char *cwd)
@@ -803,6 +1067,10 @@ enum vfs_error vfs_remove(const char *path, const char *cwd)
                                                                                : VFS_READ_ONLY;
     }
     lock();
+    const enum vfs_error denied = permit(path, REMOVE_ENTRY);
+    if (denied != VFS_OK) {
+        return unlock(denied);
+    }
     if (disk_mounted && path_within(VFS_DISK_PATH, path)) {
         return unlock(VFS_BUSY);
     }

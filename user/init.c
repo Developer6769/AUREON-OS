@@ -8,7 +8,12 @@
 int main(void)
 {
     static char *const argv[] = {"sh", NULL};
-    static char *const envp[] = {"PATH=/bin:/sbin", "HOME=/home", NULL};
+    char home[256];
+    for (size_t i = 0; i < 5; i++) {
+        home[i] = "HOME="[i];
+    }
+    home_path("", home + 5, sizeof home - 5);
+    char *const envp[] = {"PATH=/bin:/sbin", home, NULL};
     print("init: starting /bin/sh\n");
     for (int starts = 1;; starts++) {
         const long id = spawn_env("/bin/sh", argv, envp);

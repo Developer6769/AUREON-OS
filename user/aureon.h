@@ -51,6 +51,8 @@
 #define SYS_LISTEN      37
 #define SYS_ACCEPT      38
 #define SYS_RESTRICT    39
+#define SYS_CHMOD       40
+#define SYS_GETUSER     41
 
 /* Rights restrict_rights() gives up. */
 #define DENY_WRITE   1ul /* changing files */
@@ -75,6 +77,7 @@
 #define ERR_EXISTS      (-102)
 #define ERR_NOT_DIR     (-103)
 #define ERR_IS_DIR      (-104)
+#define ERR_NO_OWNERS   (-118) /* chmod: the disk keeps none */
 
 /* Keys read_key() and poll_key() return besides ASCII. */
 #define KEY_UP    0x80
@@ -500,9 +503,37 @@ static inline const char *error_name(long error)
         return "not a directory";
     case ERR_IS_DIR:
         return "is a directory";
+    case ERR_NO_OWNERS:
+        return "permissions are fixed here";
     default:
         return "error";
     }
+}
+
+static inline long chmod(const char *path, unsigned long mode)
+{
+    return syscall3(SYS_CHMOD, (long)path, (long)mode, 0);
+}
+
+/* The user id (0: root), and its name into 16 bytes. */
+static inline long getuser(char name[16])
+{
+    return syscall3(SYS_GETUSER, (long)name, 0, 0);
+}
+
+/* `name` in the user's home directory ($HOME, or root's /home), into `out`. */
+static inline const char *home_path(const char *name, char *out, size_t size)
+{
+    const char *home = getenv("HOME");
+    size_t n = 0;
+    for (const char *c = home != NULL ? home : "/home"; *c != '\0' && n + 1 < size; c++) {
+        out[n++] = *c;
+    }
+    for (const char *c = name; *c != '\0' && n + 1 < size; c++) {
+        out[n++] = *c;
+    }
+    out[n] = '\0';
+    return out;
 }
 
 /* Give up rights for good: `own` for this program, and `children` for

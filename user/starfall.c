@@ -11,7 +11,7 @@
 
 #define FIELD_WIDTH 40
 #define MAX_OBJECTS 48
-#define BEST_PATH   "/home/starfall.best"
+#define BEST_NAME   "/starfall.best" /* in the home directory */
 
 #define RED    "\x1b[91m"
 #define YELLOW "\x1b[93m"
@@ -103,7 +103,8 @@ static void draw_status(unsigned long score, unsigned long best, unsigned int li
 static unsigned long read_best(void)
 {
     char text[24];
-    const long size = read_file(BEST_PATH, text, sizeof text - 1);
+    char path[256];
+    const long size = read_file(home_path(BEST_NAME, path, sizeof path), text, sizeof text - 1);
     unsigned long best = 0;
     for (long i = 0; i < size && text[i] >= '0' && text[i] <= '9'; i++) {
         best = best * 10 + (unsigned long)(text[i] - '0');
@@ -125,7 +126,8 @@ static void write_best(unsigned long best)
         text[length++] = digits[--count];
     }
     text[length++] = '\n';
-    write_file(BEST_PATH, text, length);
+    char path[256];
+    write_file(home_path(BEST_NAME, path, sizeof path), text, length);
 }
 
 /* A new object at the top, now and then. */

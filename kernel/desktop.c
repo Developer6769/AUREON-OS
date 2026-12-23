@@ -28,6 +28,7 @@
 #include "kernel/net.h"
 #include "kernel/sched.h"
 #include "kernel/tcp.h"
+#include "kernel/users.h"
 #include "kernel/vfs.h"
 #include "kernel/waitq.h"
 #include "lib/calendar.h"
@@ -456,7 +457,6 @@ static const struct theme themes[] = {
     {"Graphite", 0x101216, 0x2a2e36, 0x7a8494, 0xd0d6e0, 0x505a6c, 0x0a0c10, 0x9aa8c0, 0xc8d2e4},
 };
 #define THEME_COUNT (sizeof themes / sizeof themes[0])
-#define THEME_PATH  "/home/theme.txt" /* the chosen one's name */
 static size_t theme_chosen;
 #define THEME (&themes[theme_chosen])
 
@@ -2271,6 +2271,15 @@ static bool open_icon(void)
     return true;
 }
 
+/* The chosen theme's name is kept in the user's home directory. */
+static const char *theme_path(void)
+{
+    static char path[USERS_HOME_SIZE + 12];
+    users_home(path);
+    memcpy(path + strlen(path), "/theme.txt", 11);
+    return path;
+}
+
 static void choose_theme(size_t i)
 {
     theme_chosen = i;
@@ -2279,7 +2288,7 @@ static void choose_theme(size_t i)
     console_write("[desktop] theme: ");
     console_write(THEME->name);
     console_putc('\n');
-    const enum vfs_error error = vfs_write(THEME_PATH, THEME->name, strlen(THEME->name), false);
+    const enum vfs_error error = vfs_write(theme_path(), THEME->name, strlen(THEME->name), false);
     if (error != VFS_OK) {
         set_status("The theme is not kept: ", vfs_error_name(error));
     }
@@ -2289,7 +2298,7 @@ static void load_theme(void)
 {
     char name[16] = "";
     size_t size;
-    if (vfs_read(THEME_PATH, 0, name, sizeof name - 1, &size) != VFS_OK) {
+    if (vfs_read(theme_path(), 0, name, sizeof name - 1, &size) != VFS_OK) {
         return;
     }
     name[size] = '\0';

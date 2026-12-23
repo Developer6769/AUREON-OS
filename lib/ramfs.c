@@ -43,7 +43,7 @@ static struct ramfs_node *new_node(struct ramfs *fs, enum ramfs_type type)
     if (node == NULL) {
         return NULL;
     }
-    *node = (struct ramfs_node){.type = type};
+    *node = (struct ramfs_node){.type = type, .mode = type == RAMFS_DIRECTORY ? 0755 : 0644};
     fs->node_count++;
     return node;
 }

@@ -15,7 +15,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 ![The AUREON OS desktop: the Files, Calendar and Monitor windows overlapping on an aurora wallpaper, with live processor, memory and network graphs](docs/desktop.png)
 
 > AUREON OS is experimental. It is developed and tested in QEMU, not on real
-> hardware, and has no users or file permissions.
+> hardware, and it is young: do not trust it with secrets.
 
 ## Screenshots
 
@@ -31,7 +31,8 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | Area | Highlights |
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
-| **Programs** | 31 ELF programs in ring 3, each in its own address space, on 40 system calls: pipes, `spawn`, `mmap` with demand paging, TCP sockets |
+| **Programs** | 33 ELF programs in ring 3, each in its own address space, on 42 system calls: pipes, `spawn`, `mmap` with demand paging, TCP sockets |
+| **Users** | Accounts with salted, slow-hashed passwords, a login prompt, a private home on the disk, and an owner and permissions on every file, checked in the kernel for commands and programs alike |
 | **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, read-only; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
 | **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calendar, themes, clock and weather |
@@ -132,6 +133,8 @@ make test-smp      # boot on four CPUs: stress, TLB shootdown, threads and progr
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 make test-virtio  # the network on a virtio-net card
 make test-nvme    # the disk on an NVMe controller
+make test-users   # accounts: log in, reboot, log in again
+make test-users-refused # what a user may not do
 make test-diskerror # a disk that fails a read, a write and a flush
 make test-install # install on a blank disk, then boot that disk alone
 make tools    # build/tools/mkfs-aureon and fsck-aureon, for disk images on the PC
@@ -181,7 +184,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
   threads. Waiting (for a program, a pipe, a key) sleeps on wait queues
   until woken, without polling.
 - The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 40 system calls (`spawn` with
+  the programs in `user/` run in user mode, with 42 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
   sockets, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell
@@ -191,7 +194,9 @@ image the way `checkfs` does, both with the OS's own FAT code.
   `mv`, `rm`, `mkdir`, `grep`, `wc`, `ps`, `top` and `fetch` (HTTP) in
   `/bin`; see
   docs/SYSCALL_ABI.md).
-- No users or file permissions; no IOMMU.
+- User accounts and file permissions, but no groups, no limits on how much
+  memory a user takes, and no owners on FAT beyond a home directory each; no
+  IOMMU.
 - The exception (IST) stacks get guard pages only once the kernel's page
   tables are in use; during early boot they are unguarded.
 - See [docs/ROADMAP.md](docs/ROADMAP.md) for the open audit findings.

@@ -143,6 +143,18 @@ __attribute__((noreturn)) void sched_exit(void);
 bool sched_kill(uint32_t id);
 
 /*
+ * The user a thread runs as (0: root), which its children inherit; the
+ * boot thread starts as root. A thread that is not root's cannot
+ * sched_kill() another user's: false, as if there were none.
+ */
+uint32_t sched_current_uid(void);
+void sched_set_current_uid(uint32_t uid);
+
+/* End every thread of user `uid` but the caller, and wait until they have
+ * ended; meanwhile none can start another. */
+void sched_end_user(uint32_t uid);
+
+/*
  * A mutex: one thread at a time holds it. A thread that finds it held
  * blocks, using no CPU, until its holder lets go. Only the holder may
  * unlock it, a thread may not lock one it already holds, and no thread

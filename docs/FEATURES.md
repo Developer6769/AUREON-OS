@@ -55,14 +55,14 @@ firmware and Limine into its own C kernel, which:
   `write_file`, `append_file`, `list`, `clear`, `move_cursor`,
   `screen_size`, `spawn`, `wait`, and the file descriptor calls `open`,
   `close`, `read`, `write_fd`, `seek`, plus `chdir`, `getcwd` and `stat`;
-  40 in all, see [SYSCALL_ABI.md](SYSCALL_ABI.md)) whose pointers are checked; a fault
+  42 in all, see [SYSCALL_ABI.md](SYSCALL_ABI.md)) whose pointers are checked; a fault
   in a program ends only that program, and Ctrl+C or `kill` stops one (on its way back to user
   mode, never in the middle of a system call). Type a program's name or path to run
   it, with `&` to run it in the background: the games `starfall` (steer
   your ship, catch the stars, dodge the rocks; the best score is kept) and
   `worm` (steer a growing worm to the food), `life` (Conway's Game of Life,
   animated), `tree` (a directory and everything under it),
-  `note` (keeps notes in `/home/notes.txt`), `hello`, `spin`, `churn`
+  `note` (keeps notes in `notes.txt` in the home directory), `hello`, `spin`, `churn`
   (writes and reads a file until stopped), `fault`;
 - finds the network card (Intel e1000/e1000e or virtio-net), gets an address by DHCP, and
   speaks ARP, IPv4, ICMP, UDP, DNS and TCP: `ping` a host by name or
@@ -73,7 +73,7 @@ firmware and Limine into its own C kernel, which:
   that overlap, move, resize, minimize and maximize: Files (browse, open,
   delete), System, Network, Monitor (two minutes of processor, memory and
   network graphs), Tasks (each thread's CPU use, and ending one), Calendar
-  and Themes (five, kept in `/home/theme.txt`); a clock
+  and Themes (five, kept in `theme.txt` in the home directory); a clock
   widget and a weather widget (from wttr.in over plain HTTP, for the place
   the network address is in: on opening, every 30 minutes, and on W or a
   click), and
