@@ -33,6 +33,7 @@
 #include "drivers/storage/ahci.h"
 #include "drivers/storage/nvme.h"
 #include "drivers/timer/pit.h"
+#include "drivers/usb/xhci.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
 #include "kernel/acpi.h"
@@ -715,7 +716,7 @@ static void init_pci(void)
     init_iommu();
     /* In this order: of two disks, or two network cards, the first is used. */
     static const struct pci_driver *const drivers[] = {&ahci_driver, &nvme_driver, &e1000_driver,
-                                                       &virtio_net_driver};
+                                                       &virtio_net_driver, &xhci_driver};
     pci_attach_drivers(drivers, sizeof drivers / sizeof drivers[0]);
     iommu_self_test();
     if (nic_driver()[0] == '\0') {
@@ -933,12 +934,13 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     battery_init();
     net_start_receiver();
     ahci_use_interrupts();
+    xhci_start();
 
     /* Only with selftest=<case> on the command line; otherwise returns. */
     selftest_run_requested(kernel_cmdline);
 
     console_write("[boot] early initialization complete\n");
-    if (have_keyboard) {
+    if (have_keyboard || xhci_present()) {
         shell_run();
     }
     idle_forever();

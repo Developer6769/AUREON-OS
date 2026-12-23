@@ -15,6 +15,7 @@ Test categories that do not exist yet are listed as planned.
 | QEMU boot test on a virtio-net card | `make test-virtio` | Yes | Implemented |
 | QEMU boot on an NVMe disk: format, install, mount again, run a program from it, `checkfs` | `make test-nvme` | Yes | Implemented |
 | QEMU boot with every device behind an Intel IOMMU, on a SATA and on an NVMe disk: a stray device write blocked and reported, install, `checkfs`, `ping` | `make test-iommu` | Yes | Implemented |
+| QEMU boot with a USB keyboard and mouse and no PS/2 controller: typing, a held key, Ctrl+C, the desktop, unplugging and plugging in | `make test-usb` | Yes | Implemented |
 | Rights a program is without (`sandbox`): reading works; removing, copying, spawning and connecting are refused; a nested sandbox cannot give a right back; `-w` leaves the one | `make test` | Yes | Implemented |
 | User accounts: passwords, login, homes, permissions, pipes; a user's threads, aliases and script end with the session; the accounts and the login after a reboot | `make test-users` | Yes | Implemented |
 | What a user may not do, by commands and by programs, on the disk under another spelling | `make test-users-refused` | Yes | Implemented |

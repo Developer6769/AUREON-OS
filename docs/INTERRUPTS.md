@@ -18,6 +18,7 @@ interrupts. This document covers what is implemented so far.
 | MSI: the e1000e's on vector 0x31 (IRQ 17), to this CPU's LAPIC (`pci_enable_msi()`) | **Implemented and verified** (boot test: `netstat` counts them) |
 | MSI: the AHCI controller's on vector 0x32 (IRQ 18) | **Implemented and verified** (boot test: `disk` counts them) |
 | IPIs between CPUs on vector 0x33 (IRQ 19): wake an AP for work, TLB shootdown, stop on panic (`lapic_send_ipi()`, fixed delivery) | **Implemented and verified** (`make test-smp`) |
+| The USB controller's MSI or MSI-X on vector 0x35 (IRQ 21) | **Implemented and verified** (`make test-usb`) |
 | The IOMMU's report of a blocked device access on vector 0x34 (IRQ 20) | **Implemented and verified** (`make test-iommu`) |
 | MSI-X | Planned |
 

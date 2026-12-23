@@ -41,6 +41,7 @@ static volatile bool double_click;
 static volatile int32_t wheel; /* notches, positive toward the user */
 static uint64_t last_press;    /* in PIT ticks */
 static bool ready;
+static volatile bool usb_mouse;
 
 /* ---- The vmmouse --------------------------------------------------------- */
 
@@ -181,7 +182,23 @@ bool mouse_init(void)
         irq_register(I8042_MOUSE_IRQ, mouse_irq_handler);
     }
     cpu_interrupts_restore(enabled);
-    return ready;
+    return ready || usb_mouse;
+}
+
+void mouse_usb_found(void)
+{
+    usb_mouse = true;
+}
+
+void mouse_feed(uint8_t buttons, int32_t dx, int32_t dy, int32_t notches_up)
+{
+    const bool enabled = spin_lock_irqsave(&mouse_lock);
+    moved_x = moved_x + dx;
+    moved_y = moved_y + dy;
+    wheel = wheel - notches_up;
+    set_buttons(buttons & (MOUSE_LEFT | MOUSE_RIGHT | MOUSE_MIDDLE));
+    spin_unlock_irqrestore(&mouse_lock, enabled);
+    wait_wake_all(&input_wait);
 }
 
 void mouse_take(struct mouse_state *state)
