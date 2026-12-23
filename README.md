@@ -37,7 +37,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
 | **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calendar, themes, clock and weather |
 | **Shell** | 81 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
-| **Tests** | 55 unit test programs, and a QEMU session of 905 checked lines typed on a virtual keyboard and read back from the screen |
+| **Tests** | 55 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |
 
 The whole list, with a boot log, is in [Features in detail](docs/FEATURES.md).
 
@@ -197,8 +197,9 @@ image the way `checkfs` does, both with the OS's own FAT code.
   `mv`, `rm`, `mkdir`, `grep`, `wc`, `ps`, `top` and `fetch` (HTTP) in
   `/bin`; see
   docs/SYSCALL_ABI.md).
-- User accounts and file permissions, but no groups, no limits on how much
-  memory a user takes, and no owners on FAT beyond a home directory each.
+- User accounts and file permissions, with a limit on the memory and threads
+  each user takes, but no groups, no disk quota, and no owners on FAT beyond a
+  home directory each.
 - Devices are kept to their own memory only with an Intel IOMMU (VT-d), and
   that has been tried only in QEMU.
 - The exception (IST) stacks get guard pages only once the kernel's page

@@ -23,6 +23,7 @@
 #include <stdint.h>
 
 #define SCHED_MAX_THREADS   64
+#define SCHED_USER_THREADS  16 /* of one user, root excepted: programs and jobs */
 #define SCHED_NAME_MAX      15
 #define SCHED_QUANTUM_TICKS 5 /* 50 ms at 100 Hz */
 /* A killed kernel thread that has not ended by itself after this long is
