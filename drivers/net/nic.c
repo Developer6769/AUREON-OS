@@ -30,9 +30,9 @@ const char *nic_driver(void)
 
 bool nic_enable_interrupts(uint8_t apic_id, uint8_t vector)
 {
-    /* shortcut: virtio-net signals with MSI-X only, which is not
-     * supported yet; it stays polled. */
-    return driver == E1000 && e1000_enable_interrupts(apic_id, vector);
+    return driver == E1000    ? e1000_enable_interrupts(apic_id, vector)
+           : driver == VIRTIO ? virtio_net_enable_interrupts(apic_id, vector)
+                              : false;
 }
 
 void nic_interrupt_ack(void)

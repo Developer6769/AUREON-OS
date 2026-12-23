@@ -11,6 +11,7 @@
 
 #include "arch/x86_64/io.h"
 #include "drivers/pci/pci_config.h"
+#include "mm/vmm.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -35,34 +36,91 @@ void pci_write32(const struct pci_function *f, uint8_t offset, uint32_t value)
     outl(PCI_CONFIG_DATA, value);
 }
 
-bool pci_enable_msi(const struct pci_function *f, uint8_t apic_id, uint8_t vector)
+/* Where in configuration space capability `id` is, or 0. */
+static uint8_t find_capability(const struct pci_function *f, uint8_t id)
 {
     const uint32_t status = pci_read32(f, PCI_REG_COMMAND) >> 16;
     if ((status & PCI_STATUS_CAPABILITIES) == 0) {
-        return false;
+        return 0;
     }
     uint8_t at = (uint8_t)(pci_read32(f, PCI_REG_CAPABILITIES) & 0xfc);
     /* 48 entries fit in the 192 bytes after the header: a longer list loops. */
     for (int seen = 0; at >= 0x40 && seen < 48; seen++) {
         const uint32_t head = pci_read32(f, at);
-        if ((head & 0xff) != PCI_CAPABILITY_MSI) {
-            at = (uint8_t)((head >> 8) & 0xfc);
-            continue;
+        if ((head & 0xff) == id) {
+            return at;
         }
-        const uint32_t control = head >> 16;
-        const bool wide = (control & PCI_MSI_64BIT) != 0;
-        pci_write32(f, (uint8_t)(at + 4), 0xfee00000u | (uint32_t)apic_id << 12);
-        if (wide) {
-            pci_write32(f, (uint8_t)(at + 8), 0);
-        }
-        const uint8_t data_at = (uint8_t)(at + (wide ? 12 : 8));
-        pci_write32(f, data_at, (pci_read32(f, data_at) & 0xffff0000u) | vector);
-        /* One message (Multiple Message Enable 0), then on. */
-        const uint32_t on = (control & ~PCI_MSI_MESSAGES) | PCI_MSI_ENABLE;
-        pci_write32(f, at, (head & 0xffffu) | on << 16);
-        return true;
+        at = (uint8_t)((head >> 8) & 0xfc);
     }
-    return false;
+    return 0;
+}
+
+bool pci_enable_msi(const struct pci_function *f, uint8_t apic_id, uint8_t vector)
+{
+    const uint8_t at = find_capability(f, PCI_CAPABILITY_MSI);
+    if (at == 0) {
+        return false;
+    }
+    const uint32_t head = pci_read32(f, at);
+    const uint32_t control = head >> 16;
+    const bool wide = (control & PCI_MSI_64BIT) != 0;
+    pci_write32(f, (uint8_t)(at + 4), 0xfee00000u | (uint32_t)apic_id << 12);
+    if (wide) {
+        pci_write32(f, (uint8_t)(at + 8), 0);
+    }
+    const uint8_t data_at = (uint8_t)(at + (wide ? 12 : 8));
+    pci_write32(f, data_at, (pci_read32(f, data_at) & 0xffff0000u) | vector);
+    /* One message (Multiple Message Enable 0), then on. */
+    const uint32_t on = (control & ~PCI_MSI_MESSAGES) | PCI_MSI_ENABLE;
+    pci_write32(f, at, (head & 0xffffu) | on << 16);
+    return true;
+}
+
+uint64_t pci_memory_bar(const struct pci_function *f, unsigned int n)
+{
+    if (n > 5) {
+        return 0;
+    }
+    const uint32_t low = pci_read32(f, (uint8_t)PCI_REG_BAR(n));
+    if ((low & 1) != 0) {
+        return 0;
+    }
+    uint64_t address = low & ~0xfu;
+    if ((low & 6) == 4) { /* 64 bits wide: the next BAR is its upper half */
+        if (n == 5) {
+            return 0;
+        }
+        address |= (uint64_t)pci_read32(f, (uint8_t)PCI_REG_BAR(n + 1)) << 32;
+    }
+    return address;
+}
+
+bool pci_enable_msix(const struct pci_function *f, uint8_t apic_id, uint8_t vector)
+{
+    const uint8_t at = find_capability(f, PCI_CAPABILITY_MSIX);
+    if (at == 0) {
+        return false;
+    }
+    const uint32_t where = pci_read32(f, (uint8_t)(at + 4)); /* BAR in bits 0-2, offset */
+    const uint64_t bar = pci_memory_bar(f, where & 7);
+    if (bar == 0) {
+        return false;
+    }
+    pci_write32(f, PCI_REG_COMMAND,
+                (pci_read32(f, PCI_REG_COMMAND) & 0xffffu) | PCI_COMMAND_MEMORY);
+    const uint64_t table = bar + (where & ~7u);
+    volatile uint32_t *entry =
+        (volatile uint32_t *)(uintptr_t)(vmm_map_mmio(table & ~0xfffull, 1) + (table & 0xfff));
+    /* On with every entry masked, then entry 0 written and unmasked. */
+    const uint32_t head = pci_read32(f, at);
+    pci_write32(f, at, head | (PCI_MSIX_ENABLE | PCI_MSIX_FUNCTION_MASK) << 16);
+    entry[3] = 1;
+    entry[0] = 0xfee00000u | (uint32_t)apic_id << 12;
+    entry[1] = 0;
+    entry[2] = vector;
+    entry[3] = 0;
+    pci_write32(f, at, (head | PCI_MSIX_ENABLE << 16) & ~(PCI_MSIX_FUNCTION_MASK << 16));
+    return true;
 }
 
 const struct pci_function *pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if)

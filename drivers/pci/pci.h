@@ -38,6 +38,15 @@ const struct pci_function *pci_find_class(uint8_t class_code, uint8_t subclass, 
  * APIC `apic_id`, fixed delivery, edge. False if it has no MSI capability. */
 bool pci_enable_msi(const struct pci_function *function, uint8_t apic_id, uint8_t vector);
 
+/* The physical address in memory BAR `n` (0-5), 64-bit ones included; 0 if
+ * it is an I/O BAR, unset, or not there. */
+uint64_t pci_memory_bar(const struct pci_function *function, unsigned int n);
+
+/* The same as pci_enable_msi() with MSI-X: entry 0 of its table sends
+ * `vector` to `apic_id`; the other entries stay masked. The device still has
+ * to be told which of its events use entry 0. */
+bool pci_enable_msix(const struct pci_function *function, uint8_t apic_id, uint8_t vector);
+
 #define PCI_REG_COMMAND           0x04
 #define PCI_COMMAND_IO            (1u << 0)
 #define PCI_COMMAND_MEMORY        (1u << 1)
@@ -47,6 +56,9 @@ bool pci_enable_msi(const struct pci_function *function, uint8_t apic_id, uint8_
 #define PCI_REG_CAPABILITIES      0x34
 #define PCI_STATUS_CAPABILITIES   (1u << 4)
 #define PCI_CAPABILITY_MSI        0x05
+#define PCI_CAPABILITY_MSIX       0x11
+#define PCI_MSIX_ENABLE           (1u << 15)
+#define PCI_MSIX_FUNCTION_MASK    (1u << 14)
 #define PCI_MSI_ENABLE            (1u << 0)
 #define PCI_MSI_MESSAGES          (7u << 4) /* Multiple Message Enable */
 #define PCI_MSI_64BIT             (1u << 7)
