@@ -1,15 +1,15 @@
 # PCI
 
-At boot the kernel scans the PCI bus and lists every device function it
-finds. Devices are only found and described: none is configured yet, and no
-driver is attached.
+At boot the kernel scans the PCI bus, lists every device function it finds,
+and offers each to the drivers in its table.
 
 | Component | Status |
 |-----------|--------|
 | Configuration address encoding, class names, descriptions (`drivers/pci/pci_config.h`, `pci_class.c`) | **Implemented and unit-tested** |
 | Bus scan (`drivers/pci/pci.c`), boot log, `pci` command | **Implemented and verified in QEMU** |
-| BARs, read by the drivers that use them (e1000 BAR 0, AHCI BAR 5), and the drivers (`drivers/net/`, `drivers/storage/`) | **Implemented** (see NETWORKING.md) |
-| Memory-mapped configuration (ECAM), PCI interrupt lines, MSI | Planned |
+| Drivers matched by ids or class, one owner per function, DMA memory (`pci_attach_drivers()`, `dma_alloc()`) | **Implemented and verified in QEMU**; matching unit-tested |
+| MSI and MSI-X, one message each (`pci_enable_msi()`, `pci_enable_msix()`) | **Implemented and verified in QEMU** |
+| Memory-mapped configuration (ECAM), PCI interrupt lines | Not implemented |
 
 ## Configuration space
 
@@ -64,6 +64,20 @@ device 2 its default network card, an Intel 82574 (e1000e). The shell's
 subclass gets its class's name (`storage controller`, `bridge`), and an
 unknown class `unknown device`.
 
+## Drivers
+
+A driver is a `struct pci_driver` (`drivers/pci/pci.h`): a name, what it
+matches (`PCI_MATCH_DEVICE(vendor, device)` or `PCI_MATCH_CLASS(class,
+subclass, interface)`) and `attach(function)`. The kernel's table is in
+`init_pci()` (`kernel/main.c`). `pci_attach_drivers()` goes through it in
+order and offers each driver the functions it matches; a function belongs to
+the first driver whose `attach()` returns true and is offered to no other.
+`pci` shows the owner after the name: `00:1f.2 8086:2922 SATA controller
+(ahci)`.
+
+A driver switches its device on with `pci_enable()` and gets every page the
+device may touch from `dma_alloc()`, which gives zeroed contiguous memory.
+
 ## Verification
 
 - **Unit tests** (`tests/unit/test_pci.c`): addresses for each field and
@@ -83,8 +97,6 @@ unknown class `unknown device`.
 - **Legacy ports only.** Only the first 256 bytes of each function's
   configuration space can be read this way. PCI Express's extended space
   needs memory-mapped access (ECAM), found through the ACPI MCFG table.
-- **Little is configured.** Drivers map their own BARs; of the
-  capabilities only MSI is used (`pci_enable_msi()`, one message: the
-  e1000e and the AHCI controller); MSI-X
-  and interrupt lines (INTx) are not.
+- **One message per device.** Drivers map their own BARs. Interrupt lines
+  (INTx) are not used: a device without MSI or MSI-X is polled.
 - **Found once.** The list is from boot; hot-plugged devices are not seen.

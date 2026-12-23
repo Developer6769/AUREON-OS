@@ -3,8 +3,8 @@
  *
  * pci_scan() reads configuration space through the legacy ports (see
  * pci_config.h) for every bus, device and function, and records each
- * function that answers. Devices are only found and described: nothing is
- * configured, and no driver is attached yet.
+ * function that answers. pci_attach_drivers() then offers them to the
+ * drivers in the kernel's table and records which driver took which.
  */
 #ifndef AUREON_DRIVERS_PCI_PCI_H
 #define AUREON_DRIVERS_PCI_PCI_H
@@ -30,9 +30,35 @@ const struct pci_function *pci_function_at(size_t index);
 uint32_t pci_read32(const struct pci_function *function, uint8_t offset);
 void pci_write32(const struct pci_function *function, uint8_t offset, uint32_t value);
 
-/* The first recorded function of this class, subclass and programming
- * interface, or NULL. */
-const struct pci_function *pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if);
+struct pci_driver {
+    const char *name;
+    const struct pci_match *matches; /* any of them */
+    size_t match_count;
+    /* Start the device. False if the driver cannot use it, or already has as
+     * many as it can serve; the function then stays free for the
+     * drivers after this one. */
+    bool (*attach)(const struct pci_function *function);
+};
+
+/* Offer every recorded function to every driver that matches it: the drivers
+ * in the table's order, each the functions in bus order. A function belongs
+ * to the first driver that attaches to it. */
+void pci_attach_drivers(const struct pci_driver *const *drivers, size_t count);
+
+/* The driver that has this function, or NULL. */
+const struct pci_driver *pci_driver_of(const struct pci_function *function);
+
+/* Switch on what a driver needs of PCI_COMMAND_IO, _MEMORY and _BUS_MASTER;
+ * the legacy interrupt line goes off, since every driver uses MSI or polls. */
+void pci_enable(const struct pci_function *function, uint32_t command);
+
+/* `pages` contiguous zeroed pages that the device may read and write, or
+ * NULL. `*address` is what the device is told. All memory a device is given
+ * comes from here. */
+void *dma_alloc(const struct pci_function *function, unsigned int pages, uint64_t *address);
+
+/* Give them back, once the device no longer uses them. */
+void dma_free(const struct pci_function *function, unsigned int pages, uint64_t address);
 
 /* Have the function signal with MSI: one message, `vector` to the local
  * APIC `apic_id`, fixed delivery, edge. False if it has no MSI capability. */

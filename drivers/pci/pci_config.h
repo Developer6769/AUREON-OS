@@ -18,6 +18,7 @@
 #ifndef AUREON_DRIVERS_PCI_PCI_CONFIG_H
 #define AUREON_DRIVERS_PCI_PCI_CONFIG_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -52,6 +53,25 @@ struct pci_function {
     uint8_t class_code, subclass, prog_if, revision;
     uint8_t header_type; /* without the multifunction bit */
 };
+
+/* What a driver takes: one device by its ids, or, with vendor_id
+ * PCI_VENDOR_NONE, every device of a class. */
+struct pci_match {
+    uint16_t vendor_id, device_id;
+    uint8_t class_code, subclass, prog_if;
+};
+
+#define PCI_MATCH_DEVICE(vendor, device)                                                           \
+    {                                                                                              \
+        .vendor_id = (vendor), .device_id = (device)                                               \
+    }
+#define PCI_MATCH_CLASS(class_, subclass_, prog_if_)                                               \
+    {                                                                                              \
+        .vendor_id = PCI_VENDOR_NONE, .class_code = (class_), .subclass = (subclass_),             \
+        .prog_if = (prog_if_)                                                                      \
+    }
+
+bool pci_matches(const struct pci_match *match, const struct pci_function *function);
 
 /* Bytes pci_describe() needs at most: "bb:dd.f vvvv:dddd " plus the longest
  * class name and the NUL. */

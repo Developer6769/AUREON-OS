@@ -187,6 +187,12 @@ static void command_pci(size_t argc, char **argv)
     for (size_t i = 0; i < pci_function_count(); i++) {
         pci_describe(pci_function_at(i), line, sizeof line);
         console_write(line);
+        const struct pci_driver *driver = pci_driver_of(pci_function_at(i));
+        if (driver != NULL) {
+            console_write(" (");
+            console_write(driver->name);
+            console_putc(')');
+        }
         console_putc('\n');
     }
 }

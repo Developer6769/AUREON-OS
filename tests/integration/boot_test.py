@@ -674,7 +674,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("00:01.0 1234:1111 VGA controller"),
         lit("00:02.0 8086:10d3 Ethernet controller"),
         lit("00:1f.0 8086:2918 ISA bridge"),
-        lit("00:1f.2 8086:2922 SATA controller"),
+        lit("00:1f.2 8086:2922 SATA controller (ahci)"),
         lit("00:1f.3 8086:2930 SMBus controller"),
     ]),
     (keys_for("date") + ("ret",), [

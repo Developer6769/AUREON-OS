@@ -11,12 +11,15 @@
 
 #include "arch/x86_64/io.h"
 #include "drivers/pci/pci_config.h"
+#include "lib/string.h"
+#include "mm/pmm.h"
 #include "mm/vmm.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 static struct pci_function functions[PCI_MAX_FUNCTIONS];
+static const struct pci_driver *owners[PCI_MAX_FUNCTIONS];
 static size_t recorded = 0;
 
 static uint32_t config_read(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset)
@@ -123,15 +126,56 @@ bool pci_enable_msix(const struct pci_function *f, uint8_t apic_id, uint8_t vect
     return true;
 }
 
-const struct pci_function *pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if)
+void pci_attach_drivers(const struct pci_driver *const *drivers, size_t count)
+{
+    for (size_t d = 0; d < count; d++) {
+        for (size_t i = 0; i < recorded; i++) {
+            bool matches = false;
+            for (size_t m = 0; m < drivers[d]->match_count && !matches; m++) {
+                matches = pci_matches(&drivers[d]->matches[m], &functions[i]);
+            }
+            if (matches && owners[i] == NULL && drivers[d]->attach(&functions[i])) {
+                owners[i] = drivers[d];
+            }
+        }
+    }
+}
+
+const struct pci_driver *pci_driver_of(const struct pci_function *function)
 {
     for (size_t i = 0; i < recorded; i++) {
-        if (functions[i].class_code == class_code && functions[i].subclass == subclass &&
-            functions[i].prog_if == prog_if) {
-            return &functions[i];
+        if (&functions[i] == function) {
+            return owners[i];
         }
     }
     return NULL;
+}
+
+void pci_enable(const struct pci_function *f, uint32_t command)
+{
+    /* The status bits in the upper half are cleared by writing 1: write 0. */
+    pci_write32(f, PCI_REG_COMMAND,
+                (pci_read32(f, PCI_REG_COMMAND) & 0xffffu) | command | PCI_COMMAND_NO_INTERRUPTS);
+}
+
+void *dma_alloc(const struct pci_function *f, unsigned int pages, uint64_t *address)
+{
+    (void)f;
+    *address = pmm_alloc_pages(pages);
+    if (*address == PMM_NO_PAGE) {
+        return NULL;
+    }
+    void *memory = pmm_physical_to_virtual(*address);
+    memset(memory, 0, (size_t)pages * PMM_PAGE_SIZE);
+    return memory;
+}
+
+void dma_free(const struct pci_function *f, unsigned int pages, uint64_t address)
+{
+    (void)f;
+    for (unsigned int i = 0; i < pages; i++) {
+        pmm_free_page(address + (uint64_t)i * PMM_PAGE_SIZE);
+    }
 }
 
 /* Record the function if it answers; returns whether it did. */
@@ -144,6 +188,7 @@ static int probe(uint8_t bus, uint8_t device, uint8_t function, size_t *found, u
     const uint32_t class_register = config_read(bus, device, function, PCI_REG_CLASS);
     *header_type = (uint8_t)(config_read(bus, device, function, PCI_REG_HEADER) >> 16);
     if (recorded < PCI_MAX_FUNCTIONS) {
+        owners[recorded] = NULL;
         functions[recorded++] = (struct pci_function){
             .bus = bus,
             .device = device,

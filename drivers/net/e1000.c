@@ -7,6 +7,7 @@
  */
 #include "drivers/net/e1000.h"
 
+#include "drivers/net/nic.h"
 #include "drivers/pci/pci.h"
 #include "drivers/timer/pit.h"
 #include "kernel/console.h"
@@ -93,7 +94,6 @@ _Static_assert(sizeof(struct rx_desc) == 16, "rx descriptor size");
 _Static_assert(sizeof(struct tx_desc) == 16, "tx descriptor size");
 
 static volatile uint8_t *regs;
-static bool running;
 static const struct pci_function *card_function;
 static uint8_t mac_address[6];
 static volatile struct rx_desc *rx_ring;
@@ -167,51 +167,113 @@ static bool read_mac(void)
 static bool alloc_ring(void **ring, uint64_t *ring_phys, uint8_t *buffers[DESC_COUNT],
                        uint64_t buffer_phys[DESC_COUNT])
 {
-    *ring_phys = pmm_alloc_page();
-    if (*ring_phys == PMM_NO_PAGE) {
+    *ring = dma_alloc(card_function, 1, ring_phys);
+    if (*ring == NULL) {
         return false;
     }
-    *ring = pmm_physical_to_virtual(*ring_phys);
-    uint8_t *bytes = *ring;
-    for (size_t i = 0; i < PMM_PAGE_SIZE; i++) {
-        bytes[i] = 0;
-    }
     for (unsigned int i = 0; i < DESC_COUNT; i += 2) {
-        const uint64_t page = pmm_alloc_page();
-        if (page == PMM_NO_PAGE) {
+        uint64_t page;
+        uint8_t *memory = dma_alloc(card_function, 1, &page);
+        if (memory == NULL) {
             return false;
         }
         for (unsigned int k = 0; k < 2; k++) {
             buffer_phys[i + k] = page + k * BUFFER_SIZE;
-            buffers[i + k] = (uint8_t *)pmm_physical_to_virtual(page) + k * BUFFER_SIZE;
+            buffers[i + k] = memory + k * BUFFER_SIZE;
         }
     }
     return true;
 }
 
-static const struct pci_function *find_card(void)
+static bool enable_interrupts(uint8_t apic_id, uint8_t vector)
 {
-    static const uint16_t devices[] = {
-        0x100e, /* 82540EM, QEMU's -device e1000 */
-        0x100f, /* 82545EM */
-        0x10d3, /* 82574L, QEMU's -device e1000e and the q35 default */
-    };
-    for (size_t i = 0; i < pci_function_count(); i++) {
-        const struct pci_function *f = pci_function_at(i);
-        for (size_t k = 0; k < sizeof devices / sizeof devices[0]; k++) {
-            if (f->vendor_id == 0x8086 && f->device_id == devices[k]) {
-                return f;
-            }
-        }
+    if (!pci_enable_msi(card_function, apic_id, vector)) {
+        return false; /* the 82540EM has no MSI */
     }
-    return NULL;
+    (void)read_reg(REG_ICR);
+    write_reg(REG_IMS, ICR_LSC | ICR_RXDMT0 | ICR_RXO | ICR_RXT0);
+    return true;
 }
 
-bool e1000_init(void)
+static void interrupt_ack(void)
 {
-    const struct pci_function *card = find_card();
-    if (card == NULL) {
-        return false; /* nic_init() says so if no driver has a card */
+    (void)read_reg(REG_ICR);
+}
+
+static bool link_up(void)
+{
+    return (read_reg(REG_STATUS) & STATUS_LU) != 0;
+}
+
+static bool send(const void *frame, size_t size)
+{
+    volatile struct tx_desc *d = &tx_ring[tx_next];
+    if ((d->status & DESC_DD) == 0) {
+        return false; /* the card has not sent the frame here yet */
+    }
+    memcpy(tx_buffers[tx_next], frame, size);
+    if (size < 60) {
+        /* The minimum frame: padded with zeros, not with what an earlier
+         * frame left in the buffer. */
+        memset(tx_buffers[tx_next] + size, 0, 60 - size);
+    }
+    d->length = (uint16_t)(size < 60 ? 60 : size);
+    d->command = TX_CMD_EOP | TX_CMD_IFCS | TX_CMD_RS;
+    d->status = 0;
+    tx_next = (tx_next + 1) % DESC_COUNT;
+    __asm__ volatile("" ::: "memory");
+    write_reg(REG_TDT, tx_next);
+    frames_sent++;
+    return true;
+}
+
+static size_t receive(void *buffer)
+{
+    for (;;) {
+        volatile struct rx_desc *d = &rx_ring[rx_next];
+        if ((d->status & DESC_DD) == 0) {
+            return 0;
+        }
+        __asm__ volatile("" ::: "memory");
+        size_t size = d->length;
+        const bool good =
+            (d->status & RX_EOP) != 0 && d->errors == 0 && size > 0 && size <= NIC_FRAME_MAX;
+        if (good) {
+            memcpy(buffer, rx_buffers[rx_next], size);
+        }
+        d->status = 0;
+        const unsigned int done = rx_next;
+        rx_next = (rx_next + 1) % DESC_COUNT;
+        write_reg(REG_RDT, done); /* hand the descriptor back */
+        if (good) {
+            frames_received++;
+            return size;
+        }
+        frames_bad++;
+    }
+}
+
+static void counters(uint64_t *sent, uint64_t *received, uint64_t *errors)
+{
+    *sent = frames_sent;
+    *received = frames_received;
+    *errors = frames_bad;
+}
+
+static struct nic e1000_nic = {
+    .driver = "e1000",
+    .link_up = link_up,
+    .send = send,
+    .receive = receive,
+    .counters = counters,
+    .enable_interrupts = enable_interrupts,
+    .interrupt_ack = interrupt_ack,
+};
+
+static bool attach(const struct pci_function *card)
+{
+    if (nic_driver()[0] != '\0') {
+        return false; /* one network card is used */
     }
     card_function = card;
     const uint32_t bar = pci_read32(card, PCI_REG_BAR(0));
@@ -219,9 +281,7 @@ bool e1000_init(void)
         console_write("[net] BAR0 is not a memory BAR\n");
         return false;
     }
-    pci_write32(card, PCI_REG_COMMAND,
-                (pci_read32(card, PCI_REG_COMMAND) & 0xffffu) | PCI_COMMAND_MEMORY |
-                    PCI_COMMAND_BUS_MASTER | PCI_COMMAND_NO_INTERRUPTS);
+    pci_enable(card, PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER);
     regs = (volatile uint8_t *)(uintptr_t)vmm_map_mmio(bar & ~0xfffu, MMIO_PAGES);
 
     /* Reset, then mask every interrupt. */
@@ -278,116 +338,22 @@ bool e1000_init(void)
     tx_next = 0;
     write_reg(REG_TIPG, 0x0060200a);
     write_reg(REG_TCTL, TCTL_EN | TCTL_PSP | TCTL_CT | TCTL_COLD);
-    running = true;
 
     /* Give the link a moment to come up. */
-    for (int i = 0; i < 50 && !e1000_link_up(); i++) {
+    for (int i = 0; i < 50 && !link_up(); i++) {
         delay(10);
     }
-    char text[24];
-    static const char hex[] = "0123456789abcdef";
-    for (int i = 0; i < 6; i++) {
-        text[3 * i] = hex[mac_address[i] >> 4];
-        text[3 * i + 1] = hex[mac_address[i] & 15];
-        text[3 * i + 2] = i < 5 ? ':' : '\0';
-    }
+    memcpy(e1000_nic.mac, mac_address, sizeof mac_address);
     char description[PCI_DESCRIPTION_SIZE];
     pci_describe(card, description, sizeof description);
-    console_write("[net] ");
-    console_write(description);
-    console_write(", MAC ");
-    console_write(text);
-    console_write(e1000_link_up() ? ", link up\n" : ", link down\n");
+    nic_register(&e1000_nic, description);
     return true;
 }
 
-bool e1000_enable_interrupts(uint8_t apic_id, uint8_t vector)
-{
-    if (!running || !pci_enable_msi(card_function, apic_id, vector)) {
-        return false; /* the 82540EM has no MSI */
-    }
-    (void)read_reg(REG_ICR);
-    write_reg(REG_IMS, ICR_LSC | ICR_RXDMT0 | ICR_RXO | ICR_RXT0);
-    return true;
-}
-
-void e1000_interrupt_ack(void)
-{
-    (void)read_reg(REG_ICR);
-}
-
-bool e1000_present(uint8_t mac[6])
-{
-    if (running) {
-        for (int i = 0; i < 6; i++) {
-            mac[i] = mac_address[i];
-        }
-    }
-    return running;
-}
-
-bool e1000_link_up(void)
-{
-    return running && (read_reg(REG_STATUS) & STATUS_LU) != 0;
-}
-
-bool e1000_send(const void *frame, size_t size)
-{
-    if (!running || size == 0 || size > E1000_FRAME_MAX) {
-        return false;
-    }
-    volatile struct tx_desc *d = &tx_ring[tx_next];
-    if ((d->status & DESC_DD) == 0) {
-        return false; /* the card has not sent the frame here yet */
-    }
-    memcpy(tx_buffers[tx_next], frame, size);
-    if (size < 60) {
-        /* The minimum frame: padded with zeros, not with what an earlier
-         * frame left in the buffer. */
-        memset(tx_buffers[tx_next] + size, 0, 60 - size);
-    }
-    d->length = (uint16_t)(size < 60 ? 60 : size);
-    d->command = TX_CMD_EOP | TX_CMD_IFCS | TX_CMD_RS;
-    d->status = 0;
-    tx_next = (tx_next + 1) % DESC_COUNT;
-    __asm__ volatile("" ::: "memory");
-    write_reg(REG_TDT, tx_next);
-    frames_sent++;
-    return true;
-}
-
-size_t e1000_receive(void *buffer)
-{
-    if (!running) {
-        return 0;
-    }
-    for (;;) {
-        volatile struct rx_desc *d = &rx_ring[rx_next];
-        if ((d->status & DESC_DD) == 0) {
-            return 0;
-        }
-        __asm__ volatile("" ::: "memory");
-        size_t size = d->length;
-        const bool good =
-            (d->status & RX_EOP) != 0 && d->errors == 0 && size > 0 && size <= E1000_FRAME_MAX;
-        if (good) {
-            memcpy(buffer, rx_buffers[rx_next], size);
-        }
-        d->status = 0;
-        const unsigned int done = rx_next;
-        rx_next = (rx_next + 1) % DESC_COUNT;
-        write_reg(REG_RDT, done); /* hand the descriptor back */
-        if (good) {
-            frames_received++;
-            return size;
-        }
-        frames_bad++;
-    }
-}
-
-void e1000_counters(uint64_t *sent, uint64_t *received, uint64_t *errors)
-{
-    *sent = frames_sent;
-    *received = frames_received;
-    *errors = frames_bad;
-}
+static const struct pci_match e1000_matches[] = {
+    PCI_MATCH_DEVICE(0x8086, 0x100e), /* 82540EM, QEMU's -device e1000 */
+    PCI_MATCH_DEVICE(0x8086, 0x100f), /* 82545EM */
+    PCI_MATCH_DEVICE(0x8086, 0x10d3), /* 82574L, -device e1000e and the q35 default */
+};
+const struct pci_driver e1000_driver = {"e1000", e1000_matches,
+                                        sizeof e1000_matches / sizeof e1000_matches[0], attach};

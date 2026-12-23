@@ -179,7 +179,8 @@ Each segment is page-aligned, so no page is both writable and executable.
     10 ticks, panicking if they do not come. See [TIMER.md](TIMER.md).
     Then set up the PS/2 controller and keyboard on IRQ 1; without one,
     boot logs why and goes on. See [KEYBOARD.md](KEYBOARD.md).
-    Scan the PCI bus and list each function found ([PCI.md](PCI.md)).
+    Scan the PCI bus, list each function found and start their drivers
+    ([PCI.md](PCI.md)).
 13. If the command line has `selftest=<case>`, disable interrupts and
     trigger that failure on purpose (`kernel/selftest.c`); it must end in
     the case's report and a panic. An unknown case also panics.

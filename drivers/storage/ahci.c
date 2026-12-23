@@ -374,28 +374,24 @@ static void register_disk(void)
     console_write("[block] ahci0: the AHCI disk, 512-byte sectors\n");
 }
 
-bool ahci_init(void)
+static bool attach(const struct pci_function *function)
 {
-    controller = pci_find_class(0x01, 0x06, 0x01);
-    if (controller == NULL) {
-        console_write("[ahci] no AHCI controller\n");
-        return false;
+    if (ready) {
+        return false; /* one disk on one controller */
     }
+    controller = function;
     const uint32_t bar = pci_read32(controller, PCI_REG_BAR(5));
     if ((bar & 1) != 0 || (bar & ~0xfffu) == 0) {
         console_write("[ahci] BAR5 is not a memory BAR\n");
         return false;
     }
-    /* Memory space and bus mastering on, the legacy interrupt off. */
-    pci_write32(controller, PCI_REG_COMMAND,
-                (pci_read32(controller, PCI_REG_COMMAND) & 0xffffu) | PCI_COMMAND_MEMORY |
-                    PCI_COMMAND_BUS_MASTER | PCI_COMMAND_NO_INTERRUPTS);
+    pci_enable(controller, PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER);
     hba = (volatile uint8_t *)(uintptr_t)vmm_map_mmio(bar & ~0xfffu, 2);
     write_reg(hba, HBA_GHC, read_reg(hba, HBA_GHC) | GHC_AHCI_ENABLE);
 
-    memory_phys = pmm_alloc_page();
-    bounce_phys = pmm_alloc_page();
-    if (memory_phys == PMM_NO_PAGE || bounce_phys == PMM_NO_PAGE) {
+    memory = dma_alloc(controller, 1, &memory_phys);
+    bounce = dma_alloc(controller, 1, &bounce_phys);
+    if (memory == NULL || bounce == NULL) {
         console_write("[ahci] out of memory\n");
         return false;
     }
@@ -403,12 +399,10 @@ bool ahci_init(void)
         /* shortcut: the page allocator cannot be asked for low memory; give
          * it a limit once such a controller turns up. */
         console_write("[ahci] the controller cannot reach memory above 4 GiB\n");
-        pmm_free_page(memory_phys);
-        pmm_free_page(bounce_phys);
+        dma_free(controller, 1, memory_phys);
+        dma_free(controller, 1, bounce_phys);
         return false;
     }
-    memory = pmm_physical_to_virtual(memory_phys);
-    bounce = pmm_physical_to_virtual(bounce_phys);
 
     const uint32_t implemented = read_reg(hba, HBA_PI);
     write_hex32("[ahci] controller at ", bar & ~0xfffu);
@@ -444,6 +438,9 @@ bool ahci_init(void)
     console_write("[ahci] no SATA disk attached\n");
     return false;
 }
+
+static const struct pci_match ahci_matches[] = {PCI_MATCH_CLASS(0x01, 0x06, 0x01)};
+const struct pci_driver ahci_driver = {"ahci", ahci_matches, 1, attach};
 
 bool ahci_disk(struct ahci_disk_info *info)
 {

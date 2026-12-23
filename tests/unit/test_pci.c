@@ -119,8 +119,25 @@ static void test_describe(void)
     }
 }
 
+static void test_matches(void)
+{
+    const struct pci_function f = {
+        .vendor_id = 0x8086, .device_id = 0x2922, .class_code = 1, .subclass = 6, .prog_if = 1};
+    const struct pci_match yes[] = {PCI_MATCH_DEVICE(0x8086, 0x2922), PCI_MATCH_CLASS(1, 6, 1)};
+    const struct pci_match no[] = {PCI_MATCH_DEVICE(0x8086, 0x2923),
+                                   PCI_MATCH_DEVICE(0x1af4, 0x2922), PCI_MATCH_CLASS(2, 6, 1),
+                                   PCI_MATCH_CLASS(1, 8, 1), PCI_MATCH_CLASS(1, 6, 0)};
+    for (size_t i = 0; i < sizeof yes / sizeof yes[0]; i++) {
+        CHECK_EQ(pci_matches(&yes[i], &f), 1);
+    }
+    for (size_t i = 0; i < sizeof no / sizeof no[0]; i++) {
+        CHECK_EQ(pci_matches(&no[i], &f), 0);
+    }
+}
+
 int main(void)
 {
+    test_matches();
     test_config_address();
     test_class_names();
     test_describe();

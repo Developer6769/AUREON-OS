@@ -60,6 +60,15 @@ const char *pci_class_name(uint8_t class_code, uint8_t subclass)
 }
 
 /* Append to `out` (with `*used` characters so far) without overflowing. */
+bool pci_matches(const struct pci_match *match, const struct pci_function *f)
+{
+    if (match->vendor_id != PCI_VENDOR_NONE) {
+        return match->vendor_id == f->vendor_id && match->device_id == f->device_id;
+    }
+    return match->class_code == f->class_code && match->subclass == f->subclass &&
+           match->prog_if == f->prog_if;
+}
+
 static void append(char *out, size_t size, size_t *used, const char *text)
 {
     for (const char *p = text; *p != '\0' && *used + 1 < size; p++) {

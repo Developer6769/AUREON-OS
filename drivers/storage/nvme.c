@@ -16,7 +16,6 @@
 #include "kernel/sched.h"
 #include "lib/format.h"
 #include "lib/string.h"
-#include "mm/pmm.h"
 #include "mm/vmm.h"
 
 #include <stddef.h>
@@ -79,6 +78,7 @@ struct queue {
     uint32_t phase; /* that a new completion carries */
 };
 
+static const struct pci_function *controller;
 static volatile uint8_t *registers;
 static uint32_t doorbell_step;
 static struct queue queues[2]; /* admin, I/O */
@@ -224,24 +224,12 @@ static bool nvme_flush(void *context)
     return ok;
 }
 
-/* A zeroed page for the controller, or NULL. */
-static void *new_page(uint64_t *physical)
-{
-    *physical = pmm_alloc_page();
-    if (*physical == PMM_NO_PAGE) {
-        return NULL;
-    }
-    void *page = pmm_physical_to_virtual(*physical);
-    memset(page, 0, PAGE_BYTES);
-    return page;
-}
-
 /* Their pages are kept if a later step fails: the controller may have been
  * told of them. */
 static bool make_queue(struct queue *q)
 {
-    q->commands = new_page(&q->commands_phys);
-    q->completions = new_page(&q->completions_phys);
+    q->commands = dma_alloc(controller, 1, &q->commands_phys);
+    q->completions = dma_alloc(controller, 1, &q->completions_phys);
     q->tail = q->head = 0;
     q->phase = 1;
     return q->commands != NULL && q->completions != NULL;
@@ -285,19 +273,17 @@ static bool give_up(const char *why)
     return false;
 }
 
-bool nvme_init(void)
+static bool attach(const struct pci_function *function)
 {
-    const struct pci_function *controller = pci_find_class(0x01, 0x08, 0x02);
-    if (controller == NULL) {
-        return false; /* nothing to say: most machines the tests use have none */
+    if (controller != NULL) {
+        return false; /* one controller, usable or not: its pages may be in use */
     }
+    controller = function;
     const uint64_t bar = pci_memory_bar(controller, 0);
     if (bar == 0) {
         return give_up("BAR0 is not a memory BAR");
     }
-    pci_write32(controller, PCI_REG_COMMAND,
-                (pci_read32(controller, PCI_REG_COMMAND) & 0xffffu) | PCI_COMMAND_MEMORY |
-                    PCI_COMMAND_BUS_MASTER | PCI_COMMAND_NO_INTERRUPTS);
+    pci_enable(controller, PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER);
     registers = (volatile uint8_t *)(uintptr_t)vmm_map_mmio(bar, 1);
     const uint32_t cap_low = read_reg(REG_CAP), cap_high = read_reg(REG_CAP + 4);
     doorbell_step = 4u << (cap_high & 0xf);
@@ -314,7 +300,7 @@ bool nvme_init(void)
     if (!wait_ready(false, start_ticks)) {
         return give_up("the controller does not stop");
     }
-    bounce = new_page(&bounce_phys);
+    bounce = dma_alloc(controller, 1, &bounce_phys);
     if (bounce == NULL || !make_queue(&queues[0]) || !make_queue(&queues[1])) {
         return give_up("out of memory");
     }
@@ -364,3 +350,6 @@ bool nvme_init(void)
     console_write(" MiB\n");
     return true;
 }
+
+static const struct pci_match nvme_matches[] = {PCI_MATCH_CLASS(0x01, 0x08, 0x02)};
+const struct pci_driver nvme_driver = {"nvme", nvme_matches, 1, attach};

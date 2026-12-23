@@ -16,6 +16,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct pci_driver;
+
 #define AHCI_SECTOR_SIZE 512
 
 struct ahci_disk_info {
@@ -24,10 +26,9 @@ struct ahci_disk_info {
     char model[41]; /* from IDENTIFY, trailing spaces removed */
 };
 
-/* Find the controller and a disk. False if there is none (logged). */
-bool ahci_init(void);
+extern const struct pci_driver ahci_driver;
 
-/* Whether ahci_init() found a disk, and what it is. */
+/* Whether a controller was attached with a disk, and what it is. */
 bool ahci_disk(struct ahci_disk_info *info);
 
 /* Let commands complete by the controller's MSI, so a waiting thread

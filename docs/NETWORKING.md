@@ -21,9 +21,10 @@ virtio-net. It has not been tested on real network hardware.
 
 ## Cards
 
-`nic_init()` takes the first supported card found by PCI enumeration:
+The first supported card that a driver starts is used ([PCI.md](PCI.md)):
 an Intel e1000 or e1000e, or a legacy (transitional) virtio-net device.
-`nic_send()` and `nic_receive()` hide the difference. Frames are at most
+Each driver registers its functions as a `struct nic` (`nic_register()`),
+which `nic_send()` and `nic_receive()` call. Frames are at most
 `NIC_FRAME_MAX` (1514) bytes, without the CRC.
 
 A kernel thread, `net` (`net_start_receiver()`), handles whatever arrives
