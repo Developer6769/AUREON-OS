@@ -31,12 +31,12 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | Area | Highlights |
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
-| **Programs** | 34 ELF programs in ring 3, each in its own address space, on 42 system calls: pipes, `spawn`, `mmap` with demand paging, TCP sockets |
+| **Programs** | 35 ELF programs in ring 3, each in its own address space, on 46 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
 | **Users** | Accounts with salted, slow-hashed passwords, a login prompt, a private home on the disk, and an owner and permissions on every file, checked in the kernel for commands and programs alike |
 | **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, read-only; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
 | **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calculator, calendar, themes, clock and weather |
-| **Shell** | 80 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
+| **Shell** | 78 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
 | **Tests** | 55 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |
 
 The whole list, with a boot log, is in [Features in detail](docs/FEATURES.md).
@@ -187,7 +187,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
   threads. Waiting (for a program, a pipe, a key) sleeps on wait queues
   until woken, without polling.
 - The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 42 system calls (`spawn` with
+  the programs in `user/` run in user mode, with 46 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
   sockets, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell

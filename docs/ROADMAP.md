@@ -107,8 +107,8 @@ Dependencies are in brackets.
    stealing ([SMP_MILESTONE_2.md](SMP_MILESTONE_2.md), `make test-smp8`).
    Left: device interrupts spread over CPUs. [P1.4, P1.6]
 4. **Sockets** for programs (TCP done: `connect`, `listen`, `accept`;
-   `fetch` and `httpd` are an HTTP client and server in user space); left:
-   UDP. [P1.2]
+   `fetch` and `httpd` are an HTTP client and server in user space),
+   and UDP (`udp_open`, `udp_send`, `udp_receive`; the program `udp`). [P1.2]
 5. **Memory:** `mmap`/`munmap` for anonymous memory with demand paging
    (done: 16 regions of up to 64 MiB, 32 MiB present per program,
    `memtest`); copy-on-write waits for `fork`. [P1.1]

@@ -7,6 +7,7 @@
 #include "arch/x86_64/paging.h"
 #include "arch/x86_64/spinlock.h"
 #include "kernel/console.h"
+#include "kernel/net.h"
 #include "kernel/pipe.h"
 #include "kernel/random.h"
 #include "kernel/sched.h"
@@ -224,7 +225,8 @@ bool process_file_writable(const struct process_file *f)
 
 bool process_file_is_socket(const struct process_file *f)
 {
-    return f->open && (f->mode == PROCESS_FILE_SOCKET || f->mode == PROCESS_FILE_LISTENER);
+    return f->open && (f->mode == PROCESS_FILE_SOCKET || f->mode == PROCESS_FILE_LISTENER ||
+                       f->mode == PROCESS_FILE_UDP);
 }
 
 struct process_file *process_file_hold(struct process_file *f)
@@ -246,7 +248,11 @@ void process_file_release(struct process_file *f)
          * peer's acknowledgment: with interrupts on. */
         const bool enabled = cpu_interrupts_save();
         cpu_enable_interrupts();
-        tcp_close(f->socket);
+        if (f->mode == PROCESS_FILE_UDP) {
+            net_udp_close((uint16_t)f->socket);
+        } else {
+            tcp_close(f->socket);
+        }
         cpu_interrupts_restore(enabled);
     }
     kfree(f);

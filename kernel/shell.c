@@ -2577,84 +2577,6 @@ static void write_received(const uint8_t *data, size_t size)
     }
 }
 
-/* udp-send host port text ...: send the words as one datagram, and show
- * a reply if one comes within two seconds. */
-static void command_udp_send(size_t argc, char **argv)
-{
-    net_ip ip;
-    uint16_t port;
-    if (!need_args(argc, 3, argv[0], "host port text ...") ||
-        !port_argument(argv[0], argv[2], &port) || !lookup(argv[0], argv[1], 0, DNS_PORT, &ip)) {
-        return;
-    }
-    char text[512];
-    size_t n = 0;
-    for (size_t i = 3; i < argc; i++) {
-        for (const char *c = argv[i]; *c != '\0' && n + 1 < sizeof text; c++) {
-            text[n++] = *c;
-        }
-        if (i + 1 < argc && n + 1 < sizeof text) {
-            text[n++] = ' ';
-        }
-    }
-    const uint16_t local = (uint16_t)(49152 + pit_ticks() % 10000);
-    if (!net_udp_send(ip, local, port, text, n)) {
-        console_write("udp-send: no answer to ARP from the host or the gateway\n");
-        return;
-    }
-    console_write("sent ");
-    write_dec(n);
-    console_write(n == 1 ? " byte\n" : " bytes\n");
-    uint8_t reply[512];
-    net_ip from;
-    uint16_t from_port;
-    const long got = net_udp_receive(local, reply, sizeof reply, 2000, &from, &from_port);
-    if (got >= 0) {
-        console_write("reply from ");
-        write_ip(from);
-        console_putc(':');
-        write_dec(from_port);
-        console_write(": ");
-        write_received(reply, (size_t)got);
-        console_putc('\n');
-    }
-}
-
-/* udp-listen port [seconds]: show the datagrams that come to the port,
- * for 10 seconds or as many as given (or until Ctrl+C). */
-static void command_udp_listen(size_t argc, char **argv)
-{
-    uint16_t port;
-    uint64_t seconds = 10;
-    if (!need_args(argc, 1, argv[0], "port [seconds]") || !port_argument(argv[0], argv[1], &port) ||
-        (argc > 2 && !number_argument(argv[0], argv[2], &seconds))) {
-        return;
-    }
-    console_write("listening on UDP port ");
-    write_dec(port);
-    console_write("...\n");
-    const uint64_t until = pit_ticks() + seconds * 1000000000u / pit_tick_length_ns();
-    size_t count = 0;
-    while (pit_ticks() < until && !interrupted()) {
-        uint8_t data[512];
-        net_ip from;
-        uint16_t from_port;
-        const long got = net_udp_receive(port, data, sizeof data, 200, &from, &from_port);
-        if (got < 0) {
-            continue;
-        }
-        count++;
-        write_ip(from);
-        console_putc(':');
-        write_dec(from_port);
-        console_write(": ");
-        write_received(data, (size_t)got);
-        console_putc('\n');
-    }
-    write_dec(count);
-    console_write(count == 1 ? " datagram\n" : " datagrams\n");
-}
-
 /* nc host port [line ...]: connect over TCP, send each line (ending it
  * with CR LF), and show what comes back until the other side closes, it
  * goes quiet for 3 seconds, or Ctrl+C. */
@@ -3325,10 +3247,6 @@ static const struct command commands[] = {
     {"format", "disk [label]", "erase the disk: new FAT32", 2, command_format, false},
     {"df", "", "space used and free", 0, command_df, false},
     {"ifconfig", "", "the network card and addresses", 0, command_ifconfig, false},
-    {"udp-send", "host port text ...", "send a UDP datagram, show a reply", SHELL_ARGS_MAX,
-     command_udp_send, false},
-    {"udp-listen", "port [seconds]", "show the UDP datagrams to a port", 2, command_udp_listen,
-     false},
     {"nc", "host port [line ...]", "talk to a TCP server", SHELL_ARGS_MAX, command_nc, false},
     {"netstat", "", "network counters, connections and the ARP cache", 0, command_netstat, false},
     {"ping", "host [count]", "send ICMP echo requests", 2, command_ping, false},

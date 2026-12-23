@@ -78,10 +78,18 @@ bool net_udp_send(net_ip ip, uint16_t source_port, uint16_t destination_port, co
 
 /* Wait up to `timeout_ms` for a datagram to local port `port`. The port
  * is bound by this call or by a send from it, and stays bound 5 s after
- * either, so a datagram that arrives in between is kept (one at a time).
+ * either, so what arrives in between is kept (four datagrams).
  * Its size, or -1 if none came. */
 long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_ms, net_ip *from,
                      uint16_t *from_port);
+
+/* For programs: hold local port `port` (0: any free one) until it is
+ * closed. The port, or 0 if it is in use, is the DHCP client's, or
+ * programs hold as many as they may. Send from it with net_udp_send(). */
+uint16_t net_udp_open(uint16_t port);
+long net_udp_receive_open(uint16_t port, void *buffer, size_t size, uint64_t timeout_ms,
+                          net_ip *from, uint16_t *from_port);
+void net_udp_close(uint16_t port);
 
 enum net_lookup {
     NET_LOOKUP_FOUND,

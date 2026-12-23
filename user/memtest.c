@@ -267,8 +267,35 @@ static int share(void)
     return 0;
 }
 
+/* UDP ports: programs hold at most 8, each once, never the DHCP client's,
+ * and closing gives a port back. */
+static int udp_ports(void)
+{
+    long fds[8];
+    for (int i = 0; i < 8; i++) {
+        fds[i] = udp_open(i == 0 ? 5555 : 0);
+        if (fds[i] < 0) {
+            print_error("memtest", "udp_open", fds[i]);
+            return 1;
+        }
+    }
+    const int ninth = udp_open(0) < 0;
+    close(fds[7]);
+    const int dhcp = udp_open(68) < 0;
+    const int twice = udp_open(5555) < 0;
+    const int shared = dup(fds[0]) < 0;
+    close(fds[0]);
+    const int again = udp_open(5555) >= 0;
+    const int whole = ninth && dhcp && twice && shared && again;
+    print(whole ? "memtest: UDP ports are limited and exclusive\n" : "memtest: UDP ports FAILED\n");
+    return !whole;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "udp") == 0) {
+        return udp_ports();
+    }
     if (argc == 2 && strcmp(argv[1], "hold") == 0) {
         return hold();
     }

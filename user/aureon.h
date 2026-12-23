@@ -53,6 +53,10 @@
 #define SYS_RESTRICT    39
 #define SYS_CHMOD       40
 #define SYS_GETUSER     41
+#define SYS_LOOKUP      42
+#define SYS_UDP_OPEN    43
+#define SYS_UDP_SEND    44
+#define SYS_UDP_RECEIVE 45
 
 /* Rights restrict_rights() gives up. */
 #define DENY_WRITE   1ul /* changing files */
@@ -381,6 +385,42 @@ static inline long listen(unsigned int port)
 static inline long accept(long fd, unsigned long read_ms)
 {
     return syscall3(SYS_ACCEPT, fd, (long)read_ms, 0);
+}
+
+/* The IPv4 address of `host` (a name or a dotted address), 10.0.2.15 as
+ * 0x0a00020f, or a negative error. */
+static inline long lookup(const char *host)
+{
+    return syscall3(SYS_LOOKUP, (long)host, 0, 0);
+}
+
+#define UDP_MAX 1472 /* bytes in a datagram */
+
+struct datagram {
+    unsigned long address, port; /* the other side's */
+    void *data;
+    unsigned long size;       /* to send, or room to receive */
+    unsigned long timeout_ms; /* to receive; 0: no limit */
+};
+
+/* Hold UDP `port` (0: any free one): a descriptor for udp_send,
+ * udp_receive and close. */
+static inline long udp_open(unsigned int port)
+{
+    return syscall3(SYS_UDP_OPEN, (long)port, 0, 0);
+}
+
+/* The size sent, or a negative error. */
+static inline long udp_send(long fd, const struct datagram *d)
+{
+    return syscall3(SYS_UDP_SEND, fd, (long)d, 0);
+}
+
+/* Wait for a datagram: its size (what does not fit is dropped), with the
+ * sender in `d`, or a negative error. */
+static inline long udp_receive(long fd, struct datagram *d)
+{
+    return syscall3(SYS_UDP_RECEIVE, fd, (long)d, 0);
 }
 
 /* Give back a whole region from mmap, with the length given there. */

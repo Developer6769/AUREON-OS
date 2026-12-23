@@ -477,14 +477,25 @@ static int64_t socket_fd(int socket, enum process_file_mode mode)
     return fd;
 }
 
+static uint64_t milliseconds(void)
+{
+    return pit_ticks() * (pit_tick_length_ns() / 1000u) / 1000u;
+}
+
+/* The address of the host whose name is at `name_address`: 0, or an error. */
+static int64_t host_lookup(uint64_t name_address, net_ip *ip)
+{
+    char host[PATH_MAX_LENGTH + 1];
+    if (!copy_string_from_user(host, name_address, sizeof host)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    return net_lookup(host, 0, DNS_PORT, ip) == NET_LOOKUP_FOUND ? 0 : SYSCALL_ERROR_NETWORK;
+}
+
 static int64_t sys_connect(uint64_t host_address, uint64_t port)
 {
     if (process_denied(PROCESS_DENY_NETWORK)) {
         return SYSCALL_ERROR_DENIED;
-    }
-    char host[PATH_MAX_LENGTH + 1];
-    if (!copy_string_from_user(host, host_address, sizeof host)) {
-        return SYSCALL_ERROR_BAD_ADDRESS;
     }
     if (port == 0 || port > 65535) {
         return SYSCALL_ERROR_ARGUMENTS;
@@ -493,11 +504,131 @@ static int64_t sys_connect(uint64_t host_address, uint64_t port)
         return SYSCALL_ERROR_NO_FD;
     }
     net_ip ip;
-    if (net_lookup(host, 0, DNS_PORT, &ip) != NET_LOOKUP_FOUND) {
-        return SYSCALL_ERROR_NETWORK;
+    const int64_t error = host_lookup(host_address, &ip);
+    if (error != 0) {
+        return error;
     }
     const int socket = tcp_connect(ip, (uint16_t)port, 5000);
     return socket < 0 ? network_error(socket) : socket_fd(socket, PROCESS_FILE_SOCKET);
+}
+
+static int64_t sys_lookup(uint64_t name_address)
+{
+    if (process_denied(PROCESS_DENY_NETWORK)) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    net_ip ip;
+    const int64_t error = host_lookup(name_address, &ip);
+    return error != 0 ? error : (int64_t)ip;
+}
+
+static int64_t sys_udp_open(uint64_t port)
+{
+    if (process_denied(PROCESS_DENY_NETWORK)) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    if (port > 65535) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    const int64_t fd = process_file_new();
+    if (fd < 0) {
+        return SYSCALL_ERROR_NO_FD;
+    }
+    const uint16_t held = net_udp_open((uint16_t)port);
+    if (held == 0) {
+        return SYSCALL_ERROR_NETWORK;
+    }
+    struct process_file *f = process_file_install(fd);
+    if (f == NULL) {
+        net_udp_close(held);
+        return file_error(VFS_NO_MEMORY);
+    }
+    f->mode = PROCESS_FILE_UDP;
+    f->socket = held;
+    return fd;
+}
+
+/* A program's `struct datagram` (user/aureon.h). */
+struct user_datagram {
+    uint64_t address; /* the other side's: to send to, or received from */
+    uint64_t port;
+    uint64_t data;
+    uint64_t size;       /* to send, or room for what is received */
+    uint64_t timeout_ms; /* to receive; 0: no limit */
+};
+
+#define UDP_DATA_MAX 1472u
+
+/* Descriptor `fd`'s UDP port, with the datagram at `address` read in, or
+ * NULL and *error. */
+static struct process_file *udp_arguments(uint64_t fd, uint64_t address, struct user_datagram *d,
+                                          int64_t *error)
+{
+    struct process_file *f = process_file((int64_t)fd);
+    if (f == NULL || f->mode != PROCESS_FILE_UDP) {
+        *error = SYSCALL_ERROR_BAD_FD;
+        return NULL;
+    }
+    if (!copy_from_user(d, address, sizeof *d)) {
+        *error = SYSCALL_ERROR_BAD_ADDRESS;
+        return NULL;
+    }
+    return f;
+}
+
+static int64_t sys_udp_send(uint64_t fd, uint64_t address)
+{
+    struct user_datagram d;
+    int64_t error;
+    const struct process_file *f = udp_arguments(fd, address, &d, &error);
+    if (f == NULL) {
+        return error;
+    }
+    if (d.address > UINT32_MAX || d.port == 0 || d.port > 65535 || d.size > UDP_DATA_MAX) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    uint8_t data[UDP_DATA_MAX];
+    if (!copy_from_user(data, d.data, d.size)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    return net_udp_send((net_ip)d.address, (uint16_t)f->socket, (uint16_t)d.port, data, d.size)
+               ? (int64_t)d.size
+               : SYSCALL_ERROR_NETWORK;
+}
+
+static int64_t sys_udp_receive(uint64_t fd, uint64_t address)
+{
+    struct user_datagram d;
+    int64_t error;
+    const struct process_file *f = udp_arguments(fd, address, &d, &error);
+    if (f == NULL) {
+        return error;
+    }
+    uint8_t data[UDP_DATA_MAX];
+    const size_t room = d.size < sizeof data ? (size_t)d.size : sizeof data;
+    /* Checked before waiting, so that nothing is taken and then lost. */
+    if (!user_range(d.data, room, true) || !user_range(address, sizeof d, true)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const uint64_t start = milliseconds();
+    net_ip from;
+    uint16_t from_port;
+    long got;
+    /* Short waits, so that a program asked to end does. */
+    while ((got = net_udp_receive_open((uint16_t)f->socket, data, room, 100, &from, &from_port)) <
+           0) {
+        if (sched_exit_requested()) {
+            return -1; /* the dispatcher ends the program */
+        }
+        if (d.timeout_ms != 0 && milliseconds() - start >= d.timeout_ms) {
+            return SYSCALL_ERROR_NETWORK;
+        }
+    }
+    d.address = from;
+    d.port = from_port;
+    return copy_to_user(d.data, data, (size_t)got) && copy_to_user(address, &d, sizeof d)
+               ? got
+               : SYSCALL_ERROR_BAD_ADDRESS;
 }
 
 static int64_t sys_listen(uint64_t port)
@@ -542,11 +673,6 @@ static int64_t sys_accept(uint64_t fd, uint64_t read_ms)
 
 /* Read from a readable file or pipe end into the program's `buffer`
  * (already checked). */
-static uint64_t milliseconds(void)
-{
-    return pit_ticks() * (pit_tick_length_ns() / 1000u) / 1000u;
-}
-
 static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size)
 {
     if (f->mode == PROCESS_FILE_PIPE_READ) {
@@ -1107,6 +1233,18 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_CHMOD:
         result = sys_chmod(frame->rdi, frame->rsi);
+        break;
+    case SYS_LOOKUP:
+        result = sys_lookup(frame->rdi);
+        break;
+    case SYS_UDP_OPEN:
+        result = sys_udp_open(frame->rdi);
+        break;
+    case SYS_UDP_SEND:
+        result = sys_udp_send(frame->rdi, frame->rsi);
+        break;
+    case SYS_UDP_RECEIVE:
+        result = sys_udp_receive(frame->rdi, frame->rsi);
         break;
     case SYS_GETUSER:
         result = sys_getuser(frame->rdi);

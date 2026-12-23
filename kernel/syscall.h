@@ -59,9 +59,13 @@
 #define SYS_ACCEPT   38 /* accept(fd, read_ms): the next connection to a listened port */
 /* Give up rights (PROCESS_DENY_*, process.h) for good: restrict(own,
  * children) for the program itself, and for every program it starts. */
-#define SYS_RESTRICT 39
-#define SYS_CHMOD    40 /* chmod(path, mode): the permission bits (kernel/vfs.h) */
-#define SYS_GETUSER  41 /* getuser(name): the user id; its name into 16 bytes, unless 0 */
+#define SYS_RESTRICT    39
+#define SYS_CHMOD       40 /* chmod(path, mode): the permission bits (kernel/vfs.h) */
+#define SYS_GETUSER     41 /* getuser(name): the user id; its name into 16 bytes, unless 0 */
+#define SYS_LOOKUP      42 /* lookup(name): its IPv4 address */
+#define SYS_UDP_OPEN    43 /* udp_open(port): a descriptor for a UDP port (0: any free one) */
+#define SYS_UDP_SEND    44 /* udp_send(fd, datagram): bytes sent */
+#define SYS_UDP_RECEIVE 45 /* udp_receive(fd, datagram): bytes received */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)

@@ -193,8 +193,8 @@ result is not checked, only that the desktop goes on working.
 | `host name [server]` | A DNS lookup |
 | `wget url [file]` | An HTTP download, to the screen or a file |
 | `nc host port [line ...]` | A TCP connection by hand |
-| `udp-send host port text ...` | Send a UDP datagram, show a reply |
-| `udp-listen port [seconds]` | Show the UDP datagrams to a port |
+| `udp send host port text ...` | Send a UDP datagram, show a reply |
+| `udp listen port [seconds]` | Show the UDP datagrams to a port |
 | `httpd [dir] [port]` | A small file server |
 | `netstat` | Counters, TCP connections and the ARP cache |
 
