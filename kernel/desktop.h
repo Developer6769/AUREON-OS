@@ -1,8 +1,9 @@
 /*
  * kernel/desktop.h - A graphical desktop over the framebuffer: an aurora
  * wallpaper, a top bar with the clock, icons for the programs and games,
- * and windows (Files, System, Network). Driven by the keyboard and, where
- * there is one, the mouse. The text console is hidden meanwhile and comes
+ * and windows that overlap, move and resize (Files, System, Network,
+ * Monitor, Tasks, Calendar, Themes). Driven by the keyboard and, where there
+ * is one, the mouse. The text console is hidden meanwhile and comes
  * back as it was.
  */
 #ifndef AUREON_KERNEL_DESKTOP_H

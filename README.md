@@ -6,14 +6,17 @@ An experimental 64-bit operating system for x86_64, written from scratch in C17
 and assembly. It boots through UEFI using the Limine bootloader and is
 developed and tested in QEMU.
 
-![The AUREON OS desktop: an aurora wallpaper, the desktop icons, and the clock and weather widgets](docs/desktop.png)
+![The AUREON OS desktop: overlapping windows (Files, Monitor, Tasks) over an aurora wallpaper, the taskbar, and the clock and weather widgets](docs/desktop.png)
 
 Type `desktop` in the shell for the graphical desktop: icons for the
-terminal, files, editor, notes, system and network information, the
-calendar, a live task view, an About screen, restart and shut down, and
-the games, chosen with the arrow keys and Enter or with the mouse (click to
-select, double-click to open), with a clock widget (click it for the
-calendar) and a weather widget. Esc goes back to the shell. In QEMU's
+terminal, files, editor, notes, system and network information, a live
+monitor, a task manager, the calendar, themes, an About screen, restart and
+shut down, and the games, chosen with the arrow keys and Enter or with the
+mouse (click to select, double-click to open), with a clock widget (click it
+for the calendar) and a weather widget. Windows overlap; drag one by its
+title bar, resize it by its corner, or use the taskbar. On the keyboard: Tab
+is the next window, 1-9 the taskbar's, 0 the icons, M minimizes, F fills the
+screen, Esc closes, and from the icons Esc goes back to the shell. In QEMU's
 window, click once to hand it the mouse; Ctrl+Alt+G takes it back.
 
 ## Try it without building
@@ -137,8 +140,11 @@ firmware and Limine into its own C kernel, which:
   address, look names up with `host`, download files over HTTP with
   `wget` (into memory or onto the disk), serve files with `httpd`, and
   send and receive raw UDP and TCP with `udp-send`, `udp-listen` and `nc`;
-- draws a graphical desktop (`desktop`) with pixel-art icons, a Files
-  window to browse and open files, System and Network windows, a clock
+- draws a graphical desktop (`desktop`) with pixel-art icons and windows
+  that overlap, move, resize, minimize and maximize: Files (browse, open,
+  delete), System, Network, Monitor (two minutes of processor, memory and
+  network graphs), Tasks (each thread's CPU use, and ending one), Calendar
+  and Themes (five, kept in `/home/theme.txt`); a clock
   widget and a weather widget (from wttr.in over plain HTTP, for the place
   the network address is in: on opening, every 30 minutes, and on W or a
   click), and
