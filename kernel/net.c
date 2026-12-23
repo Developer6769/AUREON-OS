@@ -18,6 +18,7 @@
 #include "lib/dns.h"
 #include "lib/format.h"
 #include "lib/net.h"
+#include "lib/string.h"
 #include "mm/kheap.h"
 
 #include <stdbool.h>
@@ -28,7 +29,9 @@
 #define ARP_ENTRIES     16
 #define ARP_TIMEOUT_MS  1000
 #define ARP_KEEP_MS     300000 /* a host may get another card, or be replaced */
-#define UDP_SLOTS       4
+#define UDP_SLOTS       16
+#define UDP_OPEN_MAX    8 /* of them for programs; the rest are left for DNS and DHCP */
+#define UDP_QUEUE       4 /* datagrams kept for each port */
 #define UDP_PAYLOAD_MAX (NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_UDP_HEADER)
 
 static const uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
@@ -54,18 +57,21 @@ static struct {
     uint8_t ttl;
 } ping_state;
 
-/* Datagrams kept for net_udp_receive(): one per bound port. A port stays
- * bound UDP_KEEP_MS after a send from it or a receive on it, so a reply
- * the receiver thread handles before the next net_udp_receive() is kept. */
+/* Datagrams kept for net_udp_receive(), by bound port. A port stays bound
+ * until it is closed (a program's), or UDP_KEEP_MS after a send from it or a receive on it, so a
+ * reply the receiver thread handles before the next net_udp_receive() is kept. */
 #define UDP_KEEP_MS 5000
 static struct {
     uint16_t port;       /* 0: free */
-    uint64_t kept_until; /* free after this; UINT64_MAX while received on */
-    bool full;
-    net_ip from;
-    uint16_t from_port;
-    size_t size;
-    uint8_t data[UDP_PAYLOAD_MAX];
+    uint64_t kept_until; /* free after this; UINT64_MAX while received on or open */
+    bool open;           /* by net_udp_open() */
+    size_t head, count;
+    struct {
+        net_ip from;
+        uint16_t from_port;
+        size_t size;
+        uint8_t data[UDP_PAYLOAD_MAX];
+    } queue[UDP_QUEUE];
 } udp_slots[UDP_SLOTS];
 
 static uint8_t frame_in[NIC_FRAME_MAX];
@@ -285,15 +291,14 @@ static void handle_udp(const struct net_ip_packet *ip)
         return;
     }
     for (unsigned int i = 0; i < UDP_SLOTS; i++) {
-        if (udp_slots[i].port == udp.destination_port && !udp_slots[i].full &&
+        if (udp_slots[i].port == udp.destination_port && udp_slots[i].count < UDP_QUEUE &&
             udp.payload_size <= UDP_PAYLOAD_MAX) {
-            for (size_t k = 0; k < udp.payload_size; k++) {
-                udp_slots[i].data[k] = udp.payload[k];
-            }
-            udp_slots[i].size = udp.payload_size;
-            udp_slots[i].from = ip->source;
-            udp_slots[i].from_port = udp.source_port;
-            udp_slots[i].full = true;
+            const size_t at = (udp_slots[i].head + udp_slots[i].count) % UDP_QUEUE;
+            memcpy(udp_slots[i].queue[at].data, udp.payload, udp.payload_size);
+            udp_slots[i].queue[at].size = udp.payload_size;
+            udp_slots[i].queue[at].from = ip->source;
+            udp_slots[i].queue[at].from_port = udp.source_port;
+            udp_slots[i].count++;
             return;
         }
     }
@@ -543,7 +548,7 @@ static unsigned int udp_bind_locked(uint16_t port)
     for (unsigned int i = 0; i < UDP_SLOTS; i++) {
         if (udp_slots[i].port == port) {
             if (now_ms() >= udp_slots[i].kept_until) {
-                udp_slots[i].full = false; /* expired: what it kept is stale */
+                udp_slots[i].count = 0; /* expired: what it kept is stale */
             }
             return i;
         }
@@ -554,7 +559,7 @@ static unsigned int udp_bind_locked(uint16_t port)
     }
     if (free_slot != UDP_SLOTS) {
         udp_slots[free_slot].port = port;
-        udp_slots[free_slot].full = false;
+        udp_slots[free_slot].count = 0;
         udp_slots[free_slot].kept_until = now_ms() + UDP_KEEP_MS;
     }
     return free_slot;
@@ -588,6 +593,34 @@ bool net_udp_send(net_ip ip, uint16_t source_port, uint16_t destination_port, co
     return ok;
 }
 
+/* Wait for a datagram in `slot`, which cannot be given to another port
+ * meanwhile: its kept_until is UINT64_MAX. */
+static long udp_wait_locked(unsigned int slot, void *buffer, size_t size, uint64_t timeout_ms,
+                            net_ip *from, uint16_t *from_port)
+{
+    const uint64_t until = now_ms() + timeout_ms;
+    for (;;) {
+        poll_locked();
+        if (udp_slots[slot].count > 0) {
+            const size_t at = udp_slots[slot].head;
+            const size_t kept = udp_slots[slot].queue[at].size;
+            const size_t n = kept < size ? kept : size;
+            memcpy(buffer, udp_slots[slot].queue[at].data, n);
+            *from = udp_slots[slot].queue[at].from;
+            *from_port = udp_slots[slot].queue[at].from_port;
+            udp_slots[slot].head = (at + 1) % UDP_QUEUE;
+            udp_slots[slot].count--;
+            return (long)n;
+        }
+        if (now_ms() >= until) {
+            return -1;
+        }
+        unlock();
+        pause_briefly();
+        lock();
+    }
+}
+
 long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_ms, net_ip *from,
                      uint16_t *from_port)
 {
@@ -598,35 +631,82 @@ long net_udp_receive(uint16_t port, void *buffer, size_t size, uint64_t timeout_
     const unsigned int slot = udp_bind_locked(port);
     if (slot == UDP_SLOTS || udp_slots[slot].kept_until == UINT64_MAX) {
         unlock();
-        return -1; /* no slot, or another thread receives on the port */
+        return -1; /* no slot, or someone else receives on the port */
     }
     udp_slots[slot].kept_until = UINT64_MAX;
-    const uint64_t until = now_ms() + timeout_ms;
-    long result = -1;
-    for (;;) {
-        poll_locked();
-        if (udp_slots[slot].full) {
-            const size_t n = udp_slots[slot].size < size ? udp_slots[slot].size : size;
-            uint8_t *out = buffer;
-            for (size_t i = 0; i < n; i++) {
-                out[i] = udp_slots[slot].data[i];
-            }
-            *from = udp_slots[slot].from;
-            *from_port = udp_slots[slot].from_port;
-            udp_slots[slot].full = false;
-            result = (long)n;
-            break;
-        }
-        if (now_ms() >= until) {
-            break;
-        }
-        unlock();
-        pause_briefly();
-        lock();
-    }
+    const long result = udp_wait_locked(slot, buffer, size, timeout_ms, from, from_port);
     udp_slots[slot].kept_until = now_ms() + UDP_KEEP_MS;
     unlock();
     return result;
+}
+
+static bool udp_port_used_locked(uint16_t port)
+{
+    for (unsigned int i = 0; i < UDP_SLOTS; i++) {
+        if (udp_slots[i].port == port && now_ms() < udp_slots[i].kept_until) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint16_t net_udp_open(uint16_t port)
+{
+    if (!present || port == DHCP_CLIENT_PORT) {
+        return 0;
+    }
+    lock();
+    size_t open = 0;
+    for (unsigned int i = 0; i < UDP_SLOTS; i++) {
+        open += udp_slots[i].open;
+    }
+    while (port == 0) {
+        port = (uint16_t)(49152 + random_below(16384));
+        port = udp_port_used_locked(port) ? 0 : port;
+    }
+    unsigned int slot = UDP_SLOTS;
+    if (open < UDP_OPEN_MAX && !udp_port_used_locked(port)) {
+        slot = udp_bind_locked(port);
+    }
+    if (slot != UDP_SLOTS) {
+        udp_slots[slot].open = true;
+        udp_slots[slot].kept_until = UINT64_MAX;
+    }
+    unlock();
+    return slot != UDP_SLOTS ? port : 0;
+}
+
+/* The slot of a port that net_udp_open() gave. */
+static unsigned int udp_open_slot_locked(uint16_t port)
+{
+    unsigned int slot = 0;
+    while (slot < UDP_SLOTS && !(udp_slots[slot].open && udp_slots[slot].port == port)) {
+        slot++;
+    }
+    return slot;
+}
+
+long net_udp_receive_open(uint16_t port, void *buffer, size_t size, uint64_t timeout_ms,
+                          net_ip *from, uint16_t *from_port)
+{
+    lock();
+    const unsigned int slot = udp_open_slot_locked(port);
+    const long result =
+        slot == UDP_SLOTS ? -1 : udp_wait_locked(slot, buffer, size, timeout_ms, from, from_port);
+    unlock();
+    return result;
+}
+
+void net_udp_close(uint16_t port)
+{
+    lock();
+    const unsigned int slot = udp_open_slot_locked(port);
+    if (slot != UDP_SLOTS) {
+        udp_slots[slot].open = false;
+        udp_slots[slot].port = 0;
+        udp_slots[slot].count = 0;
+    }
+    unlock();
 }
 
 /* ---- DHCP ------------------------------------------------------------------ */

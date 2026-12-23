@@ -431,9 +431,9 @@ def fetch_from_httpd() -> None:
 
 threading.Thread(target=fetch_from_httpd, daemon=True).start()
 
-# UDP: an echo server on the host that answers in capitals (for udp-send),
+# UDP: an echo server on the host that answers in capitals (for udp send),
 # and datagrams to the guest's port 7777 through a forwarded host port once
-# udp-listen says it is listening.
+# udp listen says it is listening.
 UDP_ECHO = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 UDP_ECHO.bind(("127.0.0.1", 0))
 UDP_ECHO_PORT = UDP_ECHO.getsockname()[1]
@@ -543,8 +543,6 @@ COMMANDS = [
     ("format", "disk [label]", "erase the disk: new FAT32"),
     ("df", "", "space used and free"),
     ("ifconfig", "", "the network card and addresses"),
-    ("udp-send", "host port text ...", "send a UDP datagram, show a reply"),
-    ("udp-listen", "port [seconds]", "show the UDP datagrams to a port"),
     ("nc", "host port [line ...]", "talk to a TCP server"),
     ("netstat", "", "network counters, connections and the ARP cache"),
     ("ping", "host [count]", "send ICMP echo requests"),
@@ -1039,11 +1037,13 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for(f"host aureon.test {DNS_SERVER}") + ("ret",), [
         lit(f"{PROMPT}host aureon.test {DNS_SERVER}"), lit("aureon.test has address 192.0.2.10")]),
     # UDP both ways, and TCP by hand with nc (an HTTP request).
-    (keys_for(f"udp-send 10.0.2.2 {UDP_ECHO_PORT} hello there") + ("ret",), [
-        lit(f"{PROMPT}udp-send 10.0.2.2 {UDP_ECHO_PORT} hello there"), lit("sent 11 bytes"),
+    (keys_for(f"udp send 10.0.2.2 {UDP_ECHO_PORT} hello there") + ("ret",), [
+        lit(f"{PROMPT}udp send 10.0.2.2 {UDP_ECHO_PORT} hello there"), lit("sent 11 bytes"),
         lit(f"reply from 10.0.2.2:{UDP_ECHO_PORT}: HELLO THERE")]),
-    (keys_for("udp-listen 7777 3") + ("ret",), [
-        lit(f"{PROMPT}udp-listen 7777 3"), lit("listening on UDP port 7777..."),
+    (keys_for("memtest udp") + ("ret",), [
+        lit(f"{PROMPT}memtest udp"), lit("memtest: UDP ports are limited and exclusive")]),
+    (keys_for("udp listen 7777 3") + ("ret",), [
+        lit(f"{PROMPT}udp listen 7777 3"), lit("listening on UDP port 7777..."),
         r"10\.0\.2\.2:[0-9]+: ping from the host", r"[1-4] datagrams?"]),
     (keys_for(f'nc 10.0.2.2 {HTTP_URL.rsplit(":", 1)[1]} "GET /hello.txt HTTP/1.0" ""')
      + ("ret",), [

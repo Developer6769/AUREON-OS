@@ -68,7 +68,7 @@ firmware and Limine into its own C kernel, which:
   speaks ARP, IPv4, ICMP, UDP, DNS and TCP: `ping` a host by name or
   address, look names up with `host`, download files over HTTP with
   `wget` (into memory or onto the disk), serve files with `httpd`, and
-  send and receive raw UDP and TCP with `udp-send`, `udp-listen` and `nc`;
+  send and receive raw UDP and TCP with `udp` and `nc`;
 - draws a graphical desktop (`desktop`) with pixel-art icons and windows
   that overlap, move, resize, minimize and maximize: Files (browse, open,
   delete), System, Network, Monitor (two minutes of processor, memory and
@@ -79,7 +79,7 @@ firmware and Limine into its own C kernel, which:
   click), and
   a mouse pointer (PS/2 mouse on IRQ 12);
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 80 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 78 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
   `touch`, `cat`, `write`, `append`, `cp`, `mv`, `rm` over one tree: a

@@ -103,6 +103,7 @@ enum process_file_mode {
     PROCESS_FILE_PIPE_WRITE,
     PROCESS_FILE_SOCKET,   /* a TCP connection (kernel/tcp.h) */
     PROCESS_FILE_LISTENER, /* a TCP port listened on */
+    PROCESS_FILE_UDP,      /* a UDP port held (kernel/net.h) */
 };
 struct pipe;
 struct process_file {
@@ -110,7 +111,7 @@ struct process_file {
     enum process_file_mode mode;
     uint64_t offset; /* where the next read starts; a directory's next entry */
     struct pipe *pipe;
-    int socket;       /* the TCP connection or listener's number */
+    int socket;       /* the TCP connection or listener's number, or the UDP port */
     uint64_t read_ms; /* how long a read of the connection waits; 0: no limit */
     char path[PATH_MAX_LENGTH + 1];
     volatile uint32_t references; /* descriptors on it, in every process */
@@ -121,7 +122,7 @@ struct process_file {
 bool process_file_readable(const struct process_file *f);
 bool process_file_writable(const struct process_file *f);
 
-/* Whether `f` is a TCP connection or listener: those have one descriptor
+/* Whether `f` is a TCP connection or listener or a UDP port: those have one descriptor
  * only (no dup, not passed to a child). */
 bool process_file_is_socket(const struct process_file *f);
 
@@ -154,7 +155,7 @@ struct process_file *process_stdout(void);
  * handed a file or a pipe to write to and nothing else.
  */
 #define PROCESS_DENY_WRITE   1u /* change files: open to write, write, remove, mkdir */
-#define PROCESS_DENY_NETWORK 2u /* connect, listen */
+#define PROCESS_DENY_NETWORK 2u /* connect, listen, udp_open, lookup */
 #define PROCESS_DENY_SPAWN   4u /* start programs */
 #define PROCESS_DENY_ALL     7u
 

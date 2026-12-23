@@ -27,6 +27,7 @@ PROGRAM spawn
 PROGRAM sandbox
 PROGRAM fuzz
 PROGRAM httpd
+PROGRAM udp
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy

@@ -44,6 +44,7 @@ DECLARE(chmod);
 DECLARE(whoami);
 DECLARE(fuzz);
 DECLARE(httpd);
+DECLARE(udp);
 
 #define PROGRAM(name)                                                                              \
     {                                                                                              \
@@ -58,6 +59,7 @@ const struct program programs[] = {
     PROGRAM(mkdir),    PROGRAM(grep),  PROGRAM(wc),       PROGRAM(ps),      PROGRAM(top),
     PROGRAM(memtest),  PROGRAM(fetch), PROGRAM(filetest), PROGRAM(fputest), PROGRAM(waitbench),
     PROGRAM(sandbox),  PROGRAM(chmod), PROGRAM(whoami),   PROGRAM(fuzz),    PROGRAM(httpd),
+    PROGRAM(udp),
 };
 
 const size_t program_count = sizeof programs / sizeof programs[0];
