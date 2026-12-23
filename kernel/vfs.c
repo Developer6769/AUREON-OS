@@ -975,6 +975,49 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
     return unlock(from_ramfs(e));
 }
 
+/* Under the lock from the read to the write, so that no other write is lost.
+ * shortcut: the whole file is read and written again, O(file size) per
+ * write; give FAT a write at an offset when large disk files are written so. */
+static enum vfs_error disk_write_at(const char *path, uint32_t offset, const void *data,
+                                    uint32_t size)
+{
+    const enum vfs_error denied = permit(path, VFS_WRITE);
+    if (denied != VFS_OK) {
+        return denied;
+    }
+    if (disk_is_ext2) {
+        return VFS_READ_ONLY;
+    }
+    const char *disk_path = on_disk(path);
+    struct fat_stat st;
+    enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
+    if (r != FAT_OK) {
+        return from_fat(r);
+    }
+    if (st.directory) {
+        return VFS_IS_DIRECTORY;
+    }
+    if (st.size > VFS_READ_MAX) {
+        return VFS_TOO_BIG;
+    }
+    const uint32_t end = offset + size;
+    const uint32_t new_size = end > st.size ? end : st.size;
+    uint8_t *bytes = kzalloc(new_size == 0 ? 1 : new_size); /* a hole reads as zeros */
+    if (bytes == NULL) {
+        return VFS_NO_MEMORY;
+    }
+    uint32_t done = 0;
+    r = st.size == 0 ? FAT_OK : fat_read(&disk_fs, disk_path, 0, bytes, st.size, &done);
+    if (r == FAT_OK) {
+        if (size > 0) {
+            memcpy(bytes + offset, data, size);
+        }
+        r = fat_write(&disk_fs, disk_path, bytes, new_size, false);
+    }
+    kfree(bytes);
+    return from_fat(r);
+}
+
 enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data, size_t size)
 {
     if (offset > VFS_WRITE_AT_MAX || size > VFS_WRITE_AT_MAX - offset) {
@@ -995,35 +1038,9 @@ enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data,
             }
             return unlock(from_ramfs(e));
         }
-        mutex_unlock(&tree_mutex);
+        return unlock(disk_write_at(path, (uint32_t)offset, data, (uint32_t)size));
     }
-    void *old;
-    size_t old_size;
-    enum vfs_error error = vfs_read_all(path, &old, &old_size);
-    if (error != VFS_OK) {
-        return error;
-    }
-    /* shortcut: on the disk and in /proc and /dev the whole file is read
-     * and written again, O(file size) per write, and another write between
-     * the two can be lost; give FAT a write at an offset when disk files
-     * are written so. */
-    const size_t end = (size_t)offset + size;
-    const size_t new_size = end > old_size ? end : old_size;
-    uint8_t *bytes = kzalloc(new_size == 0 ? 1 : new_size); /* a hole reads as zeros */
-    if (bytes == NULL) {
-        kfree(old);
-        return VFS_NO_MEMORY;
-    }
-    if (old_size > 0) {
-        memcpy(bytes, old, old_size);
-    }
-    kfree(old);
-    if (size > 0) {
-        memcpy(bytes + offset, data, size);
-    }
-    error = vfs_write(path, bytes, new_size, false);
-    kfree(bytes);
-    return error;
+    return vfs_write(path, data, size, false); /* /proc refuses; a device has no offset */
 }
 
 enum vfs_error vfs_mkdir(const char *path)
