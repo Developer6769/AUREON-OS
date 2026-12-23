@@ -128,7 +128,9 @@ static int stress(void)
 static int where(void)
 {
     int local = 0;
-    print("stack ");
+    print("code ");
+    print_number((unsigned long)&where);
+    print(" stack ");
     print_number((unsigned long)&local);
     print(" mmap ");
     print_number((unsigned long)mmap(PAGE));
@@ -159,14 +161,30 @@ static int run_where(char *out, size_t size)
 
 static int aslr(void)
 {
-    char first[64], second[64];
+    char first[96], second[96];
     if (run_where(first, sizeof first) != 0 || run_where(second, sizeof second) != 0) {
         return fail("cannot run memtest where");
     }
-    if (strcmp(first, second) == 0) {
-        return fail("two runs had the same stack and mmap addresses");
+    /* "code N stack N mmap N": every number must differ. */
+    const char *a = first, *b = second;
+    for (int word = 0; word < 6; word++) {
+        int same = 1;
+        while (*a != ' ' && *a != '\n' && *a != '\0') {
+            same = same && *a == *b;
+            a++;
+            b += *b != ' ' && *b != '\n' && *b != '\0';
+        }
+        while (*b != ' ' && *b != '\n' && *b != '\0') {
+            same = 0;
+            b++;
+        }
+        if (*a == '\0' || *b == '\0' || same != (word % 2 == 0)) {
+            return fail("two runs had the same code, stack or mmap address");
+        }
+        a++;
+        b++;
     }
-    print("memtest: the stack and mmap addresses differ between runs\n");
+    print("memtest: the code, stack and mmap addresses differ between runs\n");
     return 0;
 }
 

@@ -354,7 +354,7 @@ USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spa
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
-	-nostdlib -fno-pic -fno-pie -fno-stack-protector -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+	-nostdlib -fpie -fvisibility=hidden -fno-stack-protector -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
 	-Wall -Wextra -Werror -Iuser
 
 $(USER_DIR)/%.o: user/%.c user/aureon.h
@@ -364,8 +364,8 @@ $(USER_DIR)/%.o: user/%.c user/aureon.h
 $(USER_DIR)/mv.o: user/cp.c
 
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld
-	$(LD) -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -z noexecstack \
-		--strip-all -T user/user.ld $(USER_DIR)/crt0.o $< -o $@
+	$(LD) -m elf_x86_64 -nostdlib -static -pie --no-dynamic-linker \
+		-z max-page-size=0x1000 -z noexecstack -z norelro --strip-all -T user/user.ld $(USER_DIR)/crt0.o $< -o $@
 
 $(OBJ_DIR)/kernel/programs.asm.o: $(USER_ELFS)
 

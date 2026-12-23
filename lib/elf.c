@@ -11,6 +11,7 @@
 #define PHDR_SIZE 56
 
 #define ET_EXEC     2
+#define ET_DYN      3
 #define EM_X86_64   62
 #define PT_LOAD     1
 #define ELFCLASS64  2
@@ -38,10 +39,12 @@ enum elf_result elf_parse(const void *data, size_t size, struct elf_image *image
         return ELF_BAD_MAGIC;
     }
     if (file[4] != ELFCLASS64 || file[5] != ELFDATA2LSB || file[6] != 1 ||
-        read_le(file + 16, 2) != ET_EXEC || read_le(file + 18, 2) != EM_X86_64 ||
-        read_le(file + 20, 4) != 1) {
+        (read_le(file + 16, 2) != ET_EXEC && read_le(file + 16, 2) != ET_DYN) ||
+        read_le(file + 18, 2) != EM_X86_64 || read_le(file + 20, 4) != 1) {
         return ELF_UNSUPPORTED;
     }
+    image->movable = read_le(file + 16, 2) == ET_DYN;
+    const uint64_t highest = image->movable ? ELF_MOVABLE_END : ELF_USER_END;
     const uint64_t entry = read_le(file + 24, 8);
     const uint64_t phoff = read_le(file + 32, 8);
     const uint64_t phentsize = read_le(file + 54, 2);
@@ -64,8 +67,8 @@ enum elf_result elf_parse(const void *data, size_t size, struct elf_image *image
         };
         if (segment.file_size > segment.memory_size || segment.file_offset > size ||
             segment.file_size > size - segment.file_offset ||
-            segment.address < ELF_LOWEST_ADDRESS || segment.address >= ELF_USER_END ||
-            segment.memory_size > ELF_USER_END - segment.address) {
+            segment.address < ELF_LOWEST_ADDRESS || segment.address >= highest ||
+            segment.memory_size > highest - segment.address) {
             return ELF_BAD_SEGMENT;
         }
         /* W^X: code that can be rewritten is refused, not loaded. */

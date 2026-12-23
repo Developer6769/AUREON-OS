@@ -1,7 +1,8 @@
 /*
  * lib/elf.h - Checking an ELF64 executable and reading its segments.
  *
- * Only what the kernel loads: static x86_64 executables (ET_EXEC), whose
+ * Only what the kernel loads: static x86_64 executables, at a fixed address
+ * (ET_EXEC) or position-independent (ET_DYN, which relocates itself). Their
  * PT_LOAD segments all lie in the user half of the address space, at or
  * above ELF_LOWEST_ADDRESS (page 0 stays unmapped, so NULL faults), and
  * none of which is both writable and executable (W^X). Every
@@ -21,6 +22,7 @@
 #define ELF_LOWEST_ADDRESS 0x1000ull
 #define ELF_USER_END       0x0000800000000000ull /* end of the lower half */
 #define ELF_MAX_SEGMENTS   16
+#define ELF_MOVABLE_END    0x100000000ull /* where a movable image ends at most */
 
 /* Segment permissions (p_flags). */
 #define ELF_PF_X 1u
@@ -48,6 +50,7 @@ struct elf_segment {
 };
 
 struct elf_image {
+    bool movable; /* ET_DYN: may be loaded any whole number of pages higher */
     uint64_t entry;
     size_t segment_count;
     struct elf_segment segments[ELF_MAX_SEGMENTS];

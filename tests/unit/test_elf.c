@@ -78,7 +78,15 @@ int main(void)
     file[4] = 1; /* 32-bit */
     CHECK_EQ(parse(sizeof file, &image), ELF_UNSUPPORTED);
     build();
+    CHECK_EQ(parse(sizeof file, &image), ELF_OK);
+    CHECK_EQ(image.movable, 0);
     put(16, 3, 2); /* ET_DYN */
+    CHECK_EQ(parse(sizeof file, &image), ELF_OK);
+    CHECK_EQ(image.movable, 1);
+    segment(2, 1, ELF_PF_R | ELF_PF_W, 0x300, 0xfffff000, 0x10, 0x1001); /* past 4 GiB */
+    CHECK_EQ(parse(sizeof file, &image), ELF_BAD_SEGMENT);
+    build();
+    put(16, 1, 2); /* ET_REL */
     CHECK_EQ(parse(sizeof file, &image), ELF_UNSUPPORTED);
     build();
     put(18, 3, 2); /* i386 */
