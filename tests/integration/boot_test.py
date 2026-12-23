@@ -288,7 +288,7 @@ class ScreenCheck:
 
 @dataclasses.dataclass(frozen=True)
 class DesktopCheck:
-    """At the start of a session step, with the desktop showing: its bottom
+    """Among a session step's keys, with the desktop showing: its bottom
     bar must read `status` (kernel/desktop.c draws it in the console's font
     and cell size, so it reads like console text)."""
     status: str
@@ -1216,9 +1216,12 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         r".* Shell    aureon, [0-9]+ commands, [0-9]+ programs",
         r".* Memory   [0-9]+ MiB / [0-9]+ MiB"]),
     # The desktop: icons, chosen with the keyboard and the mouse.
+    (keys_for("echo x > /zz.txt") + ("ret",), [lit(f"{PROMPT}echo x > /zz.txt")]),
+    (keys_for("sleep 1000 &") + ("ret",), [
+        lit(f"{PROMPT}sleep 1000 &"), r"\[[0-9]+\] sleep started in the background"]),
     (keys_for("desktop") + ("ret",), [
         lit(f"{PROMPT}desktop"),
-        lit("[desktop] 14 icons: arrows move, Enter opens, Esc goes back to the shell"),
+        lit("[desktop] 16 icons: arrows move, Enter opens, Esc goes back to the shell"),
         lit("[desktop] mouse: click selects, double-click opens")]),
     ((DesktopCheck("Terminal - back to the AUREON shell  -  Enter: open  Esc: terminal"),
       "down", "ret"), [lit("[desktop] Files: /")]),
@@ -1227,6 +1230,18 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     ((DesktopCheck("bin/  -  Enter: open  Backspace: up  Esc: close"),
       "mouse_move 0 -105", "mouse_move 0 -105") + mouse_double_click(),
      [lit("[desktop] Files: /bin")]),
+    (("backspace",), [lit("[desktop] Files: /")]),
+    # The window dragged by its title bar, 60 right and 80 down: "bin" is
+    # then where the pointer goes with it (left where it was, it would be
+    # another line).
+    (("mouse_move 0 -35", "mouse_button 1", "mouse_move 60 40", "mouse_move 0 40",
+      "mouse_button 0", "mouse_move 0 15", "mouse_move 0 20") + mouse_double_click(),
+     [lit("[desktop] Files: /bin")]),
+    # Delete asks first; only Y deletes.
+    (("backspace",), [lit("[desktop] Files: /")]),
+    (("end", "delete", "n", "delete",
+      DesktopCheck("Delete zz.txt?  -  Y: yes  any other key: no"), "y"),
+     [lit("[desktop] Files: /")]),
     (("esc", "down", "down", "ret"), [lit("[desktop] System")]),
     ((DesktopCheck("System  -  Esc: close"), "esc", "down", "ret"), [lit("[desktop] Network")]),
     # The Network window: P pings the gateway, R renews the address.
@@ -1236,12 +1251,31 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
               r"DNS 10\.0\.2\.3, lease [1-9][0-9]* s",
               lit("[desktop] DHCP: address 10.0.2.15 renewed")]),
     ((DesktopCheck("Network  -  P: ping gateway  R: renew address  Esc: close"), "esc", "tab",
-      "ret"), [lit("[desktop] running cal"), lit("Su Mo Tu We Th Fr Sa")]),
+      "ret"), [lit("[desktop] Calendar")]),
+    # Two windows at once: Tab and the taskbar's digits change between
+    # them, and the task manager ends the program started above.
+    ((DesktopCheck("Calendar  -  Left, Right: month  Home: today  Esc: close"), "esc", "right",
+      "ret"), [lit("[desktop] Monitor")]),
+    (("0", "up", "ret"), [lit("[desktop] Tasks")]),
+    (("tab", DesktopCheck("Monitor  -  the last two minutes  -  Esc: close"), "2")
+     + ("down",) * 16 + ("delete", DesktopCheck("End sleep?  -  Y: yes  any other key: no"), "y"),
+     [lit("[desktop] ended a task")]),
+    # Themes: at once, and kept in a file.
+    (("esc", "esc", "down",
+      DesktopCheck("Monitor - processor, memory and network, live  -  Enter: open  Esc: terminal"),
+      "tab", "ret"), [lit("[desktop] Themes")]),
+    (("down",), [lit("[desktop] theme: Sunset")]),
+    (("up",), [lit("[desktop] theme: Aurora")]),
+    (("esc", "tab", "ret"), [lit("[desktop] running neofetch")]),
     (("ret",), [lit("(press any key to go back to the desktop)")]),
     # Back from the console: the whole desktop is drawn again, not only
     # what changed since it was last shown.
-    ((DesktopCheck("Calendar - this month  -  Enter: open  Esc: terminal"), "esc"),
+    ((DesktopCheck("About - this system at a glance  -  Enter: open  Esc: terminal"), "esc"),
      [lit("[desktop] back to the shell")]),
+    (keys_for("ls /zz.txt") + ("ret",), [
+        lit(f"{PROMPT}ls /zz.txt"), lit("ls: /zz.txt: no such file or directory")]),
+    (keys_for("cat /home/theme.txt") + ("ret",), [
+        lit(f"{PROMPT}cat /home/theme.txt"), r"Aurora.*"]),
     (keys_for("time primes 1000") + ("ret",), [
         lit(f"{PROMPT}time primes 1000"), lit("168 primes below 1000"), r"time: [0-9]+\.[0-9]{3} s"]),
     # color: the text color from now on, until "color default".
@@ -2046,15 +2080,17 @@ def run(args: argparse.Namespace) -> int:
                     failure = f"mid-session screen check ({check}): {failure}"
                     break
                 keys = keys[1:]
-            if keys is not None and isinstance(keys[0], DesktopCheck):
-                time.sleep(2)  # for the drawing to finish
-                failure = check_desktop(args.monitor, captured, keys[0].status)
-                if failure is not None:
-                    failure = f"desktop check: {failure}"
-                    break
-                keys = keys[1:]
-            if keys is not None:
-                type_keys(args.monitor, keys)
+            while keys and failure is None:
+                n = next((i for i, key in enumerate(keys) if isinstance(key, DesktopCheck)),
+                         len(keys))
+                type_keys(args.monitor, keys[:n])
+                if n < len(keys):
+                    time.sleep(2)  # for the drawing to finish
+                    failure = check_desktop(args.monitor, captured, keys[n].status)
+                keys = keys[n + 1:]
+            if failure is not None:
+                failure = f"desktop check: {failure}"
+                break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 failure = (f"timed out after {args.timeout}s waiting for: "

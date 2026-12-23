@@ -77,7 +77,7 @@ tested in QEMU only, never on real hardware.
 | Network stack | `kernel/net.c`, `kernel/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |
 | Console and shell | `kernel/console.c`, `kernel/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |
 | User-space shell and init | `user/sh.c`, `user/init.c`, `user/*.c` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |
-| Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel, fixed windows, PS/2 mouse; no window manager or GUI programs |
+| Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse; no GUI programs |
 | Driver framework | | Missing: each driver is found and started by name from `kmain()` |
 | IOMMU | | Missing |
 | Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers (47 suites), mtools interop, QEMU boot tests on two network cards, install, power, the PIC/PIT fallback, four CPUs, 22 fault-injection boots |

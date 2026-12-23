@@ -7,12 +7,17 @@
  * A third buffer holds what the screen shows, so that a frame writes to
  * the framebuffer (slow memory) only the part of each row that changed.
  *
+ * The windows (one of each kind) are kept in the order they lie on each
+ * other; the topmost has the keys, or the icons do. The taskbar in the top
+ * bar has a button for each.
+ *
  * Text uses the console's 5x7 font at twice its size in 12x18 cells, the
  * same as the console, so the boot test can read the bars.
  */
 #include "kernel/desktop.h"
 
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/smp.h"
 #include "drivers/input/mouse.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
@@ -21,6 +26,7 @@
 #include "kernel/battery.h"
 #include "kernel/console.h"
 #include "kernel/net.h"
+#include "kernel/sched.h"
 #include "kernel/tcp.h"
 #include "kernel/vfs.h"
 #include "kernel/waitq.h"
@@ -48,6 +54,7 @@
 #define BACKSPACE   0x08
 #define DELETE_KEY  0x7f
 #define TEXT_MAX    4096
+#define TITLE_H     34 /* a window's title bar */
 #define FILES_MAX   192
 #define NAME_MAX    64
 #define PATH_MAX    256
@@ -270,6 +277,42 @@ static const char *const ICON_TASKS[16] = {
     "...dddddddddd...",
     "................",
 };
+static const char *const ICON_MONITOR[16] = {
+    "................",
+    ".dddddddddddddd.",
+    ".dkkkkkkkkkkkkd.",
+    ".dkkkkckkkkkkkd.",
+    ".dkkkkckkkkkkkd.",
+    ".dkkkcckkkkkkkd.",
+    ".dkkkckckkkkkkd.",
+    ".dccckckcckcccd.",
+    ".dkkkkkckkckkkd.",
+    ".dkkkkkckkkkkkd.",
+    ".dkkkkkkkkkkkkd.",
+    ".dddddddddddddd.",
+    "......dggd......",
+    "...gggggggggg...",
+    "...dddddddddd...",
+    "................",
+};
+static const char *const ICON_THEMES[16] = {
+    "................",
+    ".....nnnnnn.....",
+    "...nnyyyyyynn...",
+    "..nyyrryyyyyyn..",
+    ".nyyyrryyybbyyn.",
+    ".nyyyyyyyybbyyn.",
+    "nyyGGyyyyyyyyyyn",
+    "nyyGGyyyyyyyyyyn",
+    "nyyyyyyyyyyyyyn.",
+    "nyyyyyyyyynnnn..",
+    ".nyyccyyyn......",
+    ".nyyccyyyn......",
+    "..nyyyyyyyn.....",
+    "...nnyyyyyn.....",
+    ".....nnnnn......",
+    "................",
+};
 static const char *const ICON_ABOUT[16] = {
     "................",
     ".....bbbbbb.....",
@@ -361,7 +404,8 @@ static uint32_t art_color(char c)
     }
 }
 
-enum action { LEAVE, FILES, SYSTEM, NETWORK, RUN };
+/* What an icon opens. LEAVE to RUN are the windows; LEAVE is none of them. */
+enum action { LEAVE, FILES, SYSTEM, NETWORK, MONITOR, TASKS, CALENDAR, THEMES, RUN };
 
 struct icon {
     const char *label;
@@ -379,18 +423,42 @@ static const struct icon icons[] = {
      false},
     {"System", ICON_SYSTEM, "System - processor, memory, battery, disk", SYSTEM, NULL, false},
     {"Network", ICON_NETWORK, "Network - addresses, traffic, ping", NETWORK, NULL, false},
-    {"Calendar", ICON_CALENDAR, "Calendar - this month", RUN, "cal", true},
+    {"Calendar", ICON_CALENDAR, "Calendar - month by month", CALENDAR, NULL, false},
     {"Starfall", ICON_STARFALL, "Starfall - catch the stars, dodge the rocks", RUN, "starfall",
      false},
     {"Worm", ICON_WORM, "Worm - steer the worm to the food", RUN, "worm", false},
     {"Life", ICON_LIFE, "Life - Conway's Game of Life", RUN, "life", false},
     {"Notes", ICON_NOTES, "Notes - the notes in /home/notes.txt", RUN, "note", true},
-    {"Tasks", ICON_TASKS, "Tasks - threads and their CPU use, live (Q quits)", RUN, "top", false},
+    {"Tasks", ICON_TASKS, "Tasks - what runs, its CPU use, and ending it", TASKS, NULL, false},
+    {"Monitor", ICON_MONITOR, "Monitor - processor, memory and network, live", MONITOR, NULL,
+     false},
+    {"Themes", ICON_THEMES, "Themes - the wallpaper and its colors", THEMES, NULL, false},
     {"About", ICON_ABOUT, "About - this system at a glance", RUN, "neofetch", true},
     {"Restart", ICON_RESTART, "Restart - restart the computer", RUN, "reboot", false},
     {"Shut down", ICON_POWER, "Shut down - turn the computer off", RUN, "shutdown", false},
 };
 #define ICON_COUNT (sizeof icons / sizeof icons[0])
+
+/* ---- Themes ------------------------------------------------------------- */
+
+struct theme {
+    const char *name;
+    uint32_t sky_top, sky_bottom;
+    uint32_t high, high_edge, low; /* the two curtains of light */
+    uint32_t hills;
+    uint32_t accent, accent_text; /* lines, and headings */
+};
+static const struct theme themes[] = {
+    {"Aurora", 0x080b20, 0x2a1748, 0x34e6a0, 0x9cffd0, 0xb45cff, 0x0b0e1e, 0x34e6a0, 0x7ff0c0},
+    {"Sunset", 0x1b1038, 0xc4553f, 0xff9a4a, 0xffe0a0, 0xff4f7a, 0x1a0c1e, 0xff9a4a, 0xffc890},
+    {"Ocean", 0x04121f, 0x0a4a66, 0x2fc4e8, 0xb0f4ff, 0x2f6fd8, 0x03101a, 0x2fc4e8, 0x8ce8ff},
+    {"Rose", 0x160a1c, 0x4a1a3c, 0xff6fb0, 0xffd0e6, 0x8a6cff, 0x12081a, 0xff6fb0, 0xffb0d4},
+    {"Graphite", 0x101216, 0x2a2e36, 0x7a8494, 0xd0d6e0, 0x505a6c, 0x0a0c10, 0x9aa8c0, 0xc8d2e4},
+};
+#define THEME_COUNT (sizeof themes / sizeof themes[0])
+#define THEME_PATH  "/home/theme.txt" /* the chosen one's name */
+static size_t theme_chosen;
+#define THEME (&themes[theme_chosen])
 
 /* ---- Pixels ------------------------------------------------------------- */
 
@@ -422,8 +490,33 @@ static uint32_t mix(uint32_t under, uint32_t over, uint32_t alpha)
     return r << 16 | g << 8 | b;
 }
 
-/* A rectangle with rounded corners of `radius`, blended in at `alpha`
- * (255: solid). */
+static void blend(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color, uint32_t alpha)
+{
+    const int32_t x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    const int32_t x1 = x + w > (int32_t)width ? (int32_t)width : x + w;
+    const int32_t y1 = y + h > (int32_t)height ? (int32_t)height : y + h;
+    for (int32_t py = y0; py < y1; py++) {
+        uint32_t *row = back + (size_t)py * width;
+        for (int32_t px = x0; px < x1; px++) {
+            row[px] = mix(row[px], color, alpha);
+        }
+    }
+}
+
+/* How much of a pixel lies inside a corner's quarter circle, 0..16; `cx` and
+ * `cy` count from 1, the pixel next to the circle's center. */
+static uint32_t corner_cover(int32_t cx, int32_t cy, int32_t radius)
+{
+    uint32_t inside = 0;
+    for (int32_t i = 0; i < 16; i++) { /* 4x4 points, in eighths of a pixel */
+        const int32_t x = 8 * cx - 7 + 2 * (i % 4), y = 8 * cy - 7 + 2 * (i / 4);
+        inside += x * x + y * y <= 64 * radius * radius;
+    }
+    return inside;
+}
+
+/* A rectangle with rounded, smoothed corners of `radius`, blended in at
+ * `alpha` (255: solid). */
 static void round_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t radius, uint32_t color,
                        uint32_t alpha)
 {
@@ -432,21 +525,18 @@ static void round_rect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t radiu
         if (sy < 0 || sy >= (int32_t)height) {
             continue;
         }
+        const int32_t cy =
+            py < radius ? radius - py : (py >= h - radius ? py - (h - radius - 1) : 0);
         for (int32_t px = 0; px < w; px++) {
             const int32_t sx = x + px;
             if (sx < 0 || sx >= (int32_t)width) {
                 continue;
             }
-            /* Outside a corner's quarter circle? */
             const int32_t cx =
                 px < radius ? radius - px : (px >= w - radius ? px - (w - radius - 1) : 0);
-            const int32_t cy =
-                py < radius ? radius - py : (py >= h - radius ? py - (h - radius - 1) : 0);
-            if (cx * cx + cy * cy > radius * radius) {
-                continue;
-            }
+            const uint32_t a = cx > 0 && cy > 0 ? alpha * corner_cover(cx, cy, radius) / 16 : alpha;
             uint32_t *p = back + (size_t)sy * width + sx;
-            *p = alpha >= 255 ? color : mix(*p, color, alpha);
+            *p = a >= 255 ? color : mix(*p, color, a);
         }
     }
 }
@@ -506,9 +596,13 @@ static const int8_t SINE[64] = {
     -127, -126, -125, -122, -117, -112, -106, -98, -90, -81, -71,  -60,  -49,  -37,  -25,  -12,
 };
 
-static int32_t sine(uint32_t phase) /* a full turn is 64; -127..127 */
+/* The sine of `x` along waves `length` pixels long, times `size` pixels;
+ * `shift` is in 64ths of a wave. Between the table's points, a line. */
+static int32_t wave(uint32_t x, uint32_t length, uint32_t shift, int32_t size)
 {
-    return SINE[phase & 63];
+    const uint32_t phase = x * 64 * 256 / length + shift * 256; /* a full turn is 64 * 256 */
+    const int32_t a = SINE[(phase >> 8) & 63], b = SINE[((phase >> 8) + 1) & 63];
+    return (a * 256 + (b - a) * (int32_t)(phase & 255)) * size / (127 * 256);
 }
 
 static uint32_t lerp(uint32_t a, uint32_t b, uint32_t t, uint32_t range)
@@ -518,33 +612,37 @@ static uint32_t lerp(uint32_t a, uint32_t b, uint32_t t, uint32_t range)
 
 static void draw_wallpaper(void)
 {
+    const struct theme *t = THEME;
     const int32_t h = (int32_t)height;
+    const int32_t tall = h / 5; /* how far the light reaches up */
     for (uint32_t x = 0; x < width; x++) {
-        /* Two curtains of light, and the line of the hills. */
-        const int32_t green = h * 30 / 100 + sine(x * 64 / 760) * h / 16 / 127 +
-                              sine(x * 64 / 230 + 9) * h / 50 / 127;
-        const int32_t violet = h * 44 / 100 + sine(x * 64 / 520 + 20) * h / 22 / 127;
-        const int32_t hills = h * 84 / 100 + sine(x * 64 / 610 + 5) * h / 28 / 127 +
-                              sine(x * 64 / 170 + 30) * h / 90 / 127;
-        const int32_t tall = h / 6; /* how far the light reaches up */
+        /* Two curtains of light in soft vertical rays, and the hills. */
+        const int32_t high = h * 30 / 100 + wave(x, 760, 0, h / 16) + wave(x, 230, 9, h / 50);
+        const int32_t low = h * 44 / 100 + wave(x, 520, 20, h / 22);
+        const int32_t hills = h * 84 / 100 + wave(x, 610, 5, h / 28) + wave(x, 170, 30, h / 90);
+        const int32_t rays = 128 + wave(x, 61, 3, 20) + wave(x, 23, 11, 12); /* 96..160 */
         for (int32_t y = 0; y < h; y++) {
-            uint32_t c = lerp(0x080b20, 0x2a1748, (uint32_t)y, (uint32_t)h);
+            uint32_t c = lerp(t->sky_top, t->sky_bottom, (uint32_t)y, (uint32_t)h);
             /* Stars, scattered by a hash of the position. */
             const uint32_t hash = (x * 73856093u) ^ ((uint32_t)y * 19349663u);
             if (y < hills && hash % 997u == 0) {
                 c = mix(c, 0xffffff, 120 + hash % 135u);
             }
-            if (y <= green && y > green - tall) {
-                c = mix(c, y > green - 6 ? 0x9cffd0 : 0x34e6a0,
-                        (uint32_t)(150 * (tall - (green - y)) / tall));
-            } else if (y > green && y < green + 10) {
-                c = mix(c, 0x34e6a0, (uint32_t)(150 * (10 - (y - green)) / 10));
+            if (y <= high && y > high - tall) {
+                c = mix(c, y > high - 6 ? t->high_edge : t->high,
+                        (uint32_t)(150 * (tall - (high - y)) / tall * rays / 160));
+            } else if (y > high && y < high + 14) {
+                c = mix(c, t->high, (uint32_t)(150 * (14 - (y - high)) / 14 * rays / 160));
             }
-            if (y <= violet && y > violet - tall / 2) {
-                c = mix(c, 0xb45cff, (uint32_t)(90 * (tall / 2 - (violet - y)) / (tall / 2)));
+            if (y <= low && y > low - tall / 2) {
+                c = mix(c, t->low,
+                        (uint32_t)(90 * (tall / 2 - (low - y)) / (tall / 2) * rays / 160));
+            } else if (y > low && y < low + 40) {
+                c = mix(c, t->low, (uint32_t)(90 * (40 - (y - low)) / 40 * rays / 160));
             }
             if (y >= hills) {
-                c = lerp(0x0b0e1e, 0x05060e, (uint32_t)(y - hills), (uint32_t)(h - hills + 1));
+                c = lerp(t->hills, mix(t->hills, 0, 140), (uint32_t)(y - hills),
+                         (uint32_t)(h - hills + 1));
             }
             wallpaper[(size_t)y * width + x] = c;
         }
@@ -652,7 +750,7 @@ static void move_pointer(int32_t dx, int32_t dy)
 
 static const struct desktop_host *host;
 static size_t selected;   /* the icon */
-static enum action shown; /* LEAVE: no window */
+static enum action shown; /* the window with the keys; LEAVE: the icons have them */
 static char status[128];
 
 struct entry {
@@ -664,8 +762,29 @@ static struct entry entries[FILES_MAX];
 static size_t entry_count, entry_selected, entry_top;
 static char files_path[PATH_MAX] = "/";
 
-static char text[TEXT_MAX]; /* the System and Network windows' lines */
-static size_t text_length;
+/* The System and Network windows' lines, and the one add_text() adds to. */
+struct page {
+    char text[TEXT_MAX];
+    size_t length;
+};
+static struct page system_page, network_page, *page = &system_page;
+
+struct window {
+    bool open, minimized, maximized;
+    int32_t x, y, w, h;
+    int32_t old_x, old_y, old_w, old_h; /* before it was maximized */
+};
+static struct window windows[RUN];
+static enum action stack[RUN]; /* the open ones, the topmost last */
+static size_t stack_count;
+
+/* What the held mouse button does to the topmost window, and where in the
+ * title bar, or from the bottom right corner, it was taken. */
+static enum { NO_DRAG, MOVE, RESIZE } dragging;
+static int32_t grab_x, grab_y;
+
+/* The thread or file that Y ends or deletes; any other key does not. */
+static enum { NOTHING, END_TASK, DELETE_FILE } confirming;
 
 static uint32_t slots_per_column(void)
 {
@@ -681,27 +800,41 @@ static void slot_position(size_t i, int32_t *x, int32_t *y)
     *y = BAR_HEIGHT + 24 + (int32_t)(i % per) * SLOT_H;
 }
 
-/* The window's frame: x, y, w, h. */
-static void window_rect(int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+/* Where a window opens: beside the icons, each kind a little further. */
+static void place_window(enum action kind)
 {
-    *w = (int32_t)width - 400 < 760 ? (int32_t)width - 400 : 760;
-    if (*w < 360) {
-        *w = (int32_t)width - 40;
+    struct window *win = &windows[kind];
+    int32_t w = (int32_t)width - 400 < 760 ? (int32_t)width - 400 : 760;
+    if (w < 360) {
+        w = (int32_t)width - 40;
     }
-    *h = (int32_t)height - 2 * BAR_HEIGHT - 80;
-    if (*h > 520) {
-        *h = 520;
+    int32_t h = (int32_t)height - 2 * BAR_HEIGHT - 80;
+    h = h > 520 ? 520 : h;
+    if (kind == CALENDAR || kind == THEMES) {
+        w = w > 440 ? 440 : w;
+        h = h > 340 ? 340 : h;
+    } else if (kind == MONITOR || kind == TASKS) {
+        w = w > 600 ? 600 : w;
+        h = h > 460 ? 460 : h;
     }
-    *x = (int32_t)width - *w - 60 > 300 ? 300 + ((int32_t)width - 300 - *w) / 2
-                                        : ((int32_t)width - *w) / 2;
-    *y = BAR_HEIGHT + ((int32_t)height - 2 * BAR_HEIGHT - *h) / 2;
+    const int32_t step = 20 * (int32_t)(kind - FILES);
+    int32_t x = (int32_t)width - w - 60 > 300 ? 300 + ((int32_t)width - 300 - w) / 2
+                                              : ((int32_t)width - w) / 2;
+    int32_t y = BAR_HEIGHT + ((int32_t)height - 2 * BAR_HEIGHT - h) / 2;
+    x = x + step + w > (int32_t)width ? x : x + step;
+    y = y + step + h > (int32_t)height - BAR_HEIGHT ? y : y + step;
+    *win = (struct window){.open = true, .x = x, .y = y, .w = w, .h = h};
 }
 
-static size_t visible_rows(void)
+static bool visible(enum action kind)
 {
-    int32_t x, y, w, h;
-    window_rect(&x, &y, &w, &h);
-    return (size_t)((h - 40 - 12) / ROW_H);
+    return windows[kind].open && !windows[kind].minimized;
+}
+
+static size_t visible_rows(enum action kind)
+{
+    const int32_t rows = (windows[kind].h - TITLE_H - 18) / ROW_H;
+    return rows < 1 ? 1 : (size_t)rows;
 }
 
 static void set_status(const char *a, const char *b)
@@ -827,13 +960,58 @@ static int32_t draw_battery(int32_t right, int32_t text_top)
     return x;
 }
 
+/* The taskbar: the open windows' buttons, in the order of their kinds, each
+ * with its icon and the digit that brings it up. */
+#define TASK_LEFT 236
+#define TASK_W    46
+static int32_t taskbar_right; /* where the network's display begins */
+
+static const struct icon *icon_of(enum action kind)
+{
+    size_t i = 0;
+    while (icons[i].action != kind) {
+        i++;
+    }
+    return &icons[i];
+}
+
+/* The `n`th open window, from 0, by kind; LEAVE if there are fewer. */
+static enum action nth_window(size_t n)
+{
+    for (enum action kind = FILES; kind < RUN; kind++) {
+        if (windows[kind].open && n-- == 0) {
+            return kind;
+        }
+    }
+    return LEAVE;
+}
+
+static void draw_taskbar(void)
+{
+    enum action kind;
+    for (size_t i = 0; (kind = nth_window(i)) != LEAVE; i++) {
+        const int32_t x = TASK_LEFT + (int32_t)i * TASK_W;
+        if (x + TASK_W > taskbar_right) {
+            break;
+        }
+        const bool front = kind == shown;
+        round_rect(x, 3, TASK_W - 4, BAR_HEIGHT - 8, 5, front ? 0x3a4670 : 0x1e2440,
+                   windows[kind].minimized ? 120 : 255);
+        draw_char(x + 5, 7, (char)('1' + i), front ? 0xffffff : 0x8088a8);
+        draw_art(x + 20, 7, icon_of(kind)->art, 1);
+        if (front) {
+            fill(x + 6, BAR_HEIGHT - 7, TASK_W - 16, 2, THEME->accent);
+        }
+    }
+}
+
 static void draw_bars(void)
 {
     /* Top: the name, and the clock at the right. */
     fill(0, 0, (int32_t)width, BAR_HEIGHT, 0x0d1020);
-    fill(0, BAR_HEIGHT - 2, (int32_t)width, 2, 0x34e6a0);
+    fill(0, BAR_HEIGHT - 2, (int32_t)width, 2, THEME->accent);
     const int32_t text_top = (BAR_HEIGHT - CELL_H) / 2;
-    const int32_t name = draw_text(12, text_top, "AUREON OS", 0x7ff0c0, 20);
+    const int32_t name = draw_text(12, text_top, "AUREON OS", THEME->accent_text, 20);
     draw_text(12 + name + CELL_W, text_top, "desktop", 0x8088a8, 20);
     char clock[48] = "";
     host->clock(clock, sizeof clock);
@@ -841,7 +1019,8 @@ static void draw_bars(void)
     draw_text(clock_left, text_top, clock, 0xe8ecf4, 40);
     const int32_t battery_left =
         draw_battery(clock_left - (clock[0] != '\0' ? 2 * CELL_W : 0), text_top);
-    draw_network(battery_left - 2 * CELL_W, text_top);
+    taskbar_right = draw_network(battery_left - 2 * CELL_W, text_top) - CELL_W;
+    draw_taskbar();
     /* Bottom: what is selected, and the keys. */
     fill(0, (int32_t)height - BAR_HEIGHT, (int32_t)width, BAR_HEIGHT, 0x0d1020);
     fill(0, (int32_t)height - BAR_HEIGHT, (int32_t)width, 1, 0x2a3050);
@@ -855,7 +1034,7 @@ static void draw_icons(void)
         slot_position(i, &x, &y);
         if (i == selected && shown == LEAVE) {
             round_rect(x + 2, y - 6, SLOT_W - 4, SLOT_H - 6, 10, 0xffffff, 46);
-            round_rect(x + 2, y - 6, SLOT_W - 4, 2, 1, 0x7ff0c0, 200);
+            round_rect(x + 2, y - 6, SLOT_W - 4, 2, 1, THEME->accent_text, 200);
         }
         draw_art(x + (SLOT_W - ICON_SIZE) / 2, y + 2, icons[i].art, ICON_SCALE);
         const int32_t label_x = x + (SLOT_W - text_width(icons[i].label)) / 2;
@@ -895,15 +1074,29 @@ static void widget_panel(int32_t x, int32_t y, int32_t h, const char *title)
 {
     round_rect(x + 6, y + 8, WIDGET_W, h, 12, 0x000000, 90); /* shadow */
     round_rect(x, y, WIDGET_W, h, 12, 0x161a2a, 200);
-    round_rect(x, y, WIDGET_W, 2, 1, 0x7ff0c0, 200);
+    round_rect(x, y, WIDGET_W, 2, 1, THEME->accent_text, 200);
     draw_text(x + 16, y + 10, title, 0x8088a8, 24);
 }
 
-/* "2026-12-18 20:30:46" from the host: the time big, the date under it. */
+/* The date in "2026-12-18 20:30:46" from the host; false if it has none. */
+static bool parse_date(const char *clock, int *year, int *month, int *day)
+{
+    if (strlen(clock) < 19) {
+        return false;
+    }
+    *year =
+        (clock[0] - '0') * 1000 + (clock[1] - '0') * 100 + (clock[2] - '0') * 10 + (clock[3] - '0');
+    *month = (clock[5] - '0') * 10 + (clock[6] - '0');
+    *day = (clock[8] - '0') * 10 + (clock[9] - '0');
+    return true;
+}
+
+/* The time big, the date under it. */
 static void draw_clock_widget(int32_t x, int32_t y, const char *clock)
 {
     widget_panel(x, y, CLOCK_H, "Time  -  click: calendar");
-    if (strlen(clock) < 19) {
+    int year, month, day;
+    if (!parse_date(clock, &year, &month, &day)) {
         draw_text(x + 16, y + 52, "the clock is not set", 0xe8ecf4, 24);
         return;
     }
@@ -912,16 +1105,12 @@ static void draw_clock_widget(int32_t x, int32_t y, const char *clock)
     for (int32_t i = 0; i < 8; i++) {
         draw_char_scaled(time_x + i * advance, y + 26, clock[11 + i], 0xf2f4f8, CLOCK_SCALE);
     }
-    const int year =
-        (clock[0] - '0') * 1000 + (clock[1] - '0') * 100 + (clock[2] - '0') * 10 + (clock[3] - '0');
-    const int month = (clock[5] - '0') * 10 + (clock[6] - '0');
-    const int day = (clock[8] - '0') * 10 + (clock[9] - '0');
     static const char *const days[] = {"Sunday",   "Monday", "Tuesday", "Wednesday",
                                        "Thursday", "Friday", "Saturday"};
     char date[48];
     size_t n = 0;
     const char *parts[] = {days[calendar_weekday(year, month, day)],
-                           ", ",
+                           " ",
                            clock + 8,
                            " ",
                            calendar_month_name(month),
@@ -934,7 +1123,7 @@ static void draw_clock_widget(int32_t x, int32_t y, const char *clock)
         }
     }
     date[n] = '\0';
-    draw_text(x + (WIDGET_W - text_width(date)) / 2, y + 90, date, 0x7ff0c0, 26);
+    draw_text(x + (WIDGET_W - text_width(date)) / 2, y + 90, date, THEME->accent_text, 26);
 }
 
 static void draw_weather_widget(int32_t x, int32_t y)
@@ -1060,24 +1249,59 @@ static void update_weather(void)
     select_icon(selected);
 }
 
-static void draw_window_frame(const char *title, int32_t *body_x, int32_t *body_y, int32_t *body_w)
+/* A button in a title bar, `n` from the right, with a mark on it. */
+#define BUTTON_LEFT(win, n) ((win)->x + (win)->w - 30 - 24 * (n))
+static void draw_button(const struct window *win, int32_t n, uint32_t color, char mark)
 {
-    int32_t x, y, w, h;
-    window_rect(&x, &y, &w, &h);
-    round_rect(x + 8, y + 10, w, h, 10, 0x000000, 110); /* shadow */
-    round_rect(x - 1, y - 1, w + 2, h + 2, 10, 0x4a5478, 255);
-    round_rect(x, y, w, h, 9, 0x161a2a, 255);
-    for (int32_t i = 0; i < 34; i++) { /* the title bar, shaded */
-        fill(x + (i < 3 ? 3 - i : 0), y + i, w - 2 * (i < 3 ? 3 - i : 0), 1,
-             lerp(0x2c3458, 0x1e2440, (uint32_t)i, 34));
+    const int32_t x = BUTTON_LEFT(win, n);
+    round_rect(x, win->y + 8, 18, 18, 5, color, 255);
+    draw_char(x + 4, win->y + 8, mark, 0xffffff);
+}
+
+static void draw_window_frame(enum action kind, const char *title, int32_t *body_x, int32_t *body_y,
+                              int32_t *body_w)
+{
+    const struct window *win = &windows[kind];
+    const int32_t x = win->x, y = win->y, w = win->w, h = win->h;
+    const bool front = kind == shown;
+    for (int32_t i = 0; i < 12; i++) { /* a soft shadow, right and below */
+        const uint32_t alpha = (uint32_t)(120 - 10 * i);
+        blend(x + w + i, y + 12, 1, h - 12 + i, 0x000000, alpha);
+        blend(x + 12, y + h + i, w - 12 + i, 1, 0x000000, alpha);
     }
-    fill(x, y + 34, w, 1, 0x34e6a0);
-    draw_text(x + 14, y + 8, title, 0xf2f4f8, (size_t)(w - 70) / CELL_W);
-    round_rect(x + w - 30, y + 8, 18, 18, 5, 0xe84a4a, 255); /* close */
-    draw_char(x + w - 27, y + 8, 'x', 0xffffff);
+    round_rect(x - 1, y - 1, w + 2, h + 2, 10, front ? 0x5a6690 : 0x363e58, 255);
+    round_rect(x, y, w, h, 9, 0x161a2a, 255);
+    for (int32_t i = 0; i < TITLE_H; i++) { /* the title bar, shaded */
+        static const int32_t inset[] = {6, 4, 3, 2, 1, 1};
+        const int32_t in = i < 6 ? inset[i] : 0;
+        fill(x + in, y + i, w - 2 * in, 1,
+             front ? lerp(0x36406c, 0x1e2440, (uint32_t)i, TITLE_H) : 0x1a1f34);
+    }
+    fill(x, y + TITLE_H, w, 1, front ? THEME->accent : 0x363e58);
+    draw_text(x + 14, y + 8, title, front ? 0xf2f4f8 : 0x8088a8, (size_t)(w - 110) / CELL_W);
+    draw_button(win, 0, front ? 0xe84a4a : 0x4a5478, 'x');
+    draw_button(win, 1, 0x4a5478, win->maximized ? 'o' : '+');
+    draw_button(win, 2, 0x4a5478, '-');
+    for (int32_t i = 0; i < 3 && !win->maximized; i++) { /* the grip that resizes it */
+        fill(x + w - 6 - 4 * i, y + h - 6, 2, 2, 0x8088a8);
+        fill(x + w - 6, y + h - 6 - 4 * i, 2, 2, 0x8088a8);
+    }
     *body_x = x + 14;
-    *body_y = y + 34 + 10;
+    *body_y = y + TITLE_H + 10;
     *body_w = w - 28;
+}
+
+/* Where in a list of `count` lines the `rows` shown from `top` are. */
+static void draw_scrollbar(enum action kind, size_t top, size_t rows, size_t count)
+{
+    if (count <= rows) {
+        return;
+    }
+    const struct window *win = &windows[kind];
+    const int32_t track = win->h - TITLE_H - 28;
+    const int32_t length = track * (int32_t)rows / (int32_t)count;
+    fill(win->x + win->w - 7, win->y + TITLE_H + 8 + track * (int32_t)top / (int32_t)count, 3,
+         length < 12 ? 12 : length, 0x5a6690);
 }
 
 static void draw_files(void)
@@ -1085,8 +1309,9 @@ static void draw_files(void)
     char title[PATH_MAX + 16] = "Files - ";
     memcpy(title + 8, files_path, strlen(files_path) + 1);
     int32_t x, y, w;
-    draw_window_frame(title, &x, &y, &w);
-    const size_t rows = visible_rows();
+    draw_window_frame(FILES, title, &x, &y, &w);
+    const size_t rows = visible_rows(FILES);
+    draw_scrollbar(FILES, entry_top, rows, entry_count);
     const bool programs = strcmp(files_path, "/bin") == 0;
     for (size_t r = 0; r < rows && entry_top + r < entry_count; r++) {
         const size_t i = entry_top + r;
@@ -1111,31 +1336,283 @@ static void draw_files(void)
     }
 }
 
-static void draw_text_window(const char *title)
+static void draw_text_window(enum action kind, const struct page *p)
 {
     int32_t x, y, w;
-    draw_window_frame(title, &x, &y, &w);
-    const size_t rows = visible_rows();
-    const char *line = text;
-    for (size_t r = 0; r < rows && line < text + text_length; r++) {
+    draw_window_frame(kind, icon_of(kind)->label, &x, &y, &w);
+    const size_t rows = visible_rows(kind);
+    const char *line = p->text;
+    for (size_t r = 0; r < rows && line < p->text + p->length; r++) {
         /* The part before the first ':' is a label. */
         const char *colon = line;
         while (*colon != '\0' && *colon != '\n' && *colon != ':') {
             colon++;
         }
-        const uint32_t color = r == 0 ? 0x7ff0c0 : 0xe8ecf4;
+        const uint32_t color = r == 0 ? THEME->accent_text : 0xe8ecf4;
         if (*colon == ':' && r != 0) {
             const size_t label = (size_t)(colon - line) + 1;
             draw_text(x, y + (int32_t)r * ROW_H, line, 0x8cc4ff, label);
+            const size_t room = (size_t)w / CELL_W;
             draw_text(x + (int32_t)label * CELL_W, y + (int32_t)r * ROW_H, colon + 1, color,
-                      (size_t)w / CELL_W - label);
+                      label < room ? room - label : 0);
         } else {
             draw_text(x, y + (int32_t)r * ROW_H, line, color, (size_t)w / CELL_W);
         }
-        while (line < text + text_length && *line != '\n') {
+        while (line < p->text + p->length && *line != '\n') {
             line++;
         }
         line++;
+    }
+}
+
+/* What the Monitor and Tasks windows show, sampled once a second whether
+ * they are open or not, so the graphs have a past to show. */
+#define HISTORY 120 /* samples: two minutes */
+struct series {
+    uint32_t value[HISTORY]; /* a ring; the newest is before history_at */
+};
+static struct series cpu_series, memory_series, network_series;
+static size_t history_at;
+static uint32_t cpu_load[SMP_CPU_MAX]; /* percent, of each CPU */
+static bool cpu_runs[SMP_CPU_MAX];
+static struct sched_info tasks[SCHED_MAX_THREADS];
+static uint32_t task_load[SCHED_MAX_THREADS]; /* percent of one CPU */
+static size_t task_count;
+static uint32_t task_selected; /* a thread's id */
+
+static size_t append(char *out, size_t size, size_t n, const char *s)
+{
+    while (*s != '\0' && n + 1 < size) {
+        out[n++] = *s++;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+static size_t append_number(char *out, size_t size, size_t n, uint64_t value)
+{
+    char digits[FORMAT_DEC_U64_BUFFER_SIZE];
+    format_dec_u64(digits, sizeof digits, value);
+    return append(out, size, n, digits);
+}
+
+static void sample(void)
+{
+    static struct sched_cpu_stats last_cpu[SMP_CPU_MAX];
+    static uint64_t last_frames, last_ticks;
+    uint64_t busy = 0, all = 0;
+    for (unsigned int cpu = 0; cpu < SMP_CPU_MAX; cpu++) {
+        struct sched_cpu_stats now;
+        cpu_runs[cpu] = sched_cpu_stats(cpu, &now);
+        if (!cpu_runs[cpu]) {
+            continue;
+        }
+        const uint64_t b = now.busy_ticks - last_cpu[cpu].busy_ticks;
+        const uint64_t a = b + now.idle_ticks - last_cpu[cpu].idle_ticks;
+        cpu_load[cpu] = a == 0 ? 0 : (uint32_t)(b * 100 / a);
+        busy += b;
+        all += a;
+        last_cpu[cpu] = now;
+    }
+    struct net_stats net;
+    net_get_stats(&net);
+    const uint64_t frames = net.frames_in + net.frames_out;
+    const uint64_t total = pmm_tracked_page_count();
+    cpu_series.value[history_at] = all == 0 ? 0 : (uint32_t)(busy * 100 / all);
+    memory_series.value[history_at] =
+        total == 0 ? 0 : (uint32_t)((total - pmm_free_page_count()) * 100 / total);
+    network_series.value[history_at] = last_ticks == 0 ? 0 : (uint32_t)(frames - last_frames);
+    last_frames = frames;
+    history_at = (history_at + 1) % HISTORY;
+
+    static struct sched_info before[SCHED_MAX_THREADS];
+    const size_t before_count = task_count;
+    memcpy(before, tasks, sizeof before);
+    task_count = sched_list(tasks, SCHED_MAX_THREADS);
+    const uint64_t ticks = pit_ticks(), passed = ticks - last_ticks;
+    last_ticks = ticks;
+    for (size_t i = 0; i < task_count; i++) {
+        uint64_t ran = 0;
+        for (size_t j = 0; j < before_count; j++) {
+            if (before[j].id == tasks[i].id) {
+                ran = tasks[i].ticks - before[j].ticks;
+            }
+        }
+        const uint64_t load = passed == 0 ? 0 : ran * 100 / passed;
+        task_load[i] = load > 100 ? 100 : (uint32_t)load;
+    }
+}
+
+/* A series as a filled curve, the newest at the right; `top` is the value
+ * at the upper edge. */
+static void draw_graph(int32_t x, int32_t y, int32_t w, int32_t h, const char *title,
+                       const char *value, const struct series *of, uint32_t top, uint32_t color)
+{
+    draw_text(x, y, title, 0x8cc4ff, (size_t)w / CELL_W);
+    draw_text(x + w - text_width(value), y, value, 0xe8ecf4, (size_t)w / CELL_W);
+    y += CELL_H + 2;
+    h -= CELL_H + 2;
+    fill(x, y, w, h, 0x0d1020);
+    for (int32_t i = 1; i < 4; i++) {
+        fill(x, y + h * i / 4, w, 1, 0x222840);
+    }
+    int32_t last = y + h;
+    for (int32_t px = 0; px < w; px++) {
+        /* Between two samples, a line. */
+        const int32_t at = px * (HISTORY - 1) * 256 / (w > 1 ? w - 1 : 1);
+        const size_t i = (history_at + (size_t)(at >> 8)) % HISTORY;
+        const int32_t a = (int32_t)of->value[i];
+        const int32_t b = (at >> 8) + 1 < HISTORY ? (int32_t)of->value[(i + 1) % HISTORY] : a;
+        int64_t v = (int64_t)a * 256 + (int64_t)(b - a) * (at & 255);
+        v = v > (int64_t)top * 256 ? (int64_t)top * 256 : v;
+        const int32_t line = y + h - 2 - (int32_t)(v * (h - 4) / ((int64_t)top * 256));
+        blend(x + px, line, 1, y + h - line, color, 70);
+        const int32_t from = last < line && px > 0 ? last : line;
+        const int32_t to = last > line && px > 0 ? last : line;
+        fill(x + px, from, 1, to - from + 2, color);
+        last = line;
+    }
+}
+
+static void draw_monitor(void)
+{
+    int32_t x, y, w;
+    draw_window_frame(MONITOR, "Monitor", &x, &y, &w);
+    const int32_t h = windows[MONITOR].h - TITLE_H - 20;
+    const int32_t meters = 26; /* a bar for each CPU, under the graphs */
+    const int32_t each = (h - meters) / 3;
+    const size_t newest = (history_at + HISTORY - 1) % HISTORY;
+    char value[48];
+    size_t n = append_number(value, sizeof value, 0, cpu_series.value[newest]);
+    append(value, sizeof value, n, "%");
+    draw_graph(x, y, w, each - 8, "Processor", value, &cpu_series, 100, THEME->accent);
+
+    const uint64_t total = pmm_tracked_page_count(), used = total - pmm_free_page_count();
+    n = append_number(value, sizeof value, 0, used / 256);
+    n = append(value, sizeof value, n, " of ");
+    n = append_number(value, sizeof value, n, total / 256);
+    append(value, sizeof value, n, " MiB");
+    draw_graph(x, y + each, w, each - 8, "Memory", value, &memory_series, 100, 0x8cc4ff);
+
+    uint32_t top = 10; /* the network's scale follows its traffic */
+    for (size_t i = 0; i < HISTORY; i++) {
+        top = network_series.value[i] > top ? network_series.value[i] : top;
+    }
+    n = append_number(value, sizeof value, 0, network_series.value[newest]);
+    append(value, sizeof value, n, " frames/s");
+    draw_graph(x, y + 2 * each, w, each - 8, "Network", value, &network_series, top, 0xfacc3c);
+
+    int32_t count = 0;
+    for (size_t cpu = 0; cpu < SMP_CPU_MAX; cpu++) {
+        count += cpu_runs[cpu];
+    }
+    const int32_t bar = w / (count > 0 ? count : 1);
+    int32_t left = x;
+    for (size_t cpu = 0; cpu < SMP_CPU_MAX; cpu++) {
+        if (cpu_runs[cpu]) {
+            fill(left, y + h - 14, bar - 4, 10, 0x0d1020);
+            fill(left, y + h - 14, (bar - 4) * (int32_t)cpu_load[cpu] / 100, 10, THEME->accent);
+            left += bar;
+        }
+    }
+}
+
+static const char *state_name(const struct sched_info *t)
+{
+    switch (t->state) {
+    case SCHED_READY:
+        return "running";
+    case SCHED_SLEEPING:
+        return "sleeping";
+    case SCHED_BLOCKED:
+        return "blocked";
+    default:
+        return "ended";
+    }
+}
+
+static void draw_tasks(void)
+{
+    int32_t x, y, w;
+    draw_window_frame(TASKS, "Tasks", &x, &y, &w);
+    draw_text(x, y, "  id  name", THEME->accent_text, 20);
+    draw_text(x + 22 * CELL_W, y, "state", THEME->accent_text, 8);
+    draw_text(x + 32 * CELL_W, y, "cpu", THEME->accent_text, 8);
+    const size_t rows = visible_rows(TASKS) - 1;
+    for (size_t i = 0; i < task_count && i < rows; i++) {
+        const int32_t row_y = y + (int32_t)(i + 1) * ROW_H;
+        if (tasks[i].id == task_selected) {
+            round_rect(x - 4, row_y - 1, w + 8, ROW_H, 5, 0x2c5aa8, 255);
+        }
+        char number[FORMAT_DEC_U64_BUFFER_SIZE];
+        format_dec_u64(number, sizeof number, tasks[i].id);
+        draw_text(x + 4 * CELL_W - text_width(number), row_y + 1, number, 0x9aa0b4, 10);
+        draw_text(x + 6 * CELL_W, row_y + 1, tasks[i].name, 0xe8ecf4, SCHED_NAME_MAX);
+        draw_text(x + 22 * CELL_W, row_y + 1, state_name(&tasks[i]), 0x9aa0b4, 9);
+        const size_t n = append_number(number, sizeof number, 0, task_load[i]);
+        append(number, sizeof number, n, "%");
+        draw_text(x + 36 * CELL_W - text_width(number), row_y + 1, number, 0xe8ecf4, 5);
+        const int32_t room = w - 37 * CELL_W;
+        if (room > 20) {
+            fill(x + 37 * CELL_W, row_y + 6, room, 8, 0x0d1020);
+            fill(x + 37 * CELL_W, row_y + 6, room * (int32_t)task_load[i] / 100, 8, THEME->accent);
+        }
+    }
+}
+
+static int calendar_year, calendar_month; /* the month shown */
+
+static void draw_calendar(const char *clock)
+{
+    char title[48];
+    size_t n = append(title, sizeof title, 0, calendar_month_name(calendar_month));
+    n = append(title, sizeof title, n, " ");
+    append_number(title, sizeof title, n, (uint64_t)calendar_year);
+    int32_t x, y, w;
+    draw_window_frame(CALENDAR, title, &x, &y, &w);
+    int year = 0, month = 0, today = 0;
+    parse_date(clock, &year, &month, &today);
+    const int32_t cell_w = w / 7, cell_h = (windows[CALENDAR].h - TITLE_H - 20 - ROW_H) / 6;
+    static const char *const days[] = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
+    for (int32_t d = 0; d < 7; d++) {
+        draw_text(x + d * cell_w + (cell_w - 2 * CELL_W) / 2, y, days[d], THEME->accent_text, 2);
+    }
+    const int first = calendar_weekday(calendar_year, calendar_month, 1);
+    for (int day = 1; day <= calendar_days_in_month(calendar_year, calendar_month); day++) {
+        const int32_t at = first + day - 1;
+        const int32_t cell_x = x + at % 7 * cell_w, cell_y = y + ROW_H + at / 7 * cell_h;
+        const bool is_today = day == today && month == calendar_month && year == calendar_year;
+        if (is_today) {
+            round_rect(cell_x + 2, cell_y + 2, cell_w - 4, cell_h - 4, 8, THEME->accent, 255);
+        }
+        char number[FORMAT_DEC_U64_BUFFER_SIZE];
+        format_dec_u64(number, sizeof number, (uint64_t)day);
+        draw_text(cell_x + (cell_w - text_width(number)) / 2, cell_y + (cell_h - CELL_H) / 2,
+                  number,
+                  is_today                     ? 0x10131c
+                  : at % 7 == 0 || at % 7 == 6 ? 0x8cc4ff
+                                               : 0xe8ecf4,
+                  2);
+    }
+}
+
+#define THEME_ROW 44
+
+static void draw_themes(void)
+{
+    int32_t x, y, w;
+    draw_window_frame(THEMES, "Themes", &x, &y, &w);
+    for (size_t i = 0; i < THEME_COUNT; i++) {
+        const struct theme *t = &themes[i];
+        const int32_t row_y = y + (int32_t)i * THEME_ROW;
+        if (i == theme_chosen) {
+            round_rect(x - 4, row_y - 2, w + 8, THEME_ROW - 2, 6, 0x2c5aa8, 255);
+        }
+        const uint32_t colors[] = {t->sky_top, t->sky_bottom, t->high, t->low, t->accent};
+        for (int32_t c = 0; c < 5; c++) {
+            round_rect(x + 6 + c * 30, row_y + 6, 26, 26, 6, colors[c], 255);
+        }
+        draw_text(x + 172, row_y + 10, t->name, 0xf2f4f8, 20);
     }
 }
 
@@ -1146,12 +1623,36 @@ static void redraw(void)
     char clock[48] = "";
     host->clock(clock, sizeof clock);
     draw_widgets(clock);
-    if (shown == FILES) {
-        draw_files();
-    } else if (shown == SYSTEM) {
-        draw_text_window("System");
-    } else if (shown == NETWORK) {
-        draw_text_window("Network");
+    for (size_t i = 0; i < stack_count; i++) {
+        if (!visible(stack[i])) {
+            continue;
+        }
+        switch (stack[i]) {
+        case FILES:
+            draw_files();
+            break;
+        case SYSTEM:
+            draw_text_window(SYSTEM, &system_page);
+            break;
+        case NETWORK:
+            draw_text_window(NETWORK, &network_page);
+            break;
+        case MONITOR:
+            draw_monitor();
+            break;
+        case TASKS:
+            draw_tasks();
+            break;
+        case CALENDAR:
+            draw_calendar(clock);
+            break;
+        case THEMES:
+            draw_themes();
+            break;
+        case LEAVE:
+        case RUN:
+            break;
+        }
     }
     draw_bars();
     present();
@@ -1159,21 +1660,22 @@ static void redraw(void)
 
 /* ---- Windows' contents ------------------------------------------------- */
 
-static uint64_t text_checksum(void)
+static uint64_t network_checksum(void)
 {
+    page = &network_page;
     uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < text_length; i++) {
-        h = (h ^ (uint8_t)text[i]) * 1099511628211ull;
+    for (size_t i = 0; i < page->length; i++) {
+        h = (h ^ (uint8_t)page->text[i]) * 1099511628211ull;
     }
     return h;
 }
 
 static void add_text(const char *s)
 {
-    while (*s != '\0' && text_length + 1 < TEXT_MAX) {
-        text[text_length++] = *s++;
+    while (*s != '\0' && page->length + 1 < TEXT_MAX) {
+        page->text[page->length++] = *s++;
     }
-    text[text_length] = '\0';
+    page->text[page->length] = '\0';
 }
 
 static void add_file(const char *path)
@@ -1183,10 +1685,10 @@ static void add_file(const char *path)
     if (vfs_read_all(path, &data, &size) != VFS_OK) {
         return;
     }
-    for (size_t i = 0; i < size && text_length + 1 < TEXT_MAX; i++) {
-        text[text_length++] = ((const char *)data)[i];
+    for (size_t i = 0; i < size && page->length + 1 < TEXT_MAX; i++) {
+        page->text[page->length++] = ((const char *)data)[i];
     }
-    text[text_length] = '\0';
+    page->text[page->length] = '\0';
     kfree(data);
 }
 
@@ -1199,7 +1701,8 @@ static void add_number(uint64_t n)
 
 static void fill_system(void)
 {
-    text_length = 0;
+    page = &system_page;
+    page->length = 0;
     add_file("/proc/version");
     add_text("\n");
     add_file("/proc/cpuinfo");
@@ -1208,11 +1711,11 @@ static void fill_system(void)
     void *data;
     size_t size;
     if (vfs_read_all("/proc/uptime", &data, &size) == VFS_OK) {
-        for (size_t i = 0; i < size && ((char *)data)[i] != '\n' && text_length + 1 < TEXT_MAX;
+        for (size_t i = 0; i < size && ((char *)data)[i] != '\n' && page->length + 1 < TEXT_MAX;
              i++) {
-            text[text_length++] = ((char *)data)[i];
+            page->text[page->length++] = ((char *)data)[i];
         }
-        text[text_length] = '\0';
+        page->text[page->length] = '\0';
         kfree(data);
     }
     add_text(" seconds\n");
@@ -1263,7 +1766,8 @@ static unsigned int prefix_length(net_ip mask)
 
 static void fill_network(void)
 {
-    text_length = 0;
+    page = &network_page;
+    page->length = 0;
     add_text("This computer on the network\n");
     uint8_t mac[6];
     struct net_config config;
@@ -1314,9 +1818,9 @@ static void fill_network(void)
         add_text("(none)\n");
     }
     add_text("\nConnections\n");
-    const size_t before = text_length;
+    const size_t before = page->length;
     add_file("/proc/tcp");
-    if (text_length == before) {
+    if (page->length == before) {
         add_text("(none)\n");
     }
     if (network_result[0] != '\0') {
@@ -1486,6 +1990,20 @@ static void open_folder(const char *path)
     memcpy(files_path, path, n + 1);
     entry_count = entry_selected = entry_top = 0;
     vfs_list(files_path, add_entry, NULL);
+    /* Folders first, each part by name (FAT lists in the disk's order). */
+    for (size_t i = 1; i < entry_count; i++) {
+        const struct entry e = entries[i];
+        size_t at = i;
+        for (; at > 0; at--) {
+            const struct entry *before = &entries[at - 1];
+            if (before->directory != e.directory ? before->directory
+                                                 : strcmp(before->name, e.name) <= 0) {
+                break;
+            }
+            entries[at] = *before;
+        }
+        entries[at] = e;
+    }
     console_write("[desktop] Files: ");
     console_write(files_path);
     console_putc('\n');
@@ -1559,43 +2077,334 @@ static void select_icon(size_t i)
     set_status(icons[i].about, "  -  Enter: open  Esc: terminal");
 }
 
+/* The status bar, for what has the keys. */
+static void show_status(void)
+{
+    confirming = NOTHING;
+    switch (shown) {
+    case LEAVE:
+    case RUN:
+        select_icon(selected);
+        break;
+    case FILES:
+        files_status();
+        break;
+    case SYSTEM:
+        set_status("System", "  -  Esc: close");
+        break;
+    case NETWORK:
+        set_status("Network", NETWORK_KEYS);
+        break;
+    case MONITOR:
+        set_status("Monitor", "  -  the last two minutes  -  Esc: close");
+        break;
+    case TASKS:
+        set_status("Tasks", "  -  Up, Down: choose  Delete: end it  Esc: close");
+        break;
+    case CALENDAR:
+        set_status("Calendar", "  -  Left, Right: month  Home: today  Esc: close");
+        break;
+    case THEMES:
+        set_status(THEME->name, "  -  Up, Down: change  Esc: close");
+        break;
+    }
+}
+
+static void unstack(enum action kind)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < stack_count; i++) {
+        if (stack[i] != kind) {
+            stack[n++] = stack[i];
+        }
+    }
+    stack_count = n;
+}
+
+/* Give the keys to `kind`: a window, brought to the top (opened, if it was
+ * not), or the icons (LEAVE). */
+static void focus(enum action kind)
+{
+    dragging = NO_DRAG;
+    shown = kind;
+    if (kind != LEAVE) {
+        if (!windows[kind].open) {
+            place_window(kind);
+        }
+        windows[kind].minimized = false;
+        unstack(kind);
+        stack[stack_count++] = kind;
+    }
+    show_status();
+}
+
+/* To the topmost window still visible, or the icons. */
+static void focus_top(void)
+{
+    for (size_t i = stack_count; i > 0; i--) {
+        if (visible(stack[i - 1])) {
+            focus(stack[i - 1]);
+            return;
+        }
+    }
+    focus(LEAVE);
+}
+
+static void close_window(enum action kind)
+{
+    windows[kind].open = false;
+    unstack(kind);
+    focus_top();
+}
+
+static void minimize(enum action kind)
+{
+    windows[kind].minimized = true;
+    focus_top();
+}
+
+static void keep_in_view(void);
+
+static void toggle_maximized(enum action kind)
+{
+    struct window *win = &windows[kind];
+    if (win->maximized) {
+        win->x = win->old_x;
+        win->y = win->old_y;
+        win->w = win->old_w;
+        win->h = win->old_h;
+    } else {
+        win->old_x = win->x;
+        win->old_y = win->y;
+        win->old_w = win->w;
+        win->old_h = win->h;
+        win->x = 0;
+        win->y = BAR_HEIGHT;
+        win->w = (int32_t)width;
+        win->h = (int32_t)height - 2 * BAR_HEIGHT;
+    }
+    win->maximized = !win->maximized;
+    keep_in_view();
+}
+
+static int32_t clamp(int32_t v, int32_t low, int32_t high)
+{
+    return v > high ? (high < low ? low : high) : (v < low ? low : v);
+}
+
+/* Move or resize the topmost window to the pointer, its title bar never
+ * out of reach. */
+static void drag(void)
+{
+    struct window *win = &windows[shown];
+    if (dragging == MOVE) {
+        win->x = clamp(pointer_x - grab_x, 120 - win->w, (int32_t)width - 60);
+        win->y = clamp(pointer_y - grab_y, BAR_HEIGHT, (int32_t)height - BAR_HEIGHT - TITLE_H);
+    } else {
+        win->w = clamp(pointer_x + grab_x - win->x, 360, (int32_t)width);
+        win->h = clamp(pointer_y + grab_y - win->y, 260, (int32_t)height - 2 * BAR_HEIGHT);
+        keep_in_view();
+    }
+}
+
+static void show_month(const char *clock)
+{
+    int day;
+    if (!parse_date(clock, &calendar_year, &calendar_month, &day)) {
+        calendar_year = 2026; /* the clock is not set: some month to start from */
+        calendar_month = 1;
+    }
+}
+
+static void log_window(const char *label)
+{
+    console_write("[desktop] ");
+    console_write(label);
+    console_putc('\n');
+}
+
+/* Open a window, or bring it up, with what it shows made anew. */
+static void open_window(enum action kind)
+{
+    focus(kind);
+    switch (kind) {
+    case FILES:
+        open_folder(files_path); /* logs the folder */
+        return;
+    case SYSTEM:
+        fill_system();
+        break;
+    case NETWORK:
+        fill_network();
+        break;
+    case CALENDAR: {
+        char clock[48] = "";
+        host->clock(clock, sizeof clock);
+        show_month(clock);
+        break;
+    }
+    case MONITOR:
+    case TASKS:
+    case THEMES:
+    case LEAVE:
+    case RUN:
+        break;
+    }
+    log_window(icon_of(kind)->label);
+}
+
 /* Open the selected icon. False to leave the desktop. */
 static bool open_icon(void)
 {
     const struct icon *icon = &icons[selected];
-    switch (icon->action) {
-    case LEAVE:
+    if (icon->action == LEAVE) {
         return false;
-    case FILES:
-        shown = FILES;
-        open_folder(files_path);
-        break;
-    case SYSTEM:
-    case NETWORK:
-        shown = icon->action;
-        if (icon->action == SYSTEM) {
-            fill_system();
-        } else {
-            fill_network();
-        }
-        console_write("[desktop] ");
-        console_write(icon->label);
-        console_putc('\n');
-        set_status(icon->label, icon->action == NETWORK ? NETWORK_KEYS : "  -  Esc: close");
-        break;
-    case RUN:
-        console_write("[desktop] running ");
-        console_write(icon->command);
-        console_putc('\n');
-        run_command(icon->command, icon->wait);
-        break;
     }
+    if (icon->action != RUN) {
+        open_window(icon->action);
+        return true;
+    }
+    console_write("[desktop] running ");
+    console_write(icon->command);
+    console_putc('\n');
+    run_command(icon->command, icon->wait);
     return true;
+}
+
+static void choose_theme(size_t i)
+{
+    theme_chosen = i;
+    draw_wallpaper();
+    show_status();
+    console_write("[desktop] theme: ");
+    console_write(THEME->name);
+    console_putc('\n');
+    const enum vfs_error error = vfs_write(THEME_PATH, THEME->name, strlen(THEME->name), false);
+    if (error != VFS_OK) {
+        set_status("The theme is not kept: ", vfs_error_name(error));
+    }
+}
+
+static void load_theme(void)
+{
+    char name[16] = "";
+    size_t size;
+    if (vfs_read(THEME_PATH, 0, name, sizeof name - 1, &size) != VFS_OK) {
+        return;
+    }
+    name[size] = '\0';
+    for (size_t i = 0; i < THEME_COUNT; i++) {
+        if (strcmp(name, themes[i].name) == 0) {
+            theme_chosen = i;
+        }
+    }
+}
+
+static void themes_key(uint8_t k)
+{
+    if (k == KEY_CODE_UP && theme_chosen > 0) {
+        choose_theme(theme_chosen - 1);
+    } else if (k == KEY_CODE_DOWN && theme_chosen + 1 < THEME_COUNT) {
+        choose_theme(theme_chosen + 1);
+    }
+}
+
+static void calendar_key(uint8_t k)
+{
+    if (k == KEY_CODE_LEFT && calendar_year > 1900) {
+        calendar_month--;
+    } else if (k == KEY_CODE_RIGHT && calendar_year < 2200) {
+        calendar_month++;
+    } else if (k == KEY_CODE_HOME) {
+        char clock[48] = "";
+        host->clock(clock, sizeof clock);
+        show_month(clock);
+    }
+    if (calendar_month < 1) {
+        calendar_month = 12;
+        calendar_year--;
+    } else if (calendar_month > 12) {
+        calendar_month = 1;
+        calendar_year++;
+    }
+}
+
+/* Ask before ending a thread or deleting a file. */
+static void ask(int what, const char *verb, const char *name)
+{
+    char line[96];
+    size_t n = append(line, sizeof line, 0, verb);
+    append(line, sizeof line, n, name);
+    set_status(line, "?  -  Y: yes  any other key: no");
+    confirming = what;
+}
+
+static void tasks_key(uint8_t k)
+{
+    size_t i = 0;
+    while (i < task_count && tasks[i].id != task_selected) {
+        i++;
+    }
+    if (task_count == 0) {
+        return;
+    }
+    if (i == task_count) { /* it ended, or none was chosen yet */
+        task_selected = tasks[0].id;
+    } else if (k == KEY_CODE_UP && i > 0) {
+        task_selected = tasks[i - 1].id;
+    } else if (k == KEY_CODE_DOWN && i + 1 < task_count) {
+        task_selected = tasks[i + 1].id;
+    } else if (k == KEY_CODE_DELETE) {
+        if (task_selected == sched_current_id()) {
+            set_status("Tasks  -  ", "the shell, which runs the desktop, cannot be ended");
+        } else {
+            ask(END_TASK, "End ", tasks[i].name);
+        }
+        return;
+    }
+    show_status();
+}
+
+/* The answer to ask(). */
+static void confirm(char key)
+{
+    const int what = confirming;
+    confirming = NOTHING;
+    if (key != 'y' && key != 'Y') {
+        show_status();
+    } else if (what == END_TASK) {
+        const bool ended = sched_kill(task_selected);
+        console_write(ended ? "[desktop] ended a task\n" : "[desktop] no such task\n");
+        set_status("Tasks  -  ", ended ? "asked to end" : "it is gone already");
+    } else if (what == DELETE_FILE && entry_count != 0) {
+        char path[PATH_MAX];
+        entry_path(&entries[entry_selected], path);
+        const size_t at = entry_selected;
+        const enum vfs_error error = vfs_remove(path, "/");
+        open_folder(files_path);
+        entry_selected = at < entry_count ? at : (entry_count != 0 ? entry_count - 1 : 0);
+        keep_in_view();
+        files_status();
+        if (error != VFS_OK) {
+            set_status("Not deleted: ", vfs_error_name(error));
+        }
+    }
+}
+
+/* Files: scroll so that the selected line shows. */
+static void keep_in_view(void)
+{
+    const size_t rows = visible_rows(FILES);
+    if (entry_selected < entry_top) {
+        entry_top = entry_selected;
+    } else if (entry_selected >= entry_top + rows) {
+        entry_top = entry_selected - rows + 1;
+    }
 }
 
 static void files_key(char key)
 {
-    const size_t rows = visible_rows();
+    const size_t rows = visible_rows(FILES);
     const uint8_t k = (uint8_t)key;
     if (k == KEY_CODE_UP && entry_selected > 0) {
         entry_selected--;
@@ -1606,6 +2415,13 @@ static void files_key(char key)
                                                              : (entry_count ? entry_count - 1 : 0);
     } else if (k == KEY_CODE_PAGE_UP) {
         entry_selected = entry_selected > rows ? entry_selected - rows : 0;
+    } else if (k == KEY_CODE_HOME) {
+        entry_selected = 0;
+    } else if (k == KEY_CODE_END) {
+        entry_selected = entry_count != 0 ? entry_count - 1 : 0;
+    } else if (k == KEY_CODE_DELETE && entry_count != 0) {
+        ask(DELETE_FILE, "Delete ", entries[entry_selected].name);
+        return;
     } else if (key == BACKSPACE || key == DELETE_KEY) {
         folder_up();
         return;
@@ -1639,11 +2455,7 @@ static void files_key(char key)
         open_folder(files_path); /* it may have changed */
         return;
     }
-    if (entry_selected < entry_top) {
-        entry_top = entry_selected;
-    } else if (entry_selected >= entry_top + rows) {
-        entry_top = entry_selected - rows + 1;
-    }
+    keep_in_view();
     files_status();
 }
 
@@ -1651,14 +2463,40 @@ static void files_key(char key)
 static bool handle_key(char key)
 {
     const uint8_t k = (uint8_t)key;
+    if (confirming != NOTHING) {
+        confirm(key);
+        return true;
+    }
+    if (key >= '0' && key <= '9') { /* 0: the icons; 1...: the taskbar's windows */
+        const enum action kind = key == '0' ? LEAVE : nth_window((size_t)(key - '1'));
+        if (key == '0' || kind != LEAVE) {
+            focus(kind);
+        }
+        return true;
+    }
     if (shown != LEAVE) {
         if (key == ESC) {
-            shown = LEAVE;
-            select_icon(selected);
+            close_window(shown);
+        } else if (key == '\t') { /* the lowest one comes up, so Tab goes round */
+            size_t i = 0;
+            while (!visible(stack[i])) {
+                i++;
+            }
+            focus(stack[i]);
+        } else if (key == 'm' || key == 'M') {
+            minimize(shown);
+        } else if (key == 'f' || key == 'F') {
+            toggle_maximized(shown);
         } else if (shown == FILES) {
             files_key(key);
         } else if (shown == NETWORK) {
             network_key(key);
+        } else if (shown == TASKS) {
+            tasks_key(k);
+        } else if (shown == CALENDAR) {
+            calendar_key(k);
+        } else if (shown == THEMES) {
+            themes_key(k);
         }
         return true;
     }
@@ -1705,6 +2543,7 @@ static bool allocate(void)
     shown_now = shown_memory != 0 ? pmm_physical_to_virtual(shown_memory) : NULL;
     width = fb->width;
     height = fb->height;
+    load_theme();
     draw_wallpaper();
     return true;
 }
@@ -1714,42 +2553,113 @@ static bool inside(int32_t x, int32_t y, int32_t w, int32_t h)
     return pointer_x >= x && pointer_x < x + w && pointer_y >= y && pointer_y < y + h;
 }
 
+/* The visible window under the pointer, LEAVE if none. */
+static enum action window_at_pointer(void)
+{
+    for (size_t i = stack_count; i > 0; i--) {
+        const struct window *win = &windows[stack[i - 1]];
+        if (!win->minimized && inside(win->x, win->y, win->w, win->h)) {
+            return stack[i - 1];
+        }
+    }
+    return LEAVE;
+}
+
+/* A click on the open windows' buttons in the top bar: brings one up, or
+ * puts the topmost away. Whether it was on one. */
+static bool click_taskbar(void)
+{
+    if (pointer_y >= BAR_HEIGHT || pointer_x < TASK_LEFT) {
+        return false;
+    }
+    const size_t i = (size_t)(pointer_x - TASK_LEFT) / TASK_W;
+    const enum action kind = nth_window(i);
+    if (kind == LEAVE || TASK_LEFT + (int32_t)(i + 1) * TASK_W > taskbar_right) {
+        return false;
+    }
+    if (kind == shown) {
+        minimize(kind);
+    } else {
+        focus(kind);
+    }
+    return true;
+}
+
+/* A click in window `kind`, just brought to the top. What was clicked, for
+ * telling a double click on one thing from clicks on two; -1: nothing. */
+static int32_t click_window(enum action kind, bool twice, int32_t last_target)
+{
+    const struct window *win = &windows[kind];
+    const int32_t top = win->y + TITLE_H + 10;
+    if (pointer_y < win->y + TITLE_H) {
+        if (pointer_x >= BUTTON_LEFT(win, 0) - 3) {
+            close_window(kind);
+        } else if (pointer_x >= BUTTON_LEFT(win, 1) - 3) {
+            toggle_maximized(kind);
+        } else if (pointer_x >= BUTTON_LEFT(win, 2) - 3) {
+            minimize(kind);
+        } else if (twice && last_target == 2000 + (int32_t)kind) {
+            toggle_maximized(kind);
+        } else {
+            if (!win->maximized) {
+                dragging = MOVE;
+                grab_x = pointer_x - win->x;
+                grab_y = pointer_y - win->y;
+            }
+            return 2000 + (int32_t)kind;
+        }
+        return -1;
+    }
+    if (!win->maximized && inside(win->x + win->w - 18, win->y + win->h - 18, 18, 18)) {
+        dragging = RESIZE;
+        grab_x = win->x + win->w - pointer_x;
+        grab_y = win->y + win->h - pointer_y;
+        return -1;
+    }
+    if (pointer_y < top) {
+        return -1;
+    }
+    const size_t row = (size_t)((pointer_y - top) / ROW_H);
+    if (kind == FILES && row < visible_rows(FILES) && entry_top + row < entry_count) {
+        const int32_t target = 3000 + (int32_t)(entry_top + row);
+        entry_selected = entry_top + row;
+        files_status();
+        if (twice && target == last_target) {
+            files_key('\n');
+            return -1;
+        }
+        return target;
+    }
+    if (kind == TASKS && row >= 1 && row < visible_rows(TASKS) && row - 1 < task_count) {
+        task_selected = tasks[row - 1].id;
+    } else if (kind == THEMES && (size_t)((pointer_y - top) / THEME_ROW) < THEME_COUNT) {
+        choose_theme((size_t)((pointer_y - top) / THEME_ROW));
+    } else if (kind == CALENDAR) { /* the left half: a month back; the right: on */
+        calendar_key(pointer_x < win->x + win->w / 2 ? KEY_CODE_LEFT : KEY_CODE_RIGHT);
+    }
+    return -1;
+}
+
 /* A left click where the pointer is; `twice` if it was the second of a
  * double click. False to leave the desktop. Clicking selects; a double
  * click on the same thing opens it. */
 static bool click(bool twice)
 {
     static int32_t last_target = -1;
-    int32_t target = -1;
-    if (shown != LEAVE) {
-        int32_t x, y, w, h;
-        window_rect(&x, &y, &w, &h);
-        if (inside(x + w - 34, y + 4, 26, 26)) { /* the close box */
-            shown = LEAVE;
-            select_icon(selected);
-            last_target = -1;
-            return true;
-        }
-        if (inside(x, y, w, h)) {
-            const int32_t top = y + 34 + 10;
-            if (shown == FILES && pointer_y >= top) {
-                const size_t row = (size_t)((pointer_y - top) / ROW_H);
-                const size_t i = entry_top + row;
-                if (row < visible_rows() && i < entry_count) {
-                    target = 1000 + (int32_t)i;
-                    entry_selected = i;
-                    files_status();
-                    if (twice && target == last_target) {
-                        target = -1;
-                        files_key('\n');
-                    }
-                }
-            }
-            last_target = target;
-            return true;
-        }
-        shown = LEAVE; /* a click outside closes the window */
-        select_icon(selected);
+    if (confirming != NOTHING) {
+        show_status(); /* a click is no yes */
+    }
+    if (click_taskbar()) {
+        last_target = -1;
+        return true;
+    }
+    const enum action kind = window_at_pointer();
+    if (kind != shown) {
+        focus(kind);
+    }
+    if (kind != LEAVE) {
+        last_target = click_window(kind, twice, last_target);
+        return true;
     }
     if (on_weather_widget(pointer_x, pointer_y)) {
         last_target = -1;
@@ -1758,7 +2668,7 @@ static bool click(bool twice)
     }
     if (on_clock_widget(pointer_x, pointer_y)) {
         last_target = -1;
-        run_command("cal", true); /* this month */
+        open_window(CALENDAR);
         return true;
     }
     for (size_t i = 0; i < ICON_COUNT; i++) {
@@ -1781,7 +2691,13 @@ bool desktop_run(const struct desktop_host *desktop_host)
         return false;
     }
     host = desktop_host;
+    for (enum action kind = LEAVE; kind < RUN; kind++) {
+        windows[kind].open = false;
+    }
+    stack_count = 0;
     shown = LEAVE;
+    dragging = NO_DRAG;
+    confirming = NOTHING;
     shown_valid = false; /* the console is on the screen */
     select_icon(selected);
     console_write("[desktop] ");
@@ -1792,6 +2708,7 @@ bool desktop_run(const struct desktop_host *desktop_host)
     have_mouse = mouse_init();
     if (have_mouse) {
         console_write("[desktop] mouse: click selects, double-click opens\n");
+        mouse_take_wheel(); /* anything from before */
         if (pointer_x == 0 && pointer_y == 0) {
             pointer_x = (int32_t)width / 2;
             pointer_y = (int32_t)height / 2;
@@ -1804,8 +2721,15 @@ bool desktop_run(const struct desktop_host *desktop_host)
     fb_console_set_hidden(true);
     char clock[48] = "", now[48];
     uint64_t next_refresh = pit_ticks() + REFRESH_TICKS;
+    const uint64_t second = 1000000000ull / pit_tick_length_ns();
+    uint64_t next_sample = 0;
     battery_read(&battery);
     for (bool changed = true;;) {
+        if (pit_ticks() >= next_sample) {
+            next_sample = pit_ticks() + second;
+            sample();
+            changed = changed || visible(MONITOR) || visible(TASKS);
+        }
         if (changed) {
             host->clock(clock, sizeof clock);
             redraw();
@@ -1838,6 +2762,18 @@ bool desktop_run(const struct desktop_host *desktop_host)
             }
             if (m.dx != 0 || m.dy != 0) {
                 move_pointer(m.dx, m.dy);
+                if (dragging != NO_DRAG) {
+                    drag();
+                    changed = true;
+                }
+            }
+            const int32_t notches = mouse_take_wheel();
+            if (notches != 0 && shown == FILES && entry_count != 0) {
+                entry_selected = (size_t)clamp((int32_t)entry_selected + 3 * notches, 0,
+                                               (int32_t)entry_count - 1);
+                keep_in_view();
+                files_status();
+                changed = true;
             }
             if (m.left_clicks != 0) {
                 /* Both presses of a double click may come at once. */
@@ -1845,9 +2781,11 @@ bool desktop_run(const struct desktop_host *desktop_host)
                     break;
                 }
                 changed = true;
-                continue;
             }
-            if (m.dx != 0 || m.dy != 0) {
+            if (!(m.buttons & MOUSE_LEFT)) {
+                dragging = NO_DRAG;
+            }
+            if (changed || m.dx != 0 || m.dy != 0) {
                 continue;
             }
         }
@@ -1861,12 +2799,12 @@ bool desktop_run(const struct desktop_host *desktop_host)
         { /* the clock, now and then */
             host->clock(now, sizeof now);
             changed = strcmp(now, clock) != 0;
-            if (shown == NETWORK) { /* live: answer the network, and count it */
+            if (visible(NETWORK)) { /* live: answer the network, and count it */
                 net_poll();
-                const size_t length = text_length;
-                const uint64_t sum = text_checksum();
+                const size_t length = network_page.length;
+                const uint64_t sum = network_checksum();
                 fill_network();
-                changed = changed || length != text_length || sum != text_checksum();
+                changed = changed || length != network_page.length || sum != network_checksum();
             }
             const struct battery_state before = battery;
             battery_read(&battery);
