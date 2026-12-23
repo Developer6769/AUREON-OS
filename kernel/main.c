@@ -28,6 +28,7 @@
 #include "drivers/pci/pci.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/storage/ahci.h"
+#include "drivers/storage/nvme.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
@@ -867,6 +868,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     init_serial_input();
     init_pci();
     ahci_init();
+    nvme_init();
     nic_init();
     net_init();
     net_dhcp();

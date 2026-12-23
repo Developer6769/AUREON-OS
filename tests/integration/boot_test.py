@@ -227,8 +227,7 @@ FALLBACK_CMDLINE = "ioapic=off lapictimer=off"
 SMP_CPUS = int(os.environ.get("AUREON_SMP_CPUS", "4"))
 SMP_PINNED = min(SMP_CPUS, 4)  # the SMP self-test pins one thread on each of the first four
 # One busy program per CPU, at most 8: the line editor takes 120
-# characters, and 16 programs would also fill the 16-slot thread table
-# (shell and network threads included). Past four CPUs their marks go to
+# characters. Past four CPUs their marks go to
 # the console, after the expected lines.
 SMP_BUSY_COUNT = min(SMP_CPUS, 8)
 # The first background job's thread id in the normal case: the boot
@@ -237,7 +236,7 @@ SMP_BUSY_COUNT = min(SMP_CPUS, 8)
 FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
-SESSION_CASES = ("install", "installed", "fallback", "smp")
+SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -522,7 +521,7 @@ COMMANDS = [
     ("find", "[dir] [-name pattern]", "files under a directory"),
     ("run", "file [args ...]", "run a file's lines as commands"),
     ("calc", "expression", "integer arithmetic, as in C"),
-    ("disk", "", "the SATA disk, if there is one"),
+    ("disk", "", "the disks, SATA and NVMe"),
     ("mount", "", "mount the disk's FAT volume at /disk"),
     ("checkfs", "[-f]", "check the disk's filesystem (-f: fix)"),
     ("umount", "", "unmount the disk from /disk"),
@@ -936,7 +935,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("disk") + ("ret",), [
         lit(f"{PROMPT}disk"),
         lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB'),
-        r"[0-9]+ interrupts"]),
+        r"[0-9]+ interrupts, 0 failed commands"]),
     # The disk: format it, then the same commands work on it.
     (keys_for("format") + ("ret",), [
         lit(f"{PROMPT}format"),
@@ -949,7 +948,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("disk") + ("ret",), [
         lit(f"{PROMPT}disk"),
         lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB'),
-        r"[1-9][0-9]* interrupts"]),
+        r"[1-9][0-9]* interrupts, 0 failed commands"]),
     (keys_for("cp readme.txt /disk") + ("ret",), [lit(f"{PROMPT}cp readme.txt /disk")]),
     (keys_for('mkdir "/disk/My Projects"') + ("ret",), [
         lit(f'{PROMPT}mkdir "/disk/My Projects"')]),
@@ -1760,6 +1759,8 @@ SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # spawn that runs hello.
     (keys_for(f'sh -c "{SMP_SPAWNS}; wait"') + ("ret",), [
         lit(f'{PROMPT}sh -c "{SMP_SPAWNS}; wait"'), *[r"^\[[0-9]+\]$" for _ in range(3)]]),
+    (keys_for("fault many") + ("ret",), [
+        lit(f"{PROMPT}fault many"), lit("fault: 40 programs at once, 40 ended as they should")]),
     (keys_for("memtest") + ("ret",), [
         lit(f"{PROMPT}memtest"),
         lit("memtest: 20 rounds of 8 MiB zeroed, kept and freed; no page lost; 16 regions")]),
@@ -1781,10 +1782,54 @@ FALLBACK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 ]
 
 
+# A disk that fails one read, one write and one flush (disk_errors.conf):
+# the driver restarts the port and tries each again, and nothing is lost.
+DISKERROR_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("format disk") + ("ret",), [
+        lit(f"{PROMPT}format disk"),
+        lit("formatting the disk as FAT32..."),
+        r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free']),
+    (keys_for("cp readme.txt /disk/copy.txt") + ("ret",), [
+        lit(f"{PROMPT}cp readme.txt /disk/copy.txt")]),
+    (keys_for("mount") + ("ret",), [
+        lit(f"{PROMPT}mount"),
+        r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free']),
+    (keys_for("cat /disk/copy.txt") + ("ret",), [
+        lit(f"{PROMPT}cat /disk/copy.txt"),
+        lit("Welcome to AUREON OS."),
+        lit("This filesystem lives in memory: what you write is gone after a reboot."),
+        lit("Try: ls, cd, mkdir, edit, cat, rm. Type 'help' for every command.")]),
+    (keys_for("disk") + ("ret",), [
+        lit(f"{PROMPT}disk"),
+        lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB'),
+        r"[1-9][0-9]* interrupts, 3 failed commands"]),
+    SHUTDOWN_STEP,
+]
+
+
+# An NVMe disk: the installation written to it, read back after mounting it
+# afresh, and checked.
+NVME_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    *INSTALL_SESSION[:-1],
+    (keys_for("mount") + ("ret",), [
+        lit(f"{PROMPT}mount"),
+        r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, [56][0-9] MiB free']),
+    (keys_for("cp /bin/worm /disk/worm") + ("ret",), [lit(f"{PROMPT}cp /bin/worm /disk/worm")]),
+    (keys_for("/disk/worm") + ("ret", "q"), [
+        lit(f"{PROMPT}/disk/worm"), lit("worm: quit, score 0")]),
+    (keys_for("checkfs") + ("ret",), [
+        lit(f"{PROMPT}checkfs"), lit("checking /disk..."), lit("no problems found")]),
+    (keys_for("disk") + ("ret",), [
+        lit(f"{PROMPT}disk"),
+        lit('nvme0: "QEMU NVMe Ctrl", 131072 sectors of 512 bytes, 64 MiB')]),
+    SHUTDOWN_STEP,
+]
+
+
 def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
     return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
             "installed": INSTALLED_SESSION, "fallback": FALLBACK_SESSION,
-            "smp": SMP_SESSION}.get(case, SHELL_SESSION)
+            "smp": SMP_SESSION, "diskerror": DISKERROR_SESSION, "nvme": NVME_SESSION}.get(case, SHELL_SESSION)
 
 
 def cpus_for(case: str) -> int:
@@ -1864,11 +1909,12 @@ def expected_lines(case: str) -> list[str]:
         lit("[kbd] PS/2 keyboard on IRQ 1: scanning enabled, scancode set 1, US layout"),
         # QEMU's q35 machine: the chipset's host bridge, ISA (LPC) bridge,
         # SATA and SMBus controllers, the standard VGA and the e1000e NIC.
-        lit("[pci] 6 functions found"),
+        lit(f"[pci] {7 if case == 'nvme' else 6} functions found"),
         lit("[pci]   00:00.0 8086:29c0 host bridge"),
         lit("[pci]   00:01.0 1234:1111 VGA controller"),
         lit("[pci]   00:02.0 1af4:1000 Ethernet controller" if case == "virtio"
             else "[pci]   00:02.0 8086:10d3 Ethernet controller"),
+        *([lit("[pci]   00:03.0 1b36:0010 NVMe controller")] if case == "nvme" else []),
         lit("[pci]   00:1f.0 8086:2918 ISA bridge"),
         lit("[pci]   00:1f.2 8086:2922 SATA controller"),
         lit("[pci]   00:1f.3 8086:2930 SMBus controller"),
@@ -1899,10 +1945,9 @@ def expected_lines(case: str) -> list[str]:
             r"\[lapic\] timer drives the clock and the scheduler: [1-9][0-9]* counts a tick; "
             r"PIT IRQ masked",
             lit("[battery] \\_SB_.BAT0"),
-            # Frames are handled as they arrive: on the e1000e's MSI; the
-            # virtio-net card (MSI-X only) is polled.
-            lit("[net] receiver: polling every 10 ms (no MSI)" if case == "virtio" else
-                "[net] receiver: interrupts (MSI, vector 0x31)"),
+            # Frames are handled as they arrive: on the e1000e's MSI, or
+            # the virtio-net card's MSI-X.
+            lit("[net] receiver: interrupts (MSI, vector 0x31)"),
             lit("[ahci] commands complete by interrupt (MSI, vector 0x32)"),
             lit("[boot] early initialization complete"),
             lit("[shell] AUREON OS shell; type 'help' for commands"),
@@ -1915,6 +1960,11 @@ def expected_lines(case: str) -> list[str]:
         if case == "installed":
             # Booted from the disk: its filesystem is there from the start.
             lines.append(r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free')
+        if case == "nvme":
+            lines += [lit("[ahci] no SATA disk attached"),
+                      lit('[block] nvme0: "QEMU NVMe Ctrl", 64 MiB'),
+                      lit("[fs] /disk: no FAT filesystem on the disk "
+                          "(type 'format disk' to make one)")]
         if case == "fallback":
             lines += [lit("[irq] ioapic=off: interrupts stay on the PICs"),
                       r"\[lapic\] timer: [1-9][0-9]* kHz \(bus clock / 16\), measured over "
@@ -1997,9 +2047,10 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "-drive", f"if=pflash,format=raw,file={args.ovmf_vars}",
         # The installed system boots from its disk alone.
         *(["-cdrom", str(args.iso)] if args.case != "installed" else []),
-        # A SATA disk on the AHCI controller's first port, if given.
+        # The disk, if given: SATA on the AHCI controller's first port, or NVMe.
         *(["-drive", f"if=none,format=raw,id=disk0,file={args.disk}",
-            "-device", "ide-hd,drive=disk0,bus=ide.0"] if args.disk else []),
+            "-device", "nvme,drive=disk0,serial=aureon,addr=03.0" if args.case == "nvme" else
+            "ide-hd,drive=disk0,bus=ide.0"] if args.disk else []),
         # The network card q35 has by default, with a port forwarded in.
         "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{HTTPD_HOST_PORT}-:8080,"
                    f"hostfwd=udp:127.0.0.1:{UDP_LISTEN_HOST_PORT}-:7777",

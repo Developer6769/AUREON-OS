@@ -31,6 +31,7 @@ struct undo {
 };
 static struct undo *undo_log;
 static size_t undo_count, undo_capacity;
+static size_t flushed_count; /* writes in the log the disk was told to keep */
 
 static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
 {
@@ -66,6 +67,40 @@ static bool disk_write(void *context, uint64_t lba, uint32_t count, const void *
     return true;
 }
 
+static bool disk_flush(void *context)
+{
+    (void)context;
+    if (writes_left == 0) {
+        return false; /* the power is gone */
+    }
+    flushed_count = undo_count;
+    return true;
+}
+
+/* The power went while the disk still held writes in its own cache: of
+ * each sector written since the last flush, only its first few writes (at
+ * random, perhaps none) reached the medium, whatever the order between
+ * sectors. The log stays whole, for undo_writes(). */
+static void lose_disk_cache(void)
+{
+    static uint64_t kept[4096];
+    size_t kept_count = 0;
+    for (size_t i = undo_count; i > flushed_count; i--) {
+        const struct undo *u = &undo_log[i - 1];
+        bool keep = false;
+        for (size_t k = 0; k < kept_count; k++) {
+            keep |= kept[k] == u->lba;
+        }
+        if (!keep && (rand() & 1) != 0 && kept_count < sizeof kept / sizeof kept[0]) {
+            kept[kept_count++] = u->lba;
+            keep = true;
+        }
+        if (!keep) {
+            memcpy(disk + u->lba * FAT_SECTOR_SIZE, u->data, FAT_SECTOR_SIZE);
+        }
+    }
+}
+
 /* Put back every sector written since the log was last emptied. */
 static void undo_writes(void)
 {
@@ -74,11 +109,12 @@ static void undo_writes(void)
         memcpy(disk + undo_log[undo_count].lba * FAT_SECTOR_SIZE, undo_log[undo_count].data,
                FAT_SECTOR_SIZE);
     }
+    flushed_count = 0;
 }
 
 static struct fat_device device(void)
 {
-    return (struct fat_device){NULL, disk_read, disk_write, disk_sectors};
+    return (struct fat_device){NULL, disk_read, disk_write, disk_sectors, disk_flush};
 }
 
 /* Collects a listing as "name/" or "name:size" lines. */
@@ -855,6 +891,7 @@ static void test_crash_safety(const char *what, int type)
     CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
     crash_setup(&fs);
     undo_count = 0; /* the starting image: kept */
+    flushed_count = 0;
     int failures = 0, trials = 0;
     for (enum crash_op op = OP_APPEND; op <= OP_GROW_DIRECTORY; op++) {
         /* Once in full, to count its writes. */
@@ -888,6 +925,22 @@ static void test_crash_safety(const char *what, int type)
                 }
             }
             undo_writes();
+            for (int loss = 0; loss < 8; loss++) {
+                CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+                writes_left = (long)n + 1; /* the last one only in the disk's cache */
+                (void)run_op(&fs, op);
+                writes_left = -1;
+                lose_disk_cache();
+                CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+                trials++;
+                if (!sound_after(&fs, op) && failures++ < 5) {
+                    fprintf(stderr,
+                            "%s: %s cut after %zu of %zu writes, disk cache lost: volume "
+                            "unsound\n",
+                            what, crash_op_names[op], n + 1, writes);
+                }
+                undo_writes();
+            }
         }
     }
     CHECK_EQ(failures, 0);

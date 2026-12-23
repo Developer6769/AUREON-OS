@@ -97,11 +97,18 @@ static enum fat_result write_back(struct fat_fs *fs, struct fat_cached_sector *s
             return FAT_IO_ERROR;
         }
         s->dirty = false;
+        fs->unflushed = true;
     }
     return FAT_OK;
 }
 
-/* Write every changed sector, in order of address. */
+static bool flush_device(const struct fat_device *device)
+{
+    return device->flush == NULL || device->flush(device->context);
+}
+
+/* Write every changed sector, in order of address, and have the disk put
+ * them on its medium: what is written next must not overtake them there. */
 static enum fat_result flush(struct fat_fs *fs)
 {
     for (;;) {
@@ -113,6 +120,10 @@ static enum fat_result flush(struct fat_fs *fs)
             }
         }
         if (lowest == NULL) {
+            if (fs->unflushed && !flush_device(&fs->device)) {
+                return FAT_IO_ERROR;
+            }
+            fs->unflushed = false;
             return FAT_OK;
         }
         const enum fat_result r = write_back(fs, lowest);
@@ -1201,7 +1212,7 @@ enum fat_result fat_format(const struct fat_device *device, const char *label)
             return FAT_IO_ERROR;
         }
     }
-    return FAT_OK;
+    return flush_device(device) ? FAT_OK : FAT_IO_ERROR;
 }
 
 enum fat_result fat_mount(struct fat_fs *fs, const struct fat_device *device)

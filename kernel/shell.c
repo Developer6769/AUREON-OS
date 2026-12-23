@@ -2,6 +2,7 @@
  * kernel/shell.c - A minimal interactive shell. See shell.h.
  */
 #include "kernel/shell.h"
+#include "kernel/block.h"
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/cpuid.h"
@@ -3212,9 +3213,24 @@ static void command_disk(size_t argc, char **argv)
 {
     (void)argc;
     (void)argv;
-    struct ahci_disk_info info;
-    if (!ahci_disk(&info)) {
+    if (block_count() == 0) {
         console_write("no disk\n");
+        return;
+    }
+    struct ahci_disk_info info;
+    const bool ahci = ahci_disk(&info);
+    for (size_t i = ahci ? 1 : 0; i < block_count(); i++) {
+        const struct block_device *d = block_at(i);
+        console_write(d->name);
+        console_write(": \"");
+        console_write(d->model);
+        console_write("\", ");
+        write_dec(d->sectors);
+        console_write(" sectors of 512 bytes, ");
+        write_dec(d->sectors / 2048);
+        console_write(" MiB\n");
+    }
+    if (!ahci) {
         return;
     }
     console_putc('"');
@@ -3227,7 +3243,9 @@ static void command_disk(size_t argc, char **argv)
     write_dec(info.sectors * AHCI_SECTOR_SIZE / 1024 / 1024);
     console_write(" MiB\n");
     write_dec(ahci_interrupt_count());
-    console_write(" interrupts\n");
+    console_write(" interrupts, ");
+    write_dec(ahci_error_count());
+    console_write(" failed commands\n");
 }
 
 static const struct command commands[] = {
@@ -3292,7 +3310,7 @@ static const struct command commands[] = {
     {"run", "file [args ...]", "run a file's lines as commands", SHELL_ARGS_MAX, command_run,
      false},
     {"calc", "expression", "integer arithmetic, as in C", SHELL_ARGS_MAX, command_calc, false},
-    {"disk", "", "the SATA disk, if there is one", 0, command_disk, false},
+    {"disk", "", "the disks, SATA and NVMe", 0, command_disk, false},
     {"mount", "", "mount the disk's FAT volume at /disk", 0, command_mount, false},
     {"checkfs", "[-f]", "check the disk's filesystem (-f: fix)", 1, command_checkfs, false},
     {"umount", "", "unmount the disk from /disk", 0, command_umount, false},

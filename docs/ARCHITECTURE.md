@@ -28,7 +28,7 @@ see [ROADMAP.md](ROADMAP.md).
  │                           context_switch.asm, isr_stubs.asm                         │
  │                                                                                     │
  │  Drivers    serial (uart16550), framebuffer + font + text grid, i8042 keyboard and  │
- │             mouse, PIT, RTC, PCI, AHCI (SATA), e1000/e1000e, virtio-net             │
+ │             mouse, PIT, RTC, PCI, AHCI (SATA), NVMe, e1000/e1000e, virtio-net       │
  └───────────────────────────────────── int 0x80 ──────────────────────────────────────┘
  ┌──────────────────────────────── ring 3: programs ───────────────────────────────────┐
  │  user/*.c: static ELF64, built into the kernel image, installed at boot:            │
@@ -61,7 +61,7 @@ tested in QEMU only, never on real hardware.
 | Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; the LAPIC timer as the tick; MSI for the e1000e and AHCI; no MSI-X |
 | ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
-| Scheduler and threads | `kernel/sched.c` | Implemented on every CPU ([SMP_DESIGN.md](SMP_DESIGN.md), [SMP_MILESTONE_2.md](SMP_MILESTONE_2.md)): 16 threads in one table (identity and lifecycle, under its own lock), a run queue per CPU with its own lock, work stealing by CPUs with nothing to run, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, wait queues (`kernel/waitq.c`: no lost wake-ups; thread end, `wait`, pipes, keyboard and serial input), mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs, statistics in `/proc/sched`. No priorities |
+| Scheduler and threads | `kernel/sched.c` | Implemented on every CPU ([SMP_DESIGN.md](SMP_DESIGN.md), [SMP_MILESTONE_2.md](SMP_MILESTONE_2.md)): 64 threads in one table (identity and lifecycle, under its own lock), a run queue per CPU with its own lock, work stealing by CPUs with nothing to run, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, wait queues (`kernel/waitq.c`: no lost wake-ups; thread end, `wait`, pipes, keyboard and serial input), mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs, statistics in `/proc/sched`. No priorities |
 | Wait queues | `kernel/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), and AHCI completion. Not yet: the desktop's input loop, the network thread |
 | SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Experimental (four CPUs in QEMU, `make test-smp`): APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
@@ -71,9 +71,9 @@ tested in QEMU only, never on real hardware.
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; no permissions (FAT has none) |
 | ext2 | `lib/ext2.c` | Partial: read-only (files, directories, holes, indirect blocks); mounted at `/disk` when the disk holds no FAT; no writes, links or ext3/4 features |
 | Block devices | `kernel/block.c` | Implemented ([BLOCK_LAYER.md](BLOCK_LAYER.md), step 1): drivers register a named device (sector count, read and write); every request is range-checked there; the VFS mounts the first device at `/disk`. No request queue yet; one disk mounted |
-| Block storage | `drivers/storage/ahci.c` | Partial: one AHCI port, completed by MSI (polled without it), a one-page bounce buffer; no request queue |
+| Block storage | `drivers/storage/ahci.c`, `nvme.c` | Partial: one AHCI port, completed by MSI (polled without it), restarted after a failed command, which is tried once more; one NVMe namespace, polled; a one-page bounce buffer and one command at a time each; the file system flushes the disk's own cache; no request queue |
 | PCI | `drivers/pci/` | Partial: bus scan by port I/O; no driver registration or matching |
-| Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`; frames handled by the `net` thread, on the e1000e's MSI, the others polled every 10 ms (no MSI-X) |
+| Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`; frames handled by the `net` thread, on the e1000e's MSI or virtio-net's MSI-X; the older 82540EM is polled every 10 ms |
 | Network stack | `kernel/net.c`, `kernel/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |
 | Console and shell | `kernel/console.c`, `kernel/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |
 | User-space shell and init | `user/sh.c`, `user/init.c`, `user/*.c` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |

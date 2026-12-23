@@ -34,7 +34,8 @@ static bool open_image(const char *tool, const char *path, FILE **file, struct f
     }
     const long size = ftell(*file);
     *device = (struct fat_device){*file, image_read, image_write,
-                                  size > 0 ? (uint64_t)size / FAT_SECTOR_SIZE : 0};
+                                  size > 0 ? (uint64_t)size / FAT_SECTOR_SIZE : 0,
+                                  NULL}; /* closed when done: nothing to order */
     return true;
 }
 

@@ -101,6 +101,7 @@ KERNEL_SRCS := \
 	drivers/net/virtio_net.c \
 	drivers/net/nic.c \
 	drivers/storage/ahci.c \
+	drivers/storage/nvme.c \
 	drivers/timer/pit.c \
 	drivers/video/fb_console.c \
 	drivers/video/font.c \
@@ -195,6 +196,7 @@ UNIT_TEST_LINK_test_dhcp := lib/dhcp.c
 UNIT_TEST_LINK_test_dns := lib/dns.c
 UNIT_TEST_LINK_test_http := lib/http.c
 UNIT_TEST_LINK_test_tcp_congestion := lib/tcp_congestion.c
+UNIT_TEST_LINK_test_tcp := lib/net.c lib/tcp_congestion.c
 UNIT_TEST_LINK_test_crc32 := lib/crc32.c
 UNIT_TEST_LINK_test_expr := lib/expr.c
 UNIT_TEST_LINK_test_sha256 := lib/sha256.c
@@ -310,7 +312,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -445,6 +447,19 @@ test-virtio: $(ISO_IMAGE)
 	rm -f $(TEST_DISK)
 	truncate -s 64M $(TEST_DISK)
 	$(BOOT_TEST) --case virtio --iso $(ISO_IMAGE) --disk $(TEST_DISK)
+
+# A disk that fails a read, a write and a flush, once each.
+test-diskerror: $(ISO_IMAGE)
+	rm -f $(TEST_DISK).err
+	truncate -s 64M $(TEST_DISK).err
+	$(BOOT_TEST) --case diskerror --iso $(ISO_IMAGE) \
+		--disk blkdebug:tests/integration/disk_errors.conf:$(TEST_DISK).err
+
+# The disk on an NVMe controller in place of the AHCI one.
+test-nvme: $(ISO_IMAGE)
+	rm -f $(TEST_DISK).nvme
+	truncate -s 64M $(TEST_DISK).nvme
+	$(BOOT_TEST) --case nvme --iso $(ISO_IMAGE) --disk $(TEST_DISK).nvme
 
 # Install on a blank disk from the ISO, then boot that disk alone.
 test-install: $(ISO_IMAGE)

@@ -34,6 +34,9 @@ struct fat_device {
     bool (*read)(void *context, uint64_t lba, uint32_t count, void *buffer);
     bool (*write)(void *context, uint64_t lba, uint32_t count, const void *buffer);
     uint64_t sectors;
+    /* Every write so far onto the medium, past the disk's own cache, before
+     * any later one. NULL: the device keeps none. */
+    bool (*flush)(void *context);
 };
 
 enum fat_result {
@@ -79,6 +82,7 @@ struct fat_fs {
         uint32_t last_used;
         uint8_t data[FAT_SECTOR_SIZE];
     } cached[FAT_CACHE_SECTORS];
+    bool unflushed; /* written to the device since its last flush */
     uint32_t cache_clock;
     struct fat_cached_sector *current;
     uint8_t *cache; /* current->data */

@@ -34,6 +34,8 @@
 #define HBA_IS  0x08
 #define HBA_PI  0x0c
 
+#define CAP_64BIT (1u << 31)
+
 #define GHC_AHCI_ENABLE      (1u << 31)
 #define GHC_INTERRUPT_ENABLE (1u << 1)
 
@@ -48,6 +50,7 @@
 #define PORT_TFD  0x20
 #define PORT_SIG  0x24
 #define PORT_SSTS 0x28
+#define PORT_SCTL 0x2c
 #define PORT_SERR 0x30
 #define PORT_CI   0x38
 
@@ -76,7 +79,8 @@
 
 #define SECTORS_PER_BOUNCE     (PAGING_PAGE_SIZE_BYTES / AHCI_SECTOR_SIZE)
 #define PAGING_PAGE_SIZE_BYTES 4096u
-#define TIMEOUT_TICKS          300 /* 3 s at 100 Hz */
+#define TIMEOUT_TICKS          300  /* 3 s at 100 Hz */
+#define FLUSH_TIMEOUT_TICKS    3000 /* 30 s: a full cache takes a hard disk that long */
 
 struct command_header {
     uint16_t flags; /* FIS length in dwords (bits 0-4), W (bit 6) */
@@ -111,6 +115,8 @@ static bool use_interrupts;
 static volatile uint32_t waiter = NO_WAITER; /* the thread a command is waiting in */
 static volatile uint32_t seen_status;        /* port IS bits the handler cleared */
 static volatile uint64_t interrupts;
+static uint64_t errors; /* commands that failed, second tries included */
+static bool port_lost;  /* the port did not restart: its memory may be in use */
 /* A thread is using the port. A mutex: waiters sleep, and sched_kill()
  * never ends its holder halfway through a command. */
 static struct mutex port_mutex = MUTEX_INIT("ahci port");
@@ -139,15 +145,53 @@ static bool wait_for(uint32_t offset, uint32_t mask, uint32_t value)
 
 static bool stop_port(void)
 {
-    write_reg(port, PORT_CMD, read_reg(port, PORT_CMD) & ~(CMD_ST | CMD_FRE));
-    return wait_for(PORT_CMD, CMD_CR | CMD_FR, 0);
+    /* The command list first: FRE may only go off once it has stopped. */
+    write_reg(port, PORT_CMD, read_reg(port, PORT_CMD) & ~CMD_ST);
+    if (!wait_for(PORT_CMD, CMD_CR, 0)) {
+        return false;
+    }
+    write_reg(port, PORT_CMD, read_reg(port, PORT_CMD) & ~CMD_FRE);
+    return wait_for(PORT_CMD, CMD_FR, 0);
+}
+
+static void run_port(void)
+{
+    write_reg(port, PORT_SERR, 0xffffffffu);
+    write_reg(port, PORT_IS, 0xffffffffu);
+    write_reg(port, PORT_CMD, read_reg(port, PORT_CMD) | CMD_FRE);
+    write_reg(port, PORT_CMD, read_reg(port, PORT_CMD) | CMD_ST);
+}
+
+/*
+ * After a failed command the port takes no other until it is restarted, and
+ * one that timed out may still be moving data through the bounce page.
+ * Stopping the port ends both (AHCI 1.3.1, 6.2.2); a disk still busy then
+ * has its link reset. False if it does not come back: the disk is lost.
+ */
+static bool recover_port(void)
+{
+    const bool stopped = stop_port();
+    if (!stopped || (read_reg(port, PORT_TFD) & (TFD_BUSY | TFD_DRQ)) != 0) {
+        const uint32_t control = read_reg(port, PORT_SCTL) & ~0xfu;
+        write_reg(port, PORT_SCTL, control | 1); /* COMRESET, for 1 ms at least */
+        const uint64_t until = pit_ticks() + 2;
+        while (pit_ticks() < until) {
+            cpu_pause();
+        }
+        write_reg(port, PORT_SCTL, control);
+        if (!wait_for(PORT_SSTS, 0xf, 3) || !wait_for(PORT_CMD, CMD_CR, 0)) {
+            return false;
+        }
+    }
+    run_port();
+    return wait_for(PORT_TFD, TFD_BUSY | TFD_DRQ, 0);
 }
 
 /*
  * Run one command from slot 0: `command` on `count` sectors at `lba`,
  * moving `bytes` through the bounce page (none if 0).
  */
-static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t bytes, bool write)
+static bool try_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t bytes, bool write)
 {
     if (!wait_for(PORT_TFD, TFD_BUSY | TFD_DRQ, 0)) {
         return false;
@@ -191,7 +235,8 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t 
         sched_wait_prepare(); /* the completion interrupt may come before the sleep */
     }
     write_reg(port, PORT_CI, 1);
-    const uint64_t deadline = pit_ticks() + TIMEOUT_TICKS;
+    const uint64_t deadline =
+        pit_ticks() + (command == ATA_FLUSH_CACHE_EXT ? FLUSH_TIMEOUT_TICKS : TIMEOUT_TICKS);
     bool ok = true;
     for (;;) {
         if (((read_reg(port, PORT_IS) | seen_status) & IS_TASK_FILE_ERROR) != 0) {
@@ -217,6 +262,23 @@ static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t 
     return ok && (read_reg(port, PORT_TFD) & TFD_ERR) == 0;
 }
 
+/* The same, with the port restarted after a failure and the command tried
+ * once more (reading, writing or flushing twice does no harm). */
+static bool run_command(uint8_t command, uint64_t lba, uint32_t count, uint32_t bytes, bool write)
+{
+    for (int attempt = 0; attempt < 2 && !port_lost; attempt++) {
+        if (try_command(command, lba, count, bytes, write)) {
+            return true;
+        }
+        errors++;
+        if (!recover_port()) {
+            port_lost = true;
+            console_write("[ahci] the disk stopped answering; no more requests go to it\n");
+        }
+    }
+    return false;
+}
+
 static void write_hex32(const char *label, uint32_t value)
 {
     char hex[FORMAT_HEX_U64_BUFFER_SIZE];
@@ -240,11 +302,9 @@ static bool start_port(unsigned int index)
     write_reg(port, PORT_CLBU, (uint32_t)(memory_phys >> 32));
     write_reg(port, PORT_FB, (uint32_t)(memory_phys + 0x400));
     write_reg(port, PORT_FBU, (uint32_t)((memory_phys + 0x400) >> 32));
-    write_reg(port, PORT_SERR, 0xffffffffu);
-    write_reg(port, PORT_IS, 0xffffffffu);
     write_reg(port, PORT_IE, 0);
-    write_reg(port, PORT_CMD, read_reg(port, PORT_CMD) | CMD_FRE);
-    write_reg(port, PORT_CMD, read_reg(port, PORT_CMD) | CMD_ST);
+    port_lost = false;
+    run_port();
 
     if (!run_command(ATA_IDENTIFY, 0, 0, AHCI_SECTOR_SIZE, false)) {
         return false;
@@ -283,6 +343,18 @@ static bool block_write_ahci(void *context, uint64_t lba, uint32_t count, const 
     return transfer(lba, count, (uint8_t *)(uintptr_t)buffer, true);
 }
 
+static void lock(void);
+static void unlock(void);
+
+static bool block_flush_ahci(void *context)
+{
+    (void)context;
+    lock();
+    const bool ok = run_command(ATA_FLUSH_CACHE_EXT, 0, 0, 0, false);
+    unlock();
+    return ok;
+}
+
 /* The disk, for the VFS: block device ahci0. */
 static void register_disk(void)
 {
@@ -290,7 +362,8 @@ static void register_disk(void)
                                   .sector_size = AHCI_SECTOR_SIZE,
                                   .sectors = disk.sectors,
                                   .read = block_read_ahci,
-                                  .write = block_write_ahci};
+                                  .write = block_write_ahci,
+                                  .flush = block_flush_ahci};
     for (size_t i = 0; i < BLOCK_MODEL_MAX && disk.model[i] != '\0'; i++) {
         device.model[i] = disk.model[i];
     }
@@ -324,6 +397,14 @@ bool ahci_init(void)
     bounce_phys = pmm_alloc_page();
     if (memory_phys == PMM_NO_PAGE || bounce_phys == PMM_NO_PAGE) {
         console_write("[ahci] out of memory\n");
+        return false;
+    }
+    if ((read_reg(hba, HBA_CAP) & CAP_64BIT) == 0 && ((memory_phys | bounce_phys) >> 32) != 0) {
+        /* shortcut: the page allocator cannot be asked for low memory; give
+         * it a limit once such a controller turns up. */
+        console_write("[ahci] the controller cannot reach memory above 4 GiB\n");
+        pmm_free_page(memory_phys);
+        pmm_free_page(bounce_phys);
         return false;
     }
     memory = pmm_physical_to_virtual(memory_phys);
@@ -439,6 +520,11 @@ void ahci_use_interrupts(void)
     write_reg(hba, HBA_GHC, read_reg(hba, HBA_GHC) | GHC_INTERRUPT_ENABLE);
     use_interrupts = true;
     console_write("[ahci] commands complete by interrupt (MSI, vector 0x32)\n");
+}
+
+uint64_t ahci_error_count(void)
+{
+    return errors;
 }
 
 uint64_t ahci_interrupt_count(void)

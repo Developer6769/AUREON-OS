@@ -20,9 +20,9 @@ small and change no driver's behaviour; the rest builds on them.
 ```
  VFS (FAT, ext2)                      kernel/vfs.c
    │ block_read / block_write          range checks, one place
- block devices                         kernel/block.c: "ahci0", later "vblk0", "nvme0"
+ block devices                         kernel/block.c: "ahci0", "nvme0", later "vblk0"
    │ read / write (context)
- drivers                               drivers/storage/ahci.c, later virtio_blk.c, nvme.c
+ drivers                               drivers/storage/ahci.c, nvme.c, later virtio_blk.c
    ▲ probe(function)
  PCI driver registry                   one table: class or vendor:device → driver
    ▲
@@ -55,7 +55,14 @@ small and change no driver's behaviour; the rest builds on them.
 4. **Request queues:** a queue per device, requests completed by interrupt
    and waited for with wait queues (kernel/waitq.c), so callers need not
    hold the driver's lock for the whole transfer.
-5. **NVMe**, once 2 to 4 exist.
+5. **NVMe (done, ahead of 2 to 4):** `drivers/storage/nvme.c` registers
+   `nvme0`: namespace 1, one pair of I/O queues, one command at a time,
+   polled. The VFS mounts the first registered disk, so with a SATA disk
+   too, that one is `/disk`.
+
+`block_flush()` puts every finished write on the medium, past the disk's
+own cache. FAT calls it at each point of its write order (docs/SECURITY.md,
+"Losing power while writing").
 
 ## 4. Risks
 
