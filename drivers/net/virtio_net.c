@@ -30,6 +30,12 @@
 #define REG_STATUS          0x12
 #define REG_MAC             0x14 /* the device's configuration, without MSI-X */
 #define REG_NET_STATUS      0x1a
+/* With MSI-X on, two registers stand at 0x14 and the device's configuration
+ * moves up by their 4 bytes. */
+#define REG_CONFIG_VECTOR 0x14
+#define REG_QUEUE_VECTOR  0x16
+#define MSIX_CONFIG_MOVE  4
+#define NO_VECTOR         0xffff
 
 #define STATUS_ACKNOWLEDGE 1
 #define STATUS_DRIVER      2
@@ -72,6 +78,8 @@ struct queue {
 static uint16_t io;
 static bool running;
 static bool have_status;
+static const struct pci_function *device;
+static uint16_t config_move; /* MSIX_CONFIG_MOVE once MSI-X is on */
 static uint8_t mac_address[6];
 static struct queue queues[2];
 static unsigned int tx_next, tx_in_flight;
@@ -167,6 +175,7 @@ bool virtio_net_init(void)
         console_write("[net] virtio-net: BAR0 is not an I/O BAR\n");
         return false;
     }
+    device = card;
     io = (uint16_t)(bar & ~3u);
     pci_write32(card, PCI_REG_COMMAND,
                 (pci_read32(card, PCI_REG_COMMAND) & 0xffffu) | PCI_COMMAND_IO |
@@ -234,7 +243,27 @@ bool virtio_net_link_up(void)
     if (!running) {
         return false;
     }
-    return !have_status || (inw((uint16_t)(io + REG_NET_STATUS)) & 1) != 0;
+    return !have_status || (inw((uint16_t)(io + REG_NET_STATUS + config_move)) & 1) != 0;
+}
+
+/* Queue `index`'s events by MSI-X entry `entry`, or none for NO_VECTOR. */
+static bool set_queue_vector(uint16_t index, uint16_t entry)
+{
+    outw((uint16_t)(io + REG_QUEUE_SELECT), index);
+    outw((uint16_t)(io + REG_QUEUE_VECTOR), entry);
+    return inw((uint16_t)(io + REG_QUEUE_VECTOR)) == entry;
+}
+
+bool virtio_net_enable_interrupts(uint8_t apic_id, uint8_t vector)
+{
+    if (!running || !pci_enable_msix(device, apic_id, vector)) {
+        return false;
+    }
+    config_move = MSIX_CONFIG_MOVE;
+    outw((uint16_t)(io + REG_CONFIG_VECTOR), NO_VECTOR);
+    /* Sent buffers are taken back at the next send: no interrupt for them. */
+    set_queue_vector(TX, NO_VECTOR);
+    return set_queue_vector(RX, 0);
 }
 
 bool virtio_net_send(const void *frame, size_t size)

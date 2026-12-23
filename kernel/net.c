@@ -18,6 +18,7 @@
 #include "lib/dns.h"
 #include "lib/format.h"
 #include "lib/net.h"
+#include "mm/kheap.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -707,24 +708,17 @@ bool net_dhcp(void)
 
 /* ---- DNS ------------------------------------------------------------------- */
 
-enum net_lookup net_lookup(const char *name, net_ip server, uint16_t port, net_ip *ip)
+/* One lookup, with `message` (DNS_MESSAGE_MAX bytes) for the query and the
+ * answer. */
+static enum net_lookup lookup(uint8_t *message, const char *name, net_ip server, uint16_t port,
+                              net_ip *ip)
 {
-    if (net_parse_ip(name, ip)) {
-        return NET_LOOKUP_FOUND;
-    }
-    if (!present) {
-        return NET_LOOKUP_NO_ANSWER;
-    }
-    if (server == 0) {
-        server = config.dns;
-    }
-    static uint8_t message[DNS_MESSAGE_MAX];
     for (int attempt = 0; attempt < 2; attempt++) {
         /* Id and port each at random, and apart: a forged answer has to
          * guess both (32 bits, not the 16 of one number). */
         const uint16_t id = (uint16_t)random_u32();
         const uint16_t local_port = (uint16_t)(49152 + random_below(16384));
-        const size_t n = dns_build_query(message, sizeof message, id, name);
+        const size_t n = dns_build_query(message, DNS_MESSAGE_MAX, id, name);
         if (n == 0) {
             return NET_LOOKUP_BAD_NAME;
         }
@@ -735,7 +729,7 @@ enum net_lookup net_lookup(const char *name, net_ip server, uint16_t port, net_i
         while (now_ms() < until) {
             net_ip from;
             uint16_t from_port;
-            const long got = net_udp_receive(local_port, message, sizeof message, until - now_ms(),
+            const long got = net_udp_receive(local_port, message, DNS_MESSAGE_MAX, until - now_ms(),
                                              &from, &from_port);
             if (got <= 0 || from != server || from_port != port) {
                 continue;
@@ -755,6 +749,26 @@ enum net_lookup net_lookup(const char *name, net_ip server, uint16_t port, net_i
         }
     }
     return NET_LOOKUP_NO_ANSWER;
+}
+
+enum net_lookup net_lookup(const char *name, net_ip server, uint16_t port, net_ip *ip)
+{
+    if (net_parse_ip(name, ip)) {
+        return NET_LOOKUP_FOUND;
+    }
+    if (!present) {
+        return NET_LOOKUP_NO_ANSWER;
+    }
+    /* Its own buffer for each caller: programs on several CPUs look names
+     * up at once, and the stack's lock is let go between send and receive. */
+    uint8_t *message = kmalloc(DNS_MESSAGE_MAX);
+    if (message == NULL) {
+        return NET_LOOKUP_NO_ANSWER;
+    }
+    const enum net_lookup result =
+        lookup(message, name, server != 0 ? server : config.dns, port, ip);
+    kfree(message);
+    return result;
 }
 
 const char *net_lookup_error(enum net_lookup result)

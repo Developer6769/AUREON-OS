@@ -18,6 +18,10 @@ bool virtio_net_init(void);
 bool virtio_net_present(uint8_t mac[6]);
 bool virtio_net_link_up(void);
 
+/* Received frames raise `vector` on local APIC `apic_id`, by MSI-X. False
+ * without it: the card has to be polled. */
+bool virtio_net_enable_interrupts(uint8_t apic_id, uint8_t vector);
+
 /* Send one Ethernet frame (without its CRC). */
 bool virtio_net_send(const void *frame, size_t size);
 
