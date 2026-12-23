@@ -293,7 +293,8 @@ items A6, A7, A8, A11 and A12 above.
   the file system's lock, so a write by another CPU between them was
   lost. A file in memory is now written in place in one turn
   (`ramfs_write_at()`, room doubled as for appends; `test_ramfs`). On
-  the disk the old way stays (FAT has no write at an offset).
+  the disk the file is still read and written again, but in one turn, so no
+  write is lost (FAT has no write at an offset).
 - **Network waits:** a thread waiting for a reply (ARP, ping, DNS, UDP,
   TCP) halted its CPU with `sti; hlt` when no other thread was ready at
   that moment, so a thread made ready just after waited for an
