@@ -1253,7 +1253,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}sleep 1000 &"), r"\[[0-9]+\] sleep started in the background"]),
     (keys_for("desktop") + ("ret",), [
         lit(f"{PROMPT}desktop"),
-        lit("[desktop] 16 icons: arrows move, Enter opens, Esc goes back to the shell"),
+        lit("[desktop] 17 icons: arrows move, Enter opens, Esc goes back to the shell"),
         lit("[desktop] mouse: click selects, double-click opens")]),
     ((DesktopCheck("Terminal - back to the AUREON shell  -  Enter: open  Esc: terminal"),
       "down", "ret"), [lit("[desktop] Files: /")]),
@@ -1298,6 +1298,14 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
       "tab", "ret"), [lit("[desktop] Themes")]),
     (("down",), [lit("[desktop] theme: Sunset")]),
     (("up",), [lit("[desktop] theme: Aurora")]),
+    (("esc", "tab", "ret"), [lit("[desktop] Calculator")]),
+    # Digits are its own; an operator goes on from the result; an error keeps
+    # what was typed.
+    (keys_for("(2+3)*4") + ("ret",), [lit("[desktop] (2+3)*4 = 20")]),
+    (keys_for("-50") + ("ret",), [lit("[desktop] 20-50 = -30")]),
+    (keys_for("7/0") + ("ret",), [lit("[desktop] division by zero")]),
+    ((DesktopCheck("Calculator  -  Enter: work it out  C: clear  Esc: close"), "backspace", "2",
+      "ret"), [lit("[desktop] 7/2 = 3")]),
     (("esc", "tab", "ret"), [lit("[desktop] running neofetch")]),
     (("ret",), [lit("(press any key to go back to the desktop)")]),
     # Back from the console: the whole desktop is drawn again, not only

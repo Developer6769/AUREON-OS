@@ -72,7 +72,7 @@ firmware and Limine into its own C kernel, which:
 - draws a graphical desktop (`desktop`) with pixel-art icons and windows
   that overlap, move, resize, minimize and maximize: Files (browse, open,
   delete), System, Network, Monitor (two minutes of processor, memory and
-  network graphs), Tasks (each thread's CPU use, and ending one), Calendar
+  network graphs), Tasks (each thread's CPU use, and ending one), Calculator (whole numbers), Calendar
   and Themes (five, kept in `theme.txt` in the home directory); a clock
   widget and a weather widget (from wttr.in over plain HTTP, for the place
   the network address is in: on opening, every 30 minutes, and on W or a

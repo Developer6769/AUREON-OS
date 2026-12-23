@@ -33,6 +33,7 @@
 #include "kernel/waitq.h"
 #include "lib/calendar.h"
 #include "lib/dns.h"
+#include "lib/expr.h"
 #include "lib/format.h"
 #include "lib/http.h"
 #include "lib/key_codes.h"
@@ -168,6 +169,24 @@ static const char *const ICON_CALENDAR[16] = {
     ".wkwkwkwkwkwwww.",
     ".wwwwwwwwwwwwww.",
     ".gggggggggggggg.",
+    "................",
+};
+static const char *const ICON_CALCULATOR[16] = {
+    "................",
+    "..dddddddddddd..",
+    "..dggggggggggd..",
+    "..dgggggggkggd..",
+    "..dggggggggggd..",
+    "..dddddddddddd..",
+    "..dwwdwwdwwrrd..",
+    "..dwwdwwdwwrrd..",
+    "..dddddddddddd..",
+    "..dwwdwwdwwrrd..",
+    "..dwwdwwdwwrrd..",
+    "..dddddddddddd..",
+    "..dwwdwwdwwrrd..",
+    "..dwwdwwdwwrrd..",
+    "..dddddddddddd..",
     "................",
 };
 static const char *const ICON_STARFALL[16] = {
@@ -406,7 +425,7 @@ static uint32_t art_color(char c)
 }
 
 /* What an icon opens. LEAVE to RUN are the windows; LEAVE is none of them. */
-enum action { LEAVE, FILES, SYSTEM, NETWORK, MONITOR, TASKS, CALENDAR, THEMES, RUN };
+enum action { LEAVE, FILES, SYSTEM, NETWORK, MONITOR, TASKS, CALENDAR, THEMES, CALCULATOR, RUN };
 
 struct icon {
     const char *label;
@@ -434,6 +453,7 @@ static const struct icon icons[] = {
     {"Monitor", ICON_MONITOR, "Monitor - processor, memory and network, live", MONITOR, NULL,
      false},
     {"Themes", ICON_THEMES, "Themes - the wallpaper and its colors", THEMES, NULL, false},
+    {"Calculator", ICON_CALCULATOR, "Calculator - whole numbers, 64 bits", CALCULATOR, NULL, false},
     {"About", ICON_ABOUT, "About - this system at a glance", RUN, "neofetch", true},
     {"Restart", ICON_RESTART, "Restart - restart the computer", RUN, "reboot", false},
     {"Shut down", ICON_POWER, "Shut down - turn the computer off", RUN, "shutdown", false},
@@ -813,6 +833,9 @@ static void place_window(enum action kind)
     if (kind == CALENDAR || kind == THEMES) {
         w = w > 440 ? 440 : w;
         h = h > 340 ? 340 : h;
+    } else if (kind == CALCULATOR) {
+        w = w > 340 ? 340 : w;
+        h = h > 400 ? 400 : h;
     } else if (kind == MONITOR || kind == TASKS) {
         w = w > 600 ? 600 : w;
         h = h > 460 ? 460 : h;
@@ -1616,6 +1639,49 @@ static void draw_themes(void)
     }
 }
 
+/* The calculator: what is typed, above it what was last worked out, and
+ * buttons for the mouse. Any expression of lib/expr.h can be typed. */
+static char calc_text[40], calc_last[80];
+static bool calc_done; /* calc_text is a result: a digit starts anew */
+#define CALC_COLUMNS 4
+#define CALC_ROWS    5
+#define CALC_DISPLAY 64
+static const char calc_buttons[] = "789/456*123-0()+C<%=";
+
+/* Button `i`'s place in the window. */
+static void calc_button_position(size_t i, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+    const struct window *win = &windows[CALCULATOR];
+    *w = (win->w - 28) / CALC_COLUMNS;
+    *h = (win->h - TITLE_H - 20 - CALC_DISPLAY) / CALC_ROWS;
+    *x = win->x + 14 + (int32_t)(i % CALC_COLUMNS) * *w;
+    *y = win->y + TITLE_H + 10 + CALC_DISPLAY + (int32_t)(i / CALC_COLUMNS) * *h;
+}
+
+static void draw_calculator(void)
+{
+    int32_t x, y, w;
+    draw_window_frame(CALCULATOR, "Calculator", &x, &y, &w);
+    round_rect(x, y, w, CALC_DISPLAY - 8, 6, 0x0c0f1a, 255);
+    const size_t fits = (size_t)(w - 16) / CELL_W;
+    const size_t length = strlen(calc_text);
+    draw_text(x + 8, y + 6, calc_last, 0x8088a8, fits);
+    draw_text(x + 8, y + 30, length > fits ? calc_text + (length - fits) : calc_text, 0xf2f4f8,
+              fits);
+    for (size_t i = 0; i < sizeof calc_buttons - 1; i++) {
+        int32_t at_x, at_y, button_w, button_h;
+        calc_button_position(i, &at_x, &at_y, &button_w, &button_h);
+        const char c = calc_buttons[i];
+        round_rect(at_x + 2, at_y + 2, button_w - 4, button_h - 4, 6,
+                   c == '='               ? THEME->accent
+                   : c >= '0' && c <= '9' ? 0x3a4670
+                                          : 0x262d4a,
+                   255);
+        draw_char(at_x + (button_w - CELL_W) / 2, at_y + (button_h - CELL_H) / 2, c,
+                  c == '=' ? 0x10131c : 0xf2f4f8);
+    }
+}
+
 static void redraw(void)
 {
     memcpy(back, wallpaper, (size_t)width * height * sizeof *back);
@@ -1648,6 +1714,9 @@ static void redraw(void)
             break;
         case THEMES:
             draw_themes();
+            break;
+        case CALCULATOR:
+            draw_calculator();
             break;
         case LEAVE:
         case RUN:
@@ -2107,6 +2176,9 @@ static void show_status(void)
     case THEMES:
         set_status(THEME->name, "  -  Up, Down: change  Esc: close");
         break;
+    case CALCULATOR:
+        set_status("Calculator", "  -  Enter: work it out  C: clear  Esc: close");
+        break;
     }
 }
 
@@ -2246,6 +2318,7 @@ static void open_window(enum action kind)
     case MONITOR:
     case TASKS:
     case THEMES:
+    case CALCULATOR:
     case LEAVE:
     case RUN:
         break;
@@ -2315,6 +2388,50 @@ static void themes_key(uint8_t k)
         choose_theme(theme_chosen - 1);
     } else if (k == KEY_CODE_DOWN && theme_chosen + 1 < THEME_COUNT) {
         choose_theme(theme_chosen + 1);
+    }
+}
+
+static void calc_evaluate(void)
+{
+    if (calc_text[0] == '\0') {
+        return;
+    }
+    const struct expr_result r = expr_evaluate(calc_text);
+    size_t n = append(calc_last, sizeof calc_last, 0, calc_text);
+    if (r.error != EXPR_OK) {
+        append(calc_last, sizeof calc_last, 0, expr_error_name(r.error));
+        log_window(calc_last);
+        return; /* what was typed stays, to be put right */
+    }
+    n = append(calc_last, sizeof calc_last, n, " = ");
+    const bool negative = r.value < 0;
+    const size_t at = append(calc_text, sizeof calc_text, 0, negative ? "-" : "");
+    append_number(calc_text, sizeof calc_text, at,
+                  negative ? 0 - (uint64_t)r.value : (uint64_t)r.value);
+    append(calc_last, sizeof calc_last, n, calc_text);
+    log_window(calc_last);
+    calc_done = true;
+}
+
+static void calc_key(char key)
+{
+    size_t n = strlen(calc_text);
+    if (key == '\n' || key == '\r' || key == '=') {
+        calc_evaluate();
+    } else if (key == 'C') {
+        calc_text[0] = calc_last[0] = '\0';
+    } else if (key == '\b' || key == 0x7f) {
+        calc_text[n - (n > 0)] = '\0';
+        calc_done = false;
+    } else if (key > ' ' && key < 0x7f) {
+        if (calc_done && key >= '0' && key <= '9') {
+            n = 0;
+        }
+        calc_done = false;
+        if (n + 1 < sizeof calc_text) {
+            calc_text[n] = key;
+            calc_text[n + 1] = '\0';
+        }
     }
 }
 
@@ -2476,6 +2593,10 @@ static bool handle_key(char key)
         confirm(key);
         return true;
     }
+    if (shown == CALCULATOR && key != ESC && key != '\t') {
+        calc_key(key); /* digits too: they are not the taskbar's here */
+        return true;
+    }
     if (key >= '0' && key <= '9') { /* 0: the icons; 1...: the taskbar's windows */
         const enum action kind = key == '0' ? LEAVE : nth_window((size_t)(key - '1'));
         if (key == '0' || kind != LEAVE) {
@@ -2562,6 +2683,18 @@ static bool inside(int32_t x, int32_t y, int32_t w, int32_t h)
     return pointer_x >= x && pointer_x < x + w && pointer_y >= y && pointer_y < y + h;
 }
 
+/* The button under the pointer: '<' takes back the last character. */
+static void calc_click(void)
+{
+    for (size_t i = 0; i < sizeof calc_buttons - 1; i++) {
+        int32_t x, y, w, h;
+        calc_button_position(i, &x, &y, &w, &h);
+        if (inside(x, y, w, h)) {
+            calc_key(calc_buttons[i] == '<' ? '\b' : calc_buttons[i]);
+        }
+    }
+}
+
 /* The visible window under the pointer, LEAVE if none. */
 static enum action window_at_pointer(void)
 {
@@ -2643,6 +2776,8 @@ static int32_t click_window(enum action kind, bool twice, int32_t last_target)
         task_selected = tasks[row - 1].id;
     } else if (kind == THEMES && (size_t)((pointer_y - top) / THEME_ROW) < THEME_COUNT) {
         choose_theme((size_t)((pointer_y - top) / THEME_ROW));
+    } else if (kind == CALCULATOR) {
+        calc_click();
     } else if (kind == CALENDAR) { /* the left half: a month back; the right: on */
         calendar_key(pointer_x < win->x + win->w / 2 ? KEY_CODE_LEFT : KEY_CODE_RIGHT);
     }
