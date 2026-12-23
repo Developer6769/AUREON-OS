@@ -60,6 +60,8 @@
 /* Give up rights (PROCESS_DENY_*, process.h) for good: restrict(own,
  * children) for the program itself, and for every program it starts. */
 #define SYS_RESTRICT 39
+#define SYS_CHMOD    40 /* chmod(path, mode): the permission bits (kernel/vfs.h) */
+#define SYS_GETUSER  41 /* getuser(name): the user id; its name into 16 bytes, unless 0 */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
@@ -72,7 +74,7 @@
 #define SYSCALL_ERROR_NO_MEMORY   (-9)  /* mmap: all 16 regions in use */
 #define SYSCALL_ERROR_NETWORK     (-10) /* no network, no such host, timed out, port in use */
 #define SYSCALL_ERROR_REFUSED     (-11) /* connect: refused; read/write: reset by the peer */
-#define SYSCALL_ERROR_DENIED      (-12) /* a right given up with restrict */
+#define SYSCALL_ERROR_DENIED      (-12) /* a right given up, or the file permissions */
 #define SYSCALL_ERROR_FILE        (-100)
 
 /* Handle the system call in `frame`, called from interrupt_dispatch(). */

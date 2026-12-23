@@ -3,6 +3,8 @@
  */
 #include "lib/sha256.h"
 
+#include "lib/string.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -123,4 +125,50 @@ void sha256_hex(const void *data, size_t size, char out[SHA256_HEX_SIZE])
         out[2 * i + 1] = digits[digest[i] & 15];
     }
     out[64] = '\0';
+}
+
+void sha256_pbkdf2(const char *password, const void *salt, size_t salt_size, uint32_t iterations,
+                   uint8_t out[SHA256_DIGEST_SIZE])
+{
+    uint8_t key[64] = {0};
+    const size_t length = strlen(password);
+    if (length <= sizeof key) {
+        memcpy(key, password, length);
+    } else {
+        struct sha256 s;
+        sha256_init(&s);
+        sha256_update(&s, password, length);
+        sha256_final(&s, key);
+    }
+    /* HMAC's two hashes with the key already in them. */
+    struct sha256 inner, outer;
+    for (size_t i = 0; i < sizeof key; i++) {
+        key[i] ^= 0x36;
+    }
+    sha256_init(&inner);
+    sha256_update(&inner, key, sizeof key);
+    for (size_t i = 0; i < sizeof key; i++) {
+        key[i] ^= 0x36 ^ 0x5c;
+    }
+    sha256_init(&outer);
+    sha256_update(&outer, key, sizeof key);
+
+    static const uint8_t block_number[4] = {0, 0, 0, 1};
+    uint8_t u[SHA256_DIGEST_SIZE];
+    for (uint32_t n = 0; n < iterations; n++) {
+        struct sha256 s = inner;
+        if (n == 0) {
+            sha256_update(&s, salt, salt_size);
+            sha256_update(&s, block_number, sizeof block_number);
+        } else {
+            sha256_update(&s, u, sizeof u);
+        }
+        sha256_final(&s, u);
+        s = outer;
+        sha256_update(&s, u, sizeof u);
+        sha256_final(&s, u);
+        for (size_t i = 0; i < sizeof u; i++) {
+            out[i] = n == 0 ? u[i] : out[i] ^ u[i];
+        }
+    }
 }

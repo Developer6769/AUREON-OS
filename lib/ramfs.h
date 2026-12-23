@@ -48,6 +48,8 @@ struct ramfs_node {
     struct ramfs_node *next_sibling;
     uint8_t *data; /* files: size bytes, NULL when empty */
     size_t size;
+    uint32_t uid;    /* the owner; 0, and 0755 or 0644, unless the caller */
+    uint16_t mode;   /* sets others: kept here, checked by kernel/vfs.c */
     size_t capacity; /* bytes allocated at data: appends grow it by doubling */
 };
 

@@ -236,7 +236,8 @@ SMP_BUSY_COUNT = min(SMP_CPUS, 8)
 FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
-SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme")
+SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "users",
+                 "users-again", "users-refused")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -478,7 +479,16 @@ COMMANDS = [
     ("date", "", "the local date and time"),
     ("cal", "[month [year]]", "a month's calendar"),
     ("history", "", "the lines typed so far"),
-    ("ls", "[path]", "list a directory"),
+    ("ls", "[-l] [path]", "list a directory (-l: owners, permissions)"),
+    ("chmod", "bits file ...", "who may use files: 600, 644, 755..."),
+    ("chown", "user file ...", "give files to a user"),
+    ("whoami", "", "the user logged in"),
+    ("users", "", "the user accounts"),
+    ("passwd", "[user]", "set a password"),
+    ("adduser", "name", "make a user account"),
+    ("deluser", "name", "remove a user account"),
+    ("login", "[user]", "become another user"),
+    ("logout", "", "leave, for the next user"),
     ("cd", "[path]", "change directory (to / without one)"),
     ("pwd", "", "print the current directory"),
     ("mkdir", "dir ...", "make directories"),
@@ -1845,10 +1855,126 @@ NVME_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 ]
 
 
+# User accounts: root makes alice and becomes her; she is kept from root's
+# files, by the shell's commands, by programs and on the disk under any
+# spelling, and from root's commands. Her program and alias end with her
+# session. Then, from the same disk, the machine asks who is there.
+ALICE = f"alice@{PROMPT}"
+ROOT_PASSWORD, ALICE_PASSWORD = "r00t pw", "wonder"
+
+
+def type_line(text: str) -> tuple[str, ...]:
+    return keys_for(text) + ("ret",)
+
+
+def refused(prompt: str, line: str, answer: str) -> tuple[tuple[str, ...], list[str]]:
+    return (type_line(line), [lit(prompt + line), lit(answer)])
+
+
+USERS_SETUP: list[tuple[tuple[str, ...], list[str]]] = [
+    (type_line("format disk"), [
+        lit(f"{PROMPT}format disk"),
+        r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free']),
+    refused(PROMPT, "logout", "logout: there are no accounts; give root a password first: passwd"),
+    refused(PROMPT, "adduser alice", "adduser: give root a password first: passwd"),
+    (type_line("passwd") + type_line(ROOT_PASSWORD) + type_line("other"), [
+        lit("passwd: not the same twice; nothing changed")]),
+    (type_line("passwd") + type_line(ROOT_PASSWORD) * 2, [lit("passwd: new password for root")]),
+    (type_line("adduser alice") + type_line(ALICE_PASSWORD) * 2, [lit("adduser: added alice")]),
+    (type_line("adduser bob") + type_line("b") * 2, [lit("adduser: added bob")]),
+    (type_line("write /tmp/mine secret"), [lit(f"{PROMPT}write /tmp/mine secret")]),
+    (type_line("chmod 600 /tmp/mine"), [lit(f"{PROMPT}chmod 600 /tmp/mine")]),
+    (type_line("ls -l /tmp"), [
+        lit(f"{PROMPT}ls -l /tmp"), r"-rw-------  root +7  mine"]),
+    (type_line("ls -l /disk"), [
+        lit(f"{PROMPT}ls -l /disk"), r"drwx------  root +0  etc/"]),
+]
+USERS_REFUSED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    *USERS_SETUP,
+    (type_line("login alice"), [lit(f"{PROMPT}login alice")]),
+    refused(ALICE, "cat /tmp/mine", "cat: /tmp/mine: not allowed"),
+    refused(ALICE, "append /tmp/mine x", "append: /tmp/mine: not allowed"),
+    refused(ALICE, "rm /tmp/mine", "rm: /tmp/mine: not allowed"),
+    refused(ALICE, "chmod 666 /tmp/mine", "chmod: /tmp/mine: not allowed"),
+    refused(ALICE, "chown alice /tmp/mine", "chown: only root may do that"),
+    refused(ALICE, "write /readme.txt x", "write: /readme.txt: not allowed"),
+    refused(ALICE, "rm /bin/sh", "rm: /bin/sh: not allowed"),
+    refused(ALICE, "mkdir /home/bob", "mkdir: /home/bob: not allowed"),
+    refused(ALICE, "cat /disk/etc/accounts", "cat: /disk/etc/accounts: not allowed"),
+    refused(ALICE, "cat /disk/ETC/Accounts", "cat: /disk/ETC/Accounts: not allowed"),
+    refused(ALICE, "write /disk/x y", "write: /disk/x: not allowed"),
+    refused(ALICE, "mkdir /disk/home/bob", "mkdir: /disk/home/bob: not allowed"),
+    refused(ALICE, "chmod 755 .", "chmod: .: permissions are fixed here"),
+    refused(ALICE, "format disk", "format: only root may do that"),
+    refused(ALICE, "umount", "umount: only root may do that"),
+    refused(ALICE, "adduser eve", "adduser: only root may do that"),
+    refused(ALICE, "passwd root", "passwd: only root may change the password of root"),
+    refused(ALICE, "kill 27", "kill: no thread 27 to end (not the shell)"),
+    # Programs are held to the same, through the system calls.
+    refused(ALICE, 'sh -c "whoami"', "alice"),
+    refused(ALICE, 'sh -c "cat /tmp/mine"', "cat: /tmp/mine: not allowed"),
+    refused(ALICE, 'sh -c "rm /tmp/mine"', "rm: /tmp/mine: not allowed"),
+    refused(ALICE, 'sh -c "cp /bin/sh /bin/ls"', "cp: /bin/ls: not allowed"),
+    refused(ALICE, 'sh -c "chmod 666 /tmp/mine"', "chmod: /tmp/mine: not allowed"),
+    refused(ALICE, 'sh -c "ls /disk/etc"', "ls: /disk/etc: not allowed"),
+    (type_line("shutdown"), [lit(f"{ALICE}shutdown"), *SHUTDOWN_STEP[1][1:]]),
+]
+USERS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    *USERS_SETUP,
+    (type_line("login alice"), [lit(f"{PROMPT}login alice")]),
+    (type_line("whoami"), [lit(f"{ALICE}whoami"), lit("alice")]),
+    (type_line("pwd"), [lit(f"{ALICE}pwd"), lit("/disk/home/alice")]),
+    # What is hers works: files at home and in /tmp, pipes, notes.
+    (type_line("note remember"), [lit(f"{ALICE}note remember"), lit("remember")]),
+    (type_line("write /tmp/hers a b"), [lit(f"{ALICE}write /tmp/hers a b")]),
+    (type_line("cat /tmp/hers | wc"), [
+        lit(f"{ALICE}cat /tmp/hers | wc"), r" +1 +2 +4 /run/alice/\.pipe0"]),
+    (type_line("ls -l /tmp/hers"), [
+        lit(f"{ALICE}ls -l /tmp/hers"), r"-rw-r--r--  alice +4  hers"]),
+    (type_line("alias whoarethey echo stolen"), [lit(f"{ALICE}alias whoarethey echo stolen")]),
+    # A kernel job, and a program whose parent is gone.
+    (type_line("primes 999999999 &"), [r"\[[0-9]+\] primes started in the background"]),
+    (type_line('sh -c "spin 1000 > /dev/null &"'), [r"^\[[0-9]+\]$"]),
+    (type_line("ps | grep spin"), [r" *[0-9]+ .*spin"]),
+    (type_line("ps | grep primes"), [r" *[0-9]+ .*primes"]),
+    # Her script's last line runs as her, not as whoever logs in next.
+    (type_line("write s login"), [lit(f"{ALICE}write s login")]),
+    (type_line("append s write /readme.txt x"), [lit(f"{ALICE}append s write /readme.txt x")]),
+    (type_line("run s"), [lit(f"{ALICE}run s"), lit("write: /readme.txt: not allowed")]),
+    (type_line("root") + type_line("wrong"), [lit("login: wrong name or password")]),
+    (type_line("nobody") + type_line(ROOT_PASSWORD), [lit("login: wrong name or password")]),
+    (type_line("root") + type_line(ROOT_PASSWORD) + type_line("whoami"), [
+        lit(f"{PROMPT}whoami"), lit("root")]),
+    refused(PROMPT, "whoarethey", "unknown command: whoarethey (type 'help' for a list)"),
+    (type_line("ps > /tmp/ps"), [lit(f"{PROMPT}ps > /tmp/ps")]),
+    refused(PROMPT, "grep primes /tmp/ps", "grep: no matching lines"),
+    refused(PROMPT, "grep spin /tmp/ps", "grep: no matching lines"),
+    (type_line("cat /disk/home/alice/notes.txt"), [
+        lit(f"{PROMPT}cat /disk/home/alice/notes.txt"), lit("remember")]),
+    (type_line("deluser bob"), [r"deluser: removed; .*: bob"]),
+    SHUTDOWN_STEP,
+]
+USERS_AGAIN_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (type_line("bob") + type_line("b"), [lit("login: wrong name or password")]),
+    (type_line("alice") + type_line(ALICE_PASSWORD) + type_line("cat notes.txt"), [
+        lit(f"{ALICE}cat notes.txt"), lit("remember")]),
+    (type_line("passwd") + type_line("no"), [lit("passwd: wrong password")]),
+    (type_line("passwd") + type_line(ALICE_PASSWORD) + type_line("new") * 2, [
+        lit("passwd: new password for alice")]),
+    (type_line("logout") + type_line("alice") + type_line(ALICE_PASSWORD), [
+        lit("login: wrong name or password")]),
+    (type_line("alice") + type_line("new") + type_line("whoami"), [
+        lit(f"{ALICE}whoami"), lit("alice")]),
+    (type_line("shutdown"), [lit(f"{ALICE}shutdown"), *SHUTDOWN_STEP[1][1:]]),
+]
+
+
 def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
     return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
             "installed": INSTALLED_SESSION, "fallback": FALLBACK_SESSION,
-            "smp": SMP_SESSION, "diskerror": DISKERROR_SESSION, "nvme": NVME_SESSION}.get(case, SHELL_SESSION)
+            "smp": SMP_SESSION, "diskerror": DISKERROR_SESSION, "nvme": NVME_SESSION,
+            "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
+            "users-again": USERS_AGAIN_SESSION}.get(case, SHELL_SESSION)
 
 
 def cpus_for(case: str) -> int:

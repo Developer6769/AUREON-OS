@@ -15,6 +15,9 @@ Test categories that do not exist yet are listed as planned.
 | QEMU boot test on a virtio-net card | `make test-virtio` | Yes | Implemented |
 | QEMU boot on an NVMe disk: format, install, mount again, run a program from it, `checkfs` | `make test-nvme` | Yes | Implemented |
 | Rights a program is without (`sandbox`): reading works; removing, copying, spawning and connecting are refused; a nested sandbox cannot give a right back; `-w` leaves the one | `make test` | Yes | Implemented |
+| User accounts: passwords, login, homes, permissions, pipes; a user's threads, aliases and script end with the session; the accounts and the login after a reboot | `make test-users` | Yes | Implemented |
+| What a user may not do, by commands and by programs, on the disk under another spelling | `make test-users-refused` | Yes | Implemented |
+| The accounts file: written and read back, cut short, ids that would make a user root, 100,000 random damages | `make unit-test` | Yes | Implemented |
 | QEMU boot on a disk that fails one read, one write and one flush: the AHCI port is restarted, each command tried again, the file intact | `make test-diskerror` | Yes | Implemented |
 | QEMU install test: install on a blank disk, then boot that disk alone | `make test-install` | Yes | Implemented |
 | QEMU boot on the fallbacks (`ioapic=off lapictimer=off`): type, `sleep 1`, `uptime`, power off | `make test-fallback` | Yes | Implemented |

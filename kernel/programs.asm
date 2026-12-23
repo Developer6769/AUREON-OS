@@ -25,6 +25,8 @@ PROGRAM spin
 PROGRAM churn
 PROGRAM spawn
 PROGRAM sandbox
+PROGRAM chmod
+PROGRAM whoami
 PROGRAM copy
 PROGRAM env
 PROGRAM memtest

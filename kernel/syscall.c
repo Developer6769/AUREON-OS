@@ -16,6 +16,7 @@
 #include "kernel/sched.h"
 #include "kernel/tcp.h"
 #include "kernel/usercopy.h"
+#include "kernel/users.h"
 #include "kernel/vfs.h"
 #include "kernel/waitq.h"
 #include "lib/dns.h"
@@ -111,7 +112,7 @@ static bool user_path(uint64_t address, char out[PATH_MAX_LENGTH + 1])
 
 static int64_t file_error(enum vfs_error error)
 {
-    return SYSCALL_ERROR_FILE - (int64_t)error;
+    return error == VFS_DENIED ? SYSCALL_ERROR_DENIED : SYSCALL_ERROR_FILE - (int64_t)error;
 }
 
 /* Bytes read_file passes through the kernel at a time. */
@@ -407,6 +408,10 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
     }
     struct vfs_stat st;
     enum vfs_error error = vfs_stat(path, &st);
+    if (error == VFS_OK) {
+        error =
+            vfs_access(path, mode == OPEN_READ || mode == OPEN_DIRECTORY ? VFS_READ : VFS_WRITE);
+    }
     if (mode == OPEN_DIRECTORY) {
         if (error != VFS_OK || !st.directory) {
             return file_error(error != VFS_OK ? error : VFS_NOT_DIRECTORY);
@@ -422,7 +427,7 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
     if (error == VFS_OK && st.directory) {
         return file_error(VFS_IS_DIRECTORY);
     }
-    if (mode == OPEN_READ && error != VFS_OK) {
+    if (error != VFS_OK && (mode == OPEN_READ || error != VFS_NOT_FOUND)) {
         return file_error(error);
     }
     if (mode == OPEN_WRITE || (mode == OPEN_APPEND && error == VFS_NOT_FOUND)) {
@@ -738,6 +743,34 @@ static int64_t sys_mkdir(uint64_t path_address)
     return error == VFS_OK ? 0 : file_error(error);
 }
 
+static int64_t sys_chmod(uint64_t path_address, uint64_t mode)
+{
+    if (process_denied(PROCESS_DENY_WRITE)) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    char path[PATH_MAX_LENGTH + 1];
+    if (!user_path(path_address, path)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (mode > 07777) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    const enum vfs_error error = vfs_chmod(path, (uint16_t)mode);
+    return error == VFS_OK ? 0 : file_error(error);
+}
+
+static int64_t sys_getuser(uint64_t name_address)
+{
+    const uint32_t uid = sched_current_uid();
+    char name[ACCOUNT_NAME_MAX + 1];
+    users_name(uid, name);
+    if (name_address != 0 && (!user_range(name_address, sizeof name, true) ||
+                              !copy_to_user(name_address, name, sizeof name))) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    return uid;
+}
+
 /* End child `id` (see sched_kill()): it exits with status 137. */
 static int64_t sys_kill(uint64_t id)
 {
@@ -876,7 +909,10 @@ static int64_t sys_chdir(uint64_t path_address)
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
     struct vfs_stat st;
-    const enum vfs_error error = vfs_stat(path, &st);
+    enum vfs_error error = vfs_stat(path, &st);
+    if (error == VFS_OK && st.directory) {
+        error = vfs_access(path, VFS_SEARCH);
+    }
     if (error != VFS_OK || !st.directory) {
         return file_error(error != VFS_OK ? error : VFS_NOT_DIRECTORY);
     }
@@ -1057,6 +1093,12 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_ACCEPT:
         result = sys_accept(frame->rdi);
+        break;
+    case SYS_CHMOD:
+        result = sys_chmod(frame->rdi, frame->rsi);
+        break;
+    case SYS_GETUSER:
+        result = sys_getuser(frame->rdi);
         break;
     case SYS_RESTRICT:
         if (((frame->rdi | frame->rsi) & ~(uint64_t)PROCESS_DENY_ALL) != 0) {

@@ -57,6 +57,8 @@ struct ext2_fs {
 struct ext2_stat {
     bool directory;
     uint64_t size; /* bytes */
+    uint32_t uid;
+    uint16_t mode; /* permission bits */
 };
 
 /* Called by ext2_list() for each entry ("." and ".." left out). */

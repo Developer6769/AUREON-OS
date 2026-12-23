@@ -33,7 +33,8 @@ working, and comes with tests.
   where the parent's offset stood when it was spawned, overwriting what the
   parent writes after. POSIX shares one offset among descriptors made by
   `dup` and inheritance (an open-file description).
-- No permissions or owners: every program may read, write and remove
+- Owners and permission bits are checked by path in every call
+  (`permit()` in `kernel/vfs.c`), not on inodes. Before that, every program could read, write and remove
   everything (see [SECURITY.md](SECURITY.md)).
 
 ## 2. Target
@@ -81,7 +82,7 @@ mount table: "/" ramfs, "/disk" fat|ext2, "/proc" procfs, "/dev" devfs
    file's data; FAT and ext2 by their own numbering).
 5. **Directory handles** become descriptions on directory inodes, with a
    position the filesystem understands (not "the n-th entry").
-6. **Permissions groundwork:** owner, group and mode in `vfs_stat`, set to
+6. **Permissions groundwork (done, by path: `kernel/vfs.h`):** owner, group and mode in `vfs_stat`, set to
    one default owner; checks added once processes have credentials.
 
 Each step: build, unit tests (RAMFS, FAT, ext2 are host-tested), the

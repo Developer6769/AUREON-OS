@@ -32,6 +32,7 @@
 #include "kernel/programs.h"
 #include "kernel/sched.h"
 #include "kernel/tcp.h"
+#include "kernel/users.h"
 #include "kernel/version.h"
 #include "kernel/vfs.h"
 #include "kernel/waitq.h"
@@ -93,6 +94,17 @@ static void write_dec_padded(uint64_t value, unsigned int digits)
 
 /* Kept for the whole session, so the history lasts. */
 static struct line_editor editor;
+
+/* False (reported) for anyone but root. */
+static bool need_root(const char *name)
+{
+    if (sched_current_uid() == 0) {
+        return true;
+    }
+    console_write(name);
+    console_write(": only root may do that\n");
+    return false;
+}
 
 static void command_help(size_t argc, char **argv);
 
@@ -254,6 +266,9 @@ static void load_timezone(void)
 static void command_timezone(size_t argc, char **argv)
 {
     if (argc > 1) {
+        if (!need_root(argv[0])) {
+            return;
+        }
         struct time_zone chosen;
         if (!timezone_parse(argv[1], &chosen)) {
             console_write("timezone: unknown zone ");
@@ -515,8 +530,8 @@ static void command_cd(size_t argc, char **argv)
     }
     struct vfs_stat st;
     enum vfs_error error = vfs_stat(path, &st);
-    if (error == VFS_OK && !st.directory) {
-        error = VFS_NOT_DIRECTORY;
+    if (error == VFS_OK) {
+        error = st.directory ? vfs_access(path, VFS_SEARCH) : VFS_NOT_DIRECTORY;
     }
     if (error != VFS_OK) {
         fs_error(argv[0], typed, error);
@@ -561,10 +576,91 @@ static void list_entry(void *context, const char *name, bool directory, uint64_t
     console_write(size == 1 ? " byte\n" : " bytes\n");
 }
 
+/* "drwxr-xr-x  alice           1234  name": the permissions, the owner, the
+ * size. A sticky directory ends in 't'. */
+static void write_details(const char *name, const struct vfs_stat *st)
+{
+    console_putc(st->directory ? 'd' : '-');
+    for (int bit = 8; bit >= 0; bit--) {
+        const bool sticky = bit == 0 && (st->mode & VFS_STICKY) != 0;
+        console_putc(sticky ? 't' : (st->mode >> bit & 1) != 0 ? "xwr"[bit % 3] : '-');
+    }
+    char owner[ACCOUNT_NAME_MAX + 1], size[FORMAT_DEC_U64_BUFFER_SIZE];
+    users_name(st->uid, owner);
+    format_dec_u64(size, sizeof size, st->size);
+    console_write("  ");
+    console_write(owner);
+    for (size_t i = strlen(owner); i < ACCOUNT_NAME_MAX; i++) {
+        console_putc(' ');
+    }
+    for (size_t i = strlen(size); i < 10; i++) {
+        console_putc(' ');
+    }
+    console_write(size);
+    console_write("  ");
+    console_write(name);
+    console_write(st->directory ? "/\n" : "\n");
+}
+
+/* The names in a directory, each with its NUL. */
+#define NAMES_MAX 16384
+struct names {
+    char *text;
+    size_t used;
+    bool overflow;
+};
+
+static void add_name(void *context, const char *name, bool directory, uint64_t size)
+{
+    (void)directory;
+    (void)size;
+    struct names *n = context;
+    const size_t length = strlen(name) + 1;
+    if (n->used + length > NAMES_MAX) {
+        n->overflow = true;
+        return;
+    }
+    memcpy(n->text + n->used, name, length);
+    n->used += length;
+}
+
+/* ls -l on a directory: the names first, as vfs_stat() cannot be called
+ * while vfs_list() lists. */
+static enum vfs_error list_details(const char *path)
+{
+    struct names names = {kmalloc(NAMES_MAX), 0, false};
+    if (names.text == NULL) {
+        return VFS_NO_MEMORY;
+    }
+    const enum vfs_error error = vfs_list(path, add_name, &names);
+    for (size_t at = 0; error == VFS_OK && at < names.used; at += strlen(names.text + at) + 1) {
+        const char *name = names.text + at;
+        char full[PATH_MAX_LENGTH + 1];
+        struct vfs_stat st;
+        if (path_resolve(path, name, full, sizeof full) && vfs_stat(full, &st) == VFS_OK) {
+            write_details(name, &st);
+        } else {
+            console_write("?  ");
+            console_write(name);
+            console_putc('\n');
+        }
+    }
+    if (names.overflow) {
+        console_write("ls: too many names to show them all\n");
+    }
+    kfree(names.text);
+    return error;
+}
+
 static void command_ls(size_t argc, char **argv)
 {
     char path[PATH_MAX_LENGTH + 1];
-    const char *typed = argc > 1 ? argv[1] : ".";
+    const bool details = argc > 1 && strcmp(argv[1], "-l") == 0;
+    if (argc > 2 && !details) {
+        console_write("usage: ls [-l] [path]\n");
+        return;
+    }
+    const char *typed = argc > (details ? 2u : 1u) ? argv[argc - 1] : ".";
     if (!resolve(argv[0], typed, path)) {
         return;
     }
@@ -578,14 +674,18 @@ static void command_ls(size_t argc, char **argv)
                 name = c + 1;
             }
         }
-        list_entry(NULL, name, false, st.size);
+        if (details) {
+            write_details(name, &st);
+        } else {
+            list_entry(NULL, name, false, st.size);
+        }
         return;
     }
     if (error == VFS_OK) {
         const char *color = strcmp(path, "/bin") == 0        ? COLOR_PROGRAM
                             : strcmp(path, PROCFS_PATH) == 0 ? COLOR_LIVE
                                                              : NULL;
-        error = vfs_list(path, list_entry, (void *)color);
+        error = details ? list_details(path) : vfs_list(path, list_entry, (void *)color);
     }
     if (error != VFS_OK) {
         fs_error(argv[0], typed, error);
@@ -1295,6 +1395,9 @@ static void command_edit(size_t argc, char **argv)
 static void command_mount(size_t argc, char **argv)
 {
     (void)argc;
+    if (!need_root(argv[0])) {
+        return;
+    }
     const enum vfs_error error = vfs_mount_disk();
     if (error == VFS_NO_DISK) {
         console_write(argv[0]);
@@ -1306,6 +1409,9 @@ static void command_mount(size_t argc, char **argv)
 static void command_umount(size_t argc, char **argv)
 {
     (void)argc;
+    if (!need_root(argv[0])) {
+        return;
+    }
     if (path_within(cwd, VFS_DISK_PATH)) {
         console_write(argv[0]);
         console_write(": leave " VFS_DISK_PATH " first (cd /)\n");
@@ -1337,6 +1443,9 @@ static void command_checkfs(size_t argc, char **argv)
     const bool fix = argc > 1 && strcmp(argv[1], "-f") == 0;
     if (argc > 2 || (argc == 2 && !fix)) {
         console_write("usage: checkfs [-f]\n");
+        return;
+    }
+    if (!need_root(argv[0])) {
         return;
     }
     console_write("checking " VFS_DISK_PATH "...\n");
@@ -1427,6 +1536,9 @@ static void command_color(size_t argc, char **argv)
 static void command_install(size_t argc, char **argv)
 {
     (void)argc;
+    if (!need_root(argv[0])) {
+        return;
+    }
     if (vfs_disk_type()[0] == '\0') {
         console_write(argv[0]);
         console_write(": no FAT disk at " VFS_DISK_PATH " (type 'format disk' to make one)\n");
@@ -1496,6 +1608,9 @@ static void command_mounts(size_t argc, char **argv)
 
 static void command_format(size_t argc, char **argv)
 {
+    if (!need_root(argv[0])) {
+        return;
+    }
     if (argc < 2 || strcmp(argv[1], "disk") != 0) {
         console_write("format: this erases the whole disk; type 'format disk' to go ahead\n");
         return;
@@ -1510,7 +1625,9 @@ static void command_format(size_t argc, char **argv)
         console_write("format: ");
         console_write(vfs_error_name(error));
         console_putc('\n');
+        return;
     }
+    users_keep(); /* the accounts were on it */
 }
 
 static void command_df(size_t argc, char **argv)
@@ -3248,6 +3365,117 @@ static void command_disk(size_t argc, char **argv)
     console_write(" failed commands\n");
 }
 
+/* chmod bits file ...: three or four octal digits (see kernel/vfs.h). */
+static void command_chmod(size_t argc, char **argv)
+{
+    unsigned int mode = 0;
+    size_t digits = 0;
+    if (argc > 1) {
+        for (; argv[1][digits] >= '0' && argv[1][digits] <= '7' && digits < 5; digits++) {
+            mode = mode * 8 + (unsigned int)(argv[1][digits] - '0');
+        }
+    }
+    if (argc < 3 || digits < 3 || digits > 4 || argv[1][digits] != '\0') {
+        console_write("usage: chmod bits file ..., such as chmod 600 notes.txt\n");
+        return;
+    }
+    for (size_t i = 2; i < argc; i++) {
+        char path[PATH_MAX_LENGTH + 1];
+        if (resolve(argv[0], argv[i], path)) {
+            const enum vfs_error error = vfs_chmod(path, (uint16_t)mode);
+            if (error != VFS_OK) {
+                fs_error(argv[0], argv[i], error);
+            }
+        }
+    }
+}
+
+static void command_chown(size_t argc, char **argv)
+{
+    uint32_t uid = 0;
+    if (!need_args(argc, 2, argv[0], "user file ...") || !need_root(argv[0])) {
+        return;
+    }
+    if (strcmp(argv[1], "root") != 0 && !users_find(argv[1], &uid)) {
+        console_write("chown: no user ");
+        console_write(argv[1]);
+        console_putc('\n');
+        return;
+    }
+    for (size_t i = 2; i < argc; i++) {
+        char path[PATH_MAX_LENGTH + 1];
+        if (resolve(argv[0], argv[i], path)) {
+            const enum vfs_error error = vfs_chown(path, uid);
+            if (error != VFS_OK) {
+                fs_error(argv[0], argv[i], error);
+            }
+        }
+    }
+}
+
+static void command_whoami(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    char name[ACCOUNT_NAME_MAX + 1];
+    users_name(sched_current_uid(), name);
+    console_write(name);
+    console_putc('\n');
+}
+
+static void command_users(size_t argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    users_command_list();
+}
+
+static void command_passwd(size_t argc, char **argv)
+{
+    users_command_passwd(argc > 1 ? argv[1] : NULL, wait_for_char);
+}
+
+static void command_adduser(size_t argc, char **argv)
+{
+    if (need_args(argc, 1, argv[0], "name") && need_root(argv[0])) {
+        users_command_add(argv[1], wait_for_char);
+    }
+}
+
+static void command_deluser(size_t argc, char **argv)
+{
+    if (need_args(argc, 1, argv[0], "name") && need_root(argv[0])) {
+        users_command_remove(argv[1]);
+    }
+}
+
+/* login [user] and logout: only noted here. The change is made by
+ * shell_run(), once the whole line has run: a script's remaining lines
+ * must not run as the next user. */
+static bool login_wanted;
+static char login_name[ACCOUNT_NAME_MAX + 1]; /* "": ask */
+
+static void command_login(size_t argc, char **argv)
+{
+    if (!users_exist()) {
+        console_write(argv[0]);
+        console_write(": there are no accounts; give root a password first: passwd\n");
+        return;
+    }
+    login_name[0] = '\0';
+    if (argc > 1) {
+        uint32_t uid;
+        if (!users_find(argv[1], &uid)) {
+            console_write("login: no user ");
+            console_write(argv[1]);
+            console_putc('\n');
+            return;
+        }
+        memcpy(login_name, argv[1], strlen(argv[1]) + 1);
+    }
+    login_wanted = true;
+}
+
 static const struct command commands[] = {
     {"help", "", "list the commands", 0, command_help, false},
     {"echo", "[text ...]", "print the arguments", SHELL_ARGS_MAX, command_echo, true},
@@ -3263,7 +3491,17 @@ static const struct command commands[] = {
     {"date", "", "the local date and time", 0, command_date, false},
     {"cal", "[month [year]]", "a month's calendar", 2, command_cal, false},
     {"history", "", "the lines typed so far", 0, command_history, false},
-    {"ls", "[path]", "list a directory", 1, command_ls, false},
+    {"ls", "[-l] [path]", "list a directory (-l: owners, permissions)", 2, command_ls, false},
+    {"chmod", "bits file ...", "who may use files: 600, 644, 755...", SHELL_ARGS_MAX, command_chmod,
+     false},
+    {"chown", "user file ...", "give files to a user", SHELL_ARGS_MAX, command_chown, false},
+    {"whoami", "", "the user logged in", 0, command_whoami, false},
+    {"users", "", "the user accounts", 0, command_users, false},
+    {"passwd", "[user]", "set a password", 1, command_passwd, false},
+    {"adduser", "name", "make a user account", 1, command_adduser, false},
+    {"deluser", "name", "remove a user account", 1, command_deluser, false},
+    {"login", "[user]", "become another user", 1, command_login, false},
+    {"logout", "", "leave, for the next user", 0, command_login, false},
     {"cd", "[path]", "change directory (to / without one)", 1, command_cd, false},
     {"pwd", "", "print the current directory", 0, command_pwd, false},
     {"mkdir", "dir ...", "make directories", SHELL_ARGS_MAX, command_mkdir, false},
@@ -3643,9 +3881,6 @@ static char *run_captured(size_t argc, char **argv, size_t *size, bool *overflow
     return output;
 }
 
-/* Where each stage of a pipeline leaves its output for the next. */
-static const char *const pipe_files[2] = {"/tmp/.pipe0", "/tmp/.pipe1"};
-
 /*
  * Run "a ... | b ... | c ...": each command's output goes into a file whose
  * name is added as the next command's last argument, so every command that
@@ -3654,6 +3889,13 @@ static const char *const pipe_files[2] = {"/tmp/.pipe0", "/tmp/.pipe1"};
  */
 static void run_pipeline(size_t argc, char **argv, const char *redirect, bool append)
 {
+    /* Where each stage leaves its output for the next: in a directory where
+     * no other user can put or read files. */
+    char pipe_files[2][USERS_HOME_SIZE + 8];
+    for (size_t i = 0; i < 2; i++) {
+        users_run_directory(pipe_files[i]);
+        memcpy(pipe_files[i] + strlen(pipe_files[i]), i == 0 ? "/.pipe0" : "/.pipe1", 8);
+    }
     size_t start = 0;
     const char *input = NULL;
     for (unsigned int stage = 0;; stage++) {
@@ -4485,20 +4727,68 @@ static void color_prompt(void *context, bool prompt)
     console_set_prompt(prompt);
 }
 
+/* An empty history, and the editor ready for lines. */
+static void start_editor(void)
+{
+    line_editor_init(&editor, editor_putc, NULL);
+    line_editor_set_words(&editor, command_names, COMMAND_COUNT);
+    line_editor_set_completer(&editor, complete_path);
+    line_editor_set_prompt_hook(&editor, color_prompt);
+}
+
+/* "aureon> " for root, "alice@aureon> " for others. */
+static char shell_prompt[ACCOUNT_NAME_MAX + sizeof "@" PROMPT] = PROMPT;
+
+/* The next user gets nothing of the last one's: an alias left behind would
+ * run as them, and the history, the variables and the screen may hold
+ * secrets. */
+static void change_user(void)
+{
+    char name[ACCOUNT_NAME_MAX + 1];
+    memcpy(name, login_name, sizeof name);
+    login_wanted = false;
+    memset(variables, 0, sizeof variables);
+    memset(aliases, 0, sizeof aliases);
+    set_last_status(0);
+    memset(&editor, 0, sizeof editor);
+    start_editor();
+    console_clear();
+    users_login(name[0] != '\0' ? name : NULL, wait_for_char);
+
+    memcpy(shell_prompt, PROMPT, sizeof PROMPT);
+    cwd[0] = '/';
+    cwd[1] = '\0';
+    if (sched_current_uid() == 0) {
+        return;
+    }
+    users_name(sched_current_uid(), name);
+    const size_t length = strlen(name);
+    memcpy(shell_prompt, name, length);
+    memcpy(shell_prompt + length, "@" PROMPT, sizeof "@" PROMPT);
+    char home[USERS_HOME_SIZE];
+    users_home(home);
+    memcpy(variables[0].name, "HOME", 5);
+    memcpy(variables[0].value, home, strlen(home) + 1);
+    if (vfs_access(home, VFS_SEARCH) == VFS_OK) {
+        memcpy(cwd, home, strlen(home) + 1);
+    }
+}
+
 void shell_run(void)
 {
     char line[LINE_EDITOR_MAX + 1];
 
     load_timezone();
-    line_editor_init(&editor, editor_putc, NULL);
+    users_load();
     for (size_t i = 0; i < COMMAND_COUNT; i++) {
         command_names[i] = commands[i].name;
     }
-    line_editor_set_words(&editor, command_names, COMMAND_COUNT);
-    line_editor_set_completer(&editor, complete_path);
-    line_editor_set_prompt_hook(&editor, color_prompt);
+    start_editor();
     (void)mouse_init(); /* for the wheel; no mouse, no wheel */
     console_write("[shell] " AUREON_NAME " shell; type 'help' for commands\n");
+    if (users_exist()) {
+        change_user();
+    }
     console_write("\n  \x1b[96m*\x1b[94m*\x1b[95m*" COLOR_RESET "  Welcome to \x1b[97m" AUREON_NAME
                   " " AUREON_VERSION_STRING COLOR_RESET "  \x1b[95m*\x1b[94m*\x1b[96m*" COLOR_RESET
                   "\n  " COLOR_NAME "help" COLOR_RESET " lists the commands, " COLOR_NAME
@@ -4508,9 +4798,9 @@ void shell_run(void)
     for (;;) {
         console_reset_color();
         console_set_prompt(true);
-        console_write(PROMPT);
+        console_write(shell_prompt);
         console_set_prompt(false);
-        line_editor_start(&editor, PROMPT);
+        line_editor_start(&editor, shell_prompt);
         enum line_editor_result result;
         wheel_scrolls = true;
         do {
@@ -4534,6 +4824,9 @@ void shell_run(void)
             }
             line[i] = '\0';
             shell_execute(line);
+            if (login_wanted) {
+                change_user();
+            }
         }
     }
 }

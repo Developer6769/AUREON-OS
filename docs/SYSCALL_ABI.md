@@ -61,6 +61,8 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 37 | `listen` | port | listens on TCP `port`; a descriptor for `accept` and `close`; -10 if the port is taken |
 | 38 | `accept` | fd | waits for the next connection to the listened port; its descriptor |
 | 39 | `restrict` | own, children | gives up rights for good, for the program itself and for every program it starts: 1 changing files (`write_file`, `append_file`, `open` to write or append, `remove`, `mkdir`), 2 the network (`connect`, `listen`), 4 starting programs (`spawn`, `spawn_io`); what is open stays usable; -3 for any other bit |
+| 40 | `chmod` | path, mode | sets the permission bits (octal, at most 07777); -12 unless the caller owns it or is root; -118 on the disk, /proc and /dev, where they are fixed |
+| 41 | `getuser` | name | the user id the program runs as (0: root); its name, padded with NULs, into 16 bytes unless `name` is 0 |
 
 `spawn`: `argv` is a NULL-ended array of string pointers, `argv[0]`
 included, at most 31 strings; `envp` a NULL-ended array of `NAME=value`
@@ -118,7 +120,7 @@ one stopped with Ctrl+C with 130, one killed with 137.
 | -9 | `mmap`: all 16 regions in use |
 | -10 | network: none, no such host, timed out, or the port is in use |
 | -11 | connection refused, or reset by the peer |
-| -12 | not allowed: a right given up with `restrict` |
+| -12 | not allowed: a right given up with `restrict`, or the file's permissions |
 | -101 | no such file or directory |
 | -102 | already exists |
 | -103 | not a directory |

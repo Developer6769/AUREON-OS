@@ -28,4 +28,9 @@ void sha256_final(struct sha256 *s, uint8_t digest[SHA256_DIGEST_SIZE]);
 /* The digest of data[0 .. size) as lowercase hex. */
 void sha256_hex(const void *data, size_t size, char out[SHA256_HEX_SIZE]);
 
+/* PBKDF2-HMAC-SHA256 (RFC 8018), its first 32 bytes: a password made slow
+ * to guess. `iterations` is at least 1. */
+void sha256_pbkdf2(const char *password, const void *salt, size_t salt_size, uint32_t iterations,
+                   uint8_t out[SHA256_DIGEST_SIZE]);
+
 #endif /* AUREON_LIB_SHA256_H */

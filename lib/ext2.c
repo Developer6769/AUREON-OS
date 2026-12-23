@@ -26,6 +26,7 @@
 /* The fields of an inode this driver uses (its first 128 bytes). */
 struct inode {
     uint16_t mode;
+    uint32_t uid;
     uint64_t size;
     uint32_t block[15];
 };
@@ -157,6 +158,7 @@ static enum ext2_result read_inode(struct ext2_fs *fs, uint32_t number, struct i
         return r;
     }
     inode->mode = le16(raw + 0);
+    inode->uid = le16(raw + 2) | (uint32_t)le16(raw + 120) << 16;
     inode->size = le32(raw + 4);
     if ((inode->mode & MODE_TYPE) == MODE_REGULAR) {
         inode->size |= (uint64_t)le32(raw + 108) << 32; /* large_file */
@@ -329,6 +331,8 @@ enum ext2_result ext2_stat(struct ext2_fs *fs, const char *path, struct ext2_sta
     if (r == EXT2_OK) {
         stat->directory = (inode.mode & MODE_TYPE) == MODE_DIRECTORY;
         stat->size = stat->directory ? 0 : inode.size;
+        stat->uid = inode.uid;
+        stat->mode = inode.mode & 07777;
     }
     return r;
 }

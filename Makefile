@@ -59,6 +59,7 @@ KERNEL_SRCS := \
 	kernel/shell.c \
 	kernel/edit.c \
 	kernel/sched.c \
+	kernel/users.c \
 	kernel/vfs.c \
 	kernel/procfs.c \
 	kernel/devfs.c \
@@ -130,6 +131,7 @@ KERNEL_SRCS := \
 	lib/tcp_congestion.c \
 	lib/crc32.c \
 	lib/expr.c \
+	lib/accounts.c \
 	lib/sha256.c \
 	lib/chacha20.c \
 	lib/base64.c \
@@ -200,6 +202,7 @@ UNIT_TEST_LINK_test_tcp := lib/net.c lib/tcp_congestion.c
 UNIT_TEST_LINK_test_crc32 := lib/crc32.c
 UNIT_TEST_LINK_test_expr := lib/expr.c
 UNIT_TEST_LINK_test_sha256 := lib/sha256.c
+UNIT_TEST_LINK_test_accounts := lib/accounts.c lib/format.c
 UNIT_TEST_LINK_test_chacha20 := lib/chacha20.c
 UNIT_TEST_LINK_test_base64 := lib/base64.c
 UNIT_TEST_LINK_test_expand := lib/expand.c
@@ -312,7 +315,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-users test-users-refused test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -341,7 +344,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # kernel saves at every thread switch (user/fputest.c).
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
-                 filetest fputest waitbench
+                 filetest fputest waitbench chmod whoami
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -460,6 +463,19 @@ test-nvme: $(ISO_IMAGE)
 	rm -f $(TEST_DISK).nvme
 	truncate -s 64M $(TEST_DISK).nvme
 	$(BOOT_TEST) --case nvme --iso $(ISO_IMAGE) --disk $(TEST_DISK).nvme
+
+# User accounts on a blank disk, then the login that disk brings.
+test-users: $(ISO_IMAGE)
+	rm -f $(TEST_DISK).users
+	truncate -s 64M $(TEST_DISK).users
+	$(BOOT_TEST) --case users --iso $(ISO_IMAGE) --disk $(TEST_DISK).users
+	$(BOOT_TEST) --case users-again --iso $(ISO_IMAGE) --disk $(TEST_DISK).users
+
+# What a user may not do.
+test-users-refused: $(ISO_IMAGE)
+	rm -f $(TEST_DISK).refused
+	truncate -s 64M $(TEST_DISK).refused
+	$(BOOT_TEST) --case users-refused --iso $(ISO_IMAGE) --disk $(TEST_DISK).refused
 
 # Install on a blank disk from the ISO, then boot that disk alone.
 test-install: $(ISO_IMAGE)

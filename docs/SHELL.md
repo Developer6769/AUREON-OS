@@ -50,6 +50,14 @@ keys dropped: 0
 spurious IRQs: 0
 ```
 
+Accounts: `passwd` gives root a password, `adduser alice` makes a user,
+`login alice` becomes her (root needs no password for that) and `logout`
+asks for the next one. The prompt is then `alice@aureon> `, and `$HOME` is
+`/disk/home/alice`, or `/home/alice` without a FAT disk. `ls -l` shows owners
+and permissions, `chmod 600 file` and root's `chown alice file` change them.
+See [SECURITY.md](SECURITY.md#users-and-files). To go back to a machine
+without passwords, root removes `/disk/etc/accounts` and restarts.
+
 | Command | Output |
 |---------|--------|
 | `help` | The commands, with their arguments and a summary |
