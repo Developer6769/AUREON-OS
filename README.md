@@ -35,7 +35,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | **Users** | Accounts with salted, slow-hashed passwords, a login prompt, a private home on the disk, and an owner and permissions on every file, checked in the kernel for commands and programs alike |
 | **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, read-only; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
-| **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calendar, themes, clock and weather |
+| **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calculator, calendar, themes, clock and weather |
 | **Shell** | 81 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
 | **Tests** | 55 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |
 
