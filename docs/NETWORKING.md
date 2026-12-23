@@ -12,7 +12,7 @@ virtio-net. It has not been tested on real network hardware.
 | Packet building and parsing | `lib/net.c` | Unit-tested (`tests/unit/test_net.c`) |
 | ARP, IPv4, ICMP, UDP | `kernel/net.c` | Implemented |
 | TCP | `kernel/tcp.c` | Implemented, simple (see limitations) |
-| DHCP | `lib/dhcp.c`, `net_dhcp()` | Unit-tested; run once at boot |
+| DHCP | `lib/dhcp.c`, `net_dhcp()` | Unit-tested; at boot, then the lease is renewed (boot test) |
 | DNS | `lib/dns.c`, `net_lookup()` | Unit-tested; A records, following CNAMEs |
 | HTTP | `lib/http.c`; `wget` and `httpd` in `kernel/shell.c` | HTTP/1.0, no TLS |
 | Random identifiers | `kernel/random.c` | ChaCha20 seeded from RDRAND where present, otherwise TSC timing |
@@ -54,7 +54,8 @@ using the network.
 The cache holds 16 entries (`ARP_ENTRIES`), replaced round-robin. Sending
 to an address on our subnet resolves that address; anything else goes to
 the gateway's MAC. An unknown address is asked for every 250 ms, for up to
-1 s (`ARP_TIMEOUT_MS`).
+1 s (`ARP_TIMEOUT_MS`). An entry is used for 5 minutes after the last ARP
+packet that confirmed it (`ARP_KEEP_MS`), then asked for again.
 
 The cache follows RFC 826's rule: an address already in it is updated
 from any ARP packet, but a new address is added only from a packet
@@ -91,7 +92,15 @@ checked when the sender set one.
 At boot, `net_dhcp()` broadcasts DISCOVER and REQUEST up to three times
 and takes the address, netmask, router and DNS server from the ACK. The
 transaction id is random (see below), and a reply must match it and our
-MAC. The lease is not renewed: the address is kept until the next boot.
+MAC.
+
+The `net` thread renews the lease (RFC 2131, 4.4.5): after half of it, it
+asks the server that gave it; after seven eighths, any server; each time
+again after half of what is left. If the server refuses or the lease ends,
+the address is given up and a new one asked for, every minute until a
+server answers. `ifconfig` shows the time left and how often the lease was
+renewed. `dhcplease=SECONDS` on the kernel's command line shortens every
+lease; `make test-fallback` boots with 4 seconds.
 
 ## DNS
 
@@ -197,7 +206,6 @@ result is not checked, only that the desktop goes on working.
   descriptors; a socket has one (no `dup`, not passed to a child), and
   programs have no UDP calls.
 - **No IPv6, no TLS.**
-- **DHCP leases are not renewed.**
 - **One card.** The 82540EM (no MSI) is polled every 10 ms.
 - **Without RDRAND, identifiers are not cryptographically random.**
 

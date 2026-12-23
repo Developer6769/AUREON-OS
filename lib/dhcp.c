@@ -14,6 +14,7 @@
 #define OFF_OP       0
 #define OFF_XID      4
 #define OFF_FLAGS    10
+#define OFF_CIADDR   12
 #define OFF_YIADDR   16
 #define OFF_CHADDR   28
 
@@ -43,7 +44,12 @@ size_t dhcp_build(uint8_t *out, size_t size, enum dhcp_type type, uint32_t xid,
     out[1] = 1;      /* Ethernet */
     out[2] = 6;
     net_put32(out + OFF_XID, xid);
-    net_put16(out + OFF_FLAGS, 0x8000); /* answer by broadcast: we have no address yet */
+    const bool renewing = type == DHCP_REQUEST && server == 0;
+    if (renewing) {
+        net_put32(out + OFF_CIADDR, requested);
+    } else {
+        net_put16(out + OFF_FLAGS, 0x8000); /* answer by broadcast: we have no address yet */
+    }
     for (int i = 0; i < 6; i++) {
         out[OFF_CHADDR + i] = mac[i];
     }
@@ -52,7 +58,7 @@ size_t dhcp_build(uint8_t *out, size_t size, enum dhcp_type type, uint32_t xid,
     out[n++] = OPT_TYPE;
     out[n++] = 1;
     out[n++] = (uint8_t)type;
-    if (type == DHCP_REQUEST) {
+    if (type == DHCP_REQUEST && !renewing) {
         out[n++] = OPT_REQUESTED;
         out[n++] = 4;
         net_put32(out + n, requested);

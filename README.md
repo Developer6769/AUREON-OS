@@ -196,8 +196,9 @@ image the way `checkfs` does, both with the OS's own FAT code.
   `/bin`; see
   docs/SYSCALL_ABI.md).
 - User accounts and file permissions, but no groups, no limits on how much
-  memory a user takes, and no owners on FAT beyond a home directory each; no
-  IOMMU.
+  memory a user takes, and no owners on FAT beyond a home directory each.
+- Devices are kept to their own memory only with an Intel IOMMU (VT-d), and
+  that has been tried only in QEMU.
 - The exception (IST) stacks get guard pages only once the kernel's page
   tables are in use; during early boot they are unguarded.
 - See [docs/ROADMAP.md](docs/ROADMAP.md) for the open audit findings.

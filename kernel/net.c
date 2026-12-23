@@ -27,6 +27,7 @@
 #define MS_PER_TICK     10
 #define ARP_ENTRIES     16
 #define ARP_TIMEOUT_MS  1000
+#define ARP_KEEP_MS     300000 /* a host may get another card, or be replaced */
 #define UDP_SLOTS       4
 #define UDP_PAYLOAD_MAX (NIC_FRAME_MAX - NET_ETH_HEADER - NET_IP_HEADER - NET_UDP_HEADER)
 
@@ -41,6 +42,7 @@ static struct mutex stack_mutex = MUTEX_INIT("net");
 static struct {
     net_ip ip;
     uint8_t mac[6];
+    uint64_t until; /* now_ms(); then it is asked for again */
 } arp_cache[ARP_ENTRIES];
 static unsigned int arp_next;
 static struct net_stats stats;
@@ -115,7 +117,7 @@ static void copy_mac(uint8_t *to, const uint8_t *from)
 static bool arp_lookup(net_ip ip, uint8_t mac[6])
 {
     for (unsigned int i = 0; i < ARP_ENTRIES; i++) {
-        if (arp_cache[i].ip == ip && ip != 0) {
+        if (arp_cache[i].ip == ip && ip != 0 && now_ms() < arp_cache[i].until) {
             copy_mac(mac, arp_cache[i].mac);
             return true;
         }
@@ -133,6 +135,7 @@ static void arp_remember(net_ip ip, const uint8_t mac[6], bool for_us)
     for (unsigned int i = 0; i < ARP_ENTRIES; i++) {
         if (arp_cache[i].ip == ip) {
             copy_mac(arp_cache[i].mac, mac);
+            arp_cache[i].until = now_ms() + ARP_KEEP_MS;
             return;
         }
     }
@@ -141,6 +144,7 @@ static void arp_remember(net_ip ip, const uint8_t mac[6], bool for_us)
     }
     arp_cache[arp_next].ip = ip;
     copy_mac(arp_cache[arp_next].mac, mac);
+    arp_cache[arp_next].until = now_ms() + ARP_KEEP_MS;
     arp_next = (arp_next + 1) % ARP_ENTRIES;
 }
 
@@ -341,7 +345,7 @@ size_t net_arp_entries(net_ip *ips, uint8_t (*macs)[6], size_t max)
 {
     size_t n = 0;
     for (unsigned int i = 0; i < ARP_ENTRIES; i++) {
-        if (arp_cache[i].ip != 0) {
+        if (arp_cache[i].ip != 0 && now_ms() < arp_cache[i].until) {
             if (n < max) {
                 ips[n] = arp_cache[i].ip;
                 copy_mac(macs[n], arp_cache[i].mac);
@@ -452,6 +456,8 @@ static void nic_interrupt(struct interrupt_frame *frame)
     wait_wake_all(&frame_wait);
 }
 
+static void renew_lease_if_due(void);
+
 static void receiver(void *argument)
 {
     (void)argument;
@@ -461,6 +467,7 @@ static void receiver(void *argument)
          * wake-up for the sleep below (which waited up to 1 s for it). */
         sched_wait_prepare();
         net_poll();
+        renew_lease_if_due();
         sched_sleep_unless_woken(receiver_sleep_ticks);
     }
     receiver_id = 0;
@@ -651,20 +658,61 @@ static void log_ip(net_ip ip)
     console_write(text);
 }
 
-bool net_dhcp(void)
+/* One exchange at a time: the shell, the desktop and the receiver thread. */
+static struct mutex dhcp_mutex = MUTEX_INIT("dhcp");
+/* The lease in use, under dhcp_mutex; no lease: address 0. */
+static struct {
+    net_ip address, server;
+    uint64_t start, renew_at, end; /* now_ms() */
+    uint32_t renewals;
+} lease;
+static uint32_t lease_limit = UINT32_MAX;
+/* The address had to be given up: ask for another, every LEASE_RETRY_MS. */
+static bool lease_was_lost;
+#define LEASE_RETRY_MS 60000
+
+void net_limit_lease(uint32_t seconds)
 {
-    if (!present) {
-        return false;
-    }
-    const struct net_config before = config;
-    config.address = 0;
+    lease_limit = seconds;
+}
+
+/* Use what the server gave. */
+static void take_lease(const struct dhcp_reply *ack, net_ip server)
+{
+    lock();
+    config.address = ack->address;
+    config.netmask = ack->netmask != 0 ? ack->netmask : 0xffffff00u;
+    config.gateway = ack->router;
+    config.dns = ack->dns != 0 ? ack->dns : ack->router;
+    unlock();
+    /* 0xffffffff is a lease without an end. */
+    const uint32_t seconds = ack->lease < lease_limit ? ack->lease : lease_limit;
+    lease.address = seconds == 0 || seconds == UINT32_MAX ? 0 : ack->address;
+    lease.server = server;
+    lease.start = now_ms();
+    lease.renew_at = lease.start + (uint64_t)seconds * 500;
+    lease.end = lease.start + (uint64_t)seconds * 1000;
+}
+
+static void set_address(net_ip address)
+{
+    lock();
+    config.address = address;
+    unlock();
+}
+
+/* A new address, from any server. */
+static bool get_lease(void)
+{
+    set_address(0);
+    lease.address = 0;
     static uint8_t message[DHCP_BUILD_SIZE];
     for (int attempt = 0; attempt < 3; attempt++) {
         const uint32_t xid = random_u32(); /* a forged offer must not match */
         struct dhcp_reply offer, ack;
         size_t n = dhcp_build(message, sizeof message, DHCP_DISCOVER, xid, our_mac, 0, 0, "aureon");
         if (!net_udp_send(0xffffffffu, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, message, n) ||
-            !dhcp_wait(xid, DHCP_OFFER, DHCP_OFFER, &offer)) {
+            !dhcp_wait(xid, DHCP_OFFER, DHCP_OFFER, &offer) || offer.server == 0) {
             continue;
         }
         n = dhcp_build(message, sizeof message, DHCP_REQUEST, xid, our_mac, offer.address,
@@ -673,12 +721,23 @@ bool net_dhcp(void)
             !dhcp_wait(xid, DHCP_ACK, DHCP_NAK, &ack) || ack.type != DHCP_ACK) {
             continue;
         }
-        lock();
-        config.address = ack.address;
-        config.netmask = ack.netmask != 0 ? ack.netmask : 0xffffff00u;
-        config.gateway = ack.router;
-        config.dns = ack.dns != 0 ? ack.dns : ack.router;
-        unlock();
+        take_lease(&ack, offer.server);
+        return true;
+    }
+    return false;
+}
+
+bool net_dhcp(void)
+{
+    if (!present) {
+        return false;
+    }
+    mutex_lock(&dhcp_mutex);
+    const struct net_config before = config;
+    const uint64_t end_before = lease.address != 0 ? lease.end : 0;
+    const bool ok = get_lease();
+    if (ok) {
+        lease_was_lost = false;
         unsigned int prefix = 0;
         for (net_ip m = config.netmask; (m & 0x80000000u) != 0; m <<= 1) {
             prefix++;
@@ -693,17 +752,73 @@ bool net_dhcp(void)
         log_ip(config.gateway);
         console_write(", DNS ");
         log_ip(config.dns);
-        format_dec_u64(number, sizeof number, ack.lease);
+        format_dec_u64(number, sizeof number, (lease.end - lease.start) / 1000);
         console_write(", lease ");
         console_write(number);
         console_write(" s\n");
-        return true;
+    } else {
+        /* What we had, for as long as we had it. */
+        set_address(before.address);
+        lease.address = end_before != 0 ? before.address : 0;
+        console_write("[net] DHCP: no answer; keeping address ");
+        log_ip(config.address);
+        console_putc('\n');
     }
-    config = before;
-    console_write("[net] DHCP: no answer; keeping address ");
-    log_ip(config.address);
-    console_putc('\n');
-    return false;
+    mutex_unlock(&dhcp_mutex);
+    return ok;
+}
+
+/* RFC 2131, 4.4.5: from half of the lease on, ask the server that gave it
+ * for more time; from seven eighths on, any server; at its end, or when
+ * refused, the address is no longer ours. */
+static void renew_lease_if_due(void)
+{
+    if ((lease.address == 0 && !lease_was_lost) || now_ms() < lease.renew_at) {
+        return;
+    }
+    mutex_lock(&dhcp_mutex);
+    const uint64_t now = now_ms();
+    if (lease.address != 0 && now >= lease.renew_at) {
+        static uint8_t message[DHCP_BUILD_SIZE];
+        const uint32_t xid = random_u32();
+        const size_t n = dhcp_build(message, sizeof message, DHCP_REQUEST, xid, our_mac,
+                                    lease.address, 0, "aureon");
+        const bool any = now >= lease.start + (lease.end - lease.start) / 8 * 7;
+        struct dhcp_reply reply = {0};
+        const bool answered = now < lease.end &&
+                              net_udp_send(any ? 0xffffffffu : lease.server, DHCP_CLIENT_PORT,
+                                           DHCP_SERVER_PORT, message, n) &&
+                              dhcp_wait(xid, DHCP_ACK, DHCP_NAK, &reply);
+        if (answered && reply.type == DHCP_ACK && reply.address != 0) {
+            take_lease(&reply, reply.server != 0 ? reply.server : lease.server);
+            lease.renewals++;
+        } else if (answered || now >= lease.end) {
+            set_address(0);
+            lease.address = 0;
+            lease_was_lost = true;
+            console_write("[net] DHCP: the lease ended; asking for a new address\n");
+        } else {
+            /* Again after half of what is left, a second at least. */
+            const uint64_t left = lease.end - now;
+            lease.renew_at = now + (left / 2 > 1000 ? left / 2 : 1000);
+        }
+    }
+    if (lease_was_lost) {
+        lease_was_lost = !get_lease();
+        lease.renew_at = lease_was_lost ? now_ms() + LEASE_RETRY_MS : lease.renew_at;
+    }
+    mutex_unlock(&dhcp_mutex);
+}
+
+bool net_lease(uint32_t *seconds_left, uint32_t *renewals)
+{
+    mutex_lock(&dhcp_mutex);
+    const uint64_t now = now_ms();
+    const bool have = lease.address != 0 && now < lease.end;
+    *seconds_left = have ? (uint32_t)((lease.end - now) / 1000) : 0;
+    *renewals = lease.renewals;
+    mutex_unlock(&dhcp_mutex);
+    return have;
 }
 
 /* ---- DNS ------------------------------------------------------------------- */
