@@ -3,7 +3,8 @@
  * to address 0, or with "kernel", reads kernel memory, or with "code",
  * writes over its own code. With "pointers" it hands the kernel bad
  * pointers instead, each of which the system call must refuse; with
- * "files", breaks each rule of open files once.
+ * "files", breaks each rule of open files once; with "many", runs 40
+ * programs at once.
  */
 #include "aureon.h"
 
@@ -149,6 +150,30 @@ static int bad_files(void)
     print(wrong == 0 ? "fault: every file rule held\n" : "fault: a file rule was broken\n");
     return wrong == 0 ? 0 : 1;
 }
+/* 40 children asleep at once, more than the 16 threads the whole system
+ * once had room for; each must start, and end with its own status. */
+#define MANY 40
+
+static int many(void)
+{
+    char *const argv[] = {"fault", "sleeper", NULL};
+    long ids[MANY];
+    int started = 0, ended = 0;
+    for (int i = 0; i < MANY; i++) {
+        ids[i] = spawn_program("/bin/fault", argv);
+        started += ids[i] > 0;
+    }
+    for (int i = 0; i < MANY; i++) {
+        ended += ids[i] > 0 && wait_program(ids[i]) == 7;
+    }
+    print("fault: ");
+    print_number((unsigned long)started);
+    print(" programs at once, ");
+    print_number((unsigned long)ended);
+    print(" ended as they should\n");
+    return started == MANY && ended == MANY ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "null";
@@ -162,6 +187,13 @@ int main(int argc, char **argv)
         print(got > 0 ? "fault: mark in my directory: " : "fault: no mark in my directory\n");
         print(got > 0 ? text : "");
         return got > 0 ? 0 : 1;
+    }
+    if (what[0] == 's') { /* one of many()'s */
+        sleep_ms(1500);
+        return 7;
+    }
+    if (what[0] == 'm') {
+        return many();
     }
     print("fault: about to break the rules (");
     print(what);
