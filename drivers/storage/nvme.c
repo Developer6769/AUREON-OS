@@ -9,6 +9,10 @@
  */
 #include "drivers/storage/nvme.h"
 
+#include "arch/x86_64/cpu.h"
+#include "arch/x86_64/idt.h"
+#include "arch/x86_64/irq.h"
+#include "arch/x86_64/lapic.h"
 #include "drivers/pci/pci.h"
 #include "drivers/timer/pit.h"
 #include "kernel/block.h"
@@ -21,20 +25,24 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define REG_CAP  0x00 /* 64 bits */
-#define REG_CC   0x14
-#define REG_CSTS 0x1c
-#define REG_AQA  0x24
-#define REG_ASQ  0x28 /* 64 bits */
-#define REG_ACQ  0x30 /* 64 bits */
-#define DOORBELL 0x1000
+#define REG_CAP   0x00 /* 64 bits */
+#define REG_INTMS 0x0c /* mask interrupts; not used with MSI-X */
+#define REG_INTMC 0x10 /* unmask them */
+#define REG_CC    0x14
+#define REG_CSTS  0x1c
+#define REG_AQA   0x24
+#define REG_ASQ   0x28 /* 64 bits */
+#define REG_ACQ   0x30 /* 64 bits */
+#define DOORBELL  0x1000
 
 #define CC_ENABLE      (1u << 0)
 #define CC_ENTRY_SIZES (6u << 16 | 4u << 20) /* 64-byte commands, 16-byte completions */
 #define CSTS_READY     (1u << 0)
 #define CSTS_FATAL     (1u << 1)
 
+#define ADMIN_DELETE_SQ 0x00
 #define ADMIN_CREATE_SQ 0x01
+#define ADMIN_DELETE_CQ 0x04
 #define ADMIN_CREATE_CQ 0x05
 #define ADMIN_IDENTIFY  0x06
 #define NVM_FLUSH       0x00
@@ -86,6 +94,10 @@ static uint16_t next_id;
 static uint8_t *bounce;
 static uint64_t bounce_phys;
 static struct mutex nvme_mutex = MUTEX_INIT("nvme");
+/* With MSI-X or MSI: a waiting command sleeps until the interrupt wakes it. */
+static bool attached, use_interrupts;
+#define NO_WAITER UINT32_MAX /* not 0: that is the shell's thread */
+static volatile uint32_t waiter = NO_WAITER;
 static bool lost; /* stopped answering: turned off, and never used again */
 
 static uint32_t read_reg(uint32_t offset)
@@ -129,6 +141,12 @@ static uint32_t run_once(unsigned int index, struct command command)
     struct queue *q = &queues[index];
     const uint16_t id = next_id++;
     command.opcode |= (uint32_t)id << 16;
+    /* Sleep only where interrupts are on (not in a panic or at shutdown). */
+    const bool sleep = use_interrupts && index == 1 && (cpu_read_rflags() & (1u << 9)) != 0;
+    waiter = sleep ? sched_current_id() : NO_WAITER;
+    if (sleep) {
+        sched_wait_prepare(); /* the interrupt may come before the sleep */
+    }
     q->commands[q->tail] = command;
     q->tail = (q->tail + 1) % ENTRIES;
     __asm__ volatile("sfence" ::: "memory"); /* the command before the doorbell */
@@ -137,14 +155,20 @@ static uint32_t run_once(unsigned int index, struct command command)
     volatile struct completion *c = &q->completions[q->head];
     const bool flush = index == 1 && (command.opcode & 0xff) == NVM_FLUSH;
     const uint64_t deadline = pit_ticks() + (flush ? FLUSH_TIMEOUT_TICKS : TIMEOUT_TICKS);
-    /* shortcut: polled, giving way to other threads; use an MSI-X interrupt
-     * (pci_enable_msix) once the CPU time spent here matters. */
     while (((c->id_and_status >> 16) & 1) != q->phase) {
-        if (pit_ticks() > deadline) {
+        const uint64_t now = pit_ticks();
+        if (now > deadline) {
+            waiter = NO_WAITER;
             return UINT32_MAX;
         }
-        sched_yield();
+        if (sleep) {
+            sched_sleep_unless_woken(deadline - now + 1);
+            sched_wait_prepare();
+        } else {
+            sched_yield();
+        }
     }
+    waiter = NO_WAITER;
     const uint32_t answer = c->id_and_status;
     q->head = (q->head + 1) % ENTRIES;
     if (q->head == 0) {
@@ -250,12 +274,30 @@ static bool create_io_queues(void)
     const struct command completions = {.opcode = ADMIN_CREATE_CQ,
                                         .data = {queues[1].completions_phys, 0},
                                         .dword10 = size_and_id,
-                                        .dword11 = 1}; /* contiguous, no interrupt */
+                                        .dword11 = 1u << 1 | 1}; /* interrupt 0, contiguous */
     const struct command commands = {.opcode = ADMIN_CREATE_SQ,
                                      .data = {queues[1].commands_phys, 0},
                                      .dword10 = size_and_id,
                                      .dword11 = 1u << 16 | 1}; /* answers in queue 1 */
     return run(0, &completions) && run(0, &commands);
+}
+
+/* The I/O queues again, from the start: a controller may tie a queue to its
+ * MSI-X entry only when the queue is made (QEMU's does). */
+static bool remake_io_queues(void)
+{
+    const struct command delete_sq = {.opcode = ADMIN_DELETE_SQ, .dword10 = 1};
+    const struct command delete_cq = {.opcode = ADMIN_DELETE_CQ, .dword10 = 1};
+    if (!run(0, &delete_sq) || !run(0, &delete_cq)) {
+        return false;
+    }
+    struct queue *q = &queues[1];
+    for (unsigned int i = 0; i < ENTRIES; i++) {
+        q->completions[i].id_and_status = 0;
+    }
+    q->tail = q->head = 0;
+    q->phase = 1;
+    return create_io_queues();
 }
 
 static uint64_t get64(const uint8_t *p)
@@ -304,6 +346,7 @@ static bool attach(const struct pci_function *function)
     if (bounce == NULL || !make_queue(&queues[0]) || !make_queue(&queues[1])) {
         return give_up("out of memory");
     }
+    write_reg(REG_INTMS, UINT32_MAX); /* until nvme_use_interrupts() */
     write_reg(REG_AQA, (ENTRIES - 1) << 16 | (ENTRIES - 1));
     write_reg64(REG_ASQ, queues[0].commands_phys);
     write_reg64(REG_ACQ, queues[0].completions_phys);
@@ -341,6 +384,7 @@ static bool attach(const struct pci_function *function)
     if (!block_register(&device)) {
         return give_up("the disk could not be registered as a block device");
     }
+    attached = true;
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
     console_write("[block] nvme0: \"");
     console_write(device.model);
@@ -349,6 +393,42 @@ static bool attach(const struct pci_function *function)
     console_write(number);
     console_write(" MiB\n");
     return true;
+}
+
+static void completion_interrupt(struct interrupt_frame *frame)
+{
+    (void)frame;
+    const uint32_t thread = waiter;
+    if (thread != NO_WAITER) {
+        sched_wake(thread);
+    }
+}
+
+void nvme_use_interrupts(void)
+{
+    if (!attached) {
+        return;
+    }
+    irq_register(IDT_IRQ_NVME, completion_interrupt);
+    const uint8_t vector = IDT_IRQ_BASE + IDT_IRQ_NVME;
+    const bool msix = pci_enable_msix(controller, lapic_id(), vector);
+    if (!msix && !pci_enable_msi(controller, lapic_id(), vector)) {
+        console_write("[nvme] no MSI: commands are polled\n");
+        return;
+    }
+    if (!msix) {
+        write_reg(REG_INTMC, 1);
+    }
+    mutex_lock(&nvme_mutex);
+    use_interrupts = remake_io_queues();
+    lost = lost || !use_interrupts; /* the queues are gone */
+    mutex_unlock(&nvme_mutex);
+    if (!use_interrupts) {
+        console_write("[nvme] the I/O queues could not be made again; the disk is not used\n");
+        return;
+    }
+    console_write(msix ? "[nvme] commands complete by interrupt (MSI-X, vector 0x36)\n"
+                       : "[nvme] commands complete by interrupt (MSI, vector 0x36)\n");
 }
 
 static const struct pci_match nvme_matches[] = {PCI_MATCH_CLASS(0x01, 0x08, 0x02)};
