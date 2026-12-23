@@ -6,6 +6,7 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/cpuid.h"
 #include "arch/x86_64/cpuid_decode.h"
+#include "arch/x86_64/io.h"
 #include "arch/x86_64/irq.h"
 #include "drivers/input/keyboard.h"
 #include "drivers/input/mouse.h"
@@ -4043,6 +4044,26 @@ static bool key_within(uint64_t ticks)
 #define LIMONCHO_SHOT_FRAMES   10 /* frames between two shots */
 #define LIMONCHO_FLASH_FRAMES  4
 
+/* A shot on the PC speaker: about 70 ms of tones changed at random every
+ * fraction of a millisecond, lower and lower, which the ear takes for a
+ * bang. The shell waits meanwhile. */
+static void limoncho_bang_sound(uint32_t *seed)
+{
+    const uint64_t tick_ns = pit_tick_length_ns();
+    uint64_t length = tick_ns == 0 ? 0 : 70000000u / tick_ns;
+    length = length < 2 ? 2 : length;
+    const uint64_t start = pit_ticks();
+    for (uint64_t elapsed; (elapsed = pit_ticks() - start) < length;) {
+        *seed = *seed * 1103515245u + 12345u;
+        const uint32_t top = (uint32_t)(1800 - 1600 * elapsed / length); /* Hz */
+        pit_speaker_tone(60 + (*seed >> 16) % top);
+        for (int i = 0; i < 150; i++) {
+            io_wait(); /* a microsecond or so each */
+        }
+    }
+    pit_speaker_off();
+}
+
 /* Limoncho fires: a flash at the muzzle and BANG! above it, and the
  * bullets fly to the screen's right edge. The shots fired; fewer if a key
  * stopped it (*stopped). */
@@ -4061,7 +4082,7 @@ static uint32_t limoncho_shoots(const struct framebuffer_info *fb, uint32_t left
     frame_ticks = frame_ticks == 0 ? 1 : frame_ticks;
 
     uint32_t bullets[LIMONCHO_SHOTS] = {0}; /* their left edges; 0: gone */
-    uint32_t fired = 0, flash = 0;
+    uint32_t fired = 0, flash = 0, seed = (uint32_t)pit_ticks();
     *stopped = false;
     for (uint32_t frame = 0;; frame++) {
         bool flying = false;
@@ -4090,6 +4111,7 @@ static uint32_t limoncho_shoots(const struct framebuffer_info *fb, uint32_t left
             bullets[fired++] = muzzle_x + 3 * pixel;
             flash = LIMONCHO_FLASH_FRAMES;
             flying = true;
+            limoncho_bang_sound(&seed);
         } else if (flash > 0 && --flash == 0) {
             framebuffer_fill_rect(muzzle_x, barrel_y - pixel, 3 * pixel, 4 * pixel, background);
             framebuffer_fill_rect(bang_x, bang_y, bang_w, bang_h, background);

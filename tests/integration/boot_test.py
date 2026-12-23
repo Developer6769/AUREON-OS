@@ -1971,7 +1971,21 @@ def build_command(args: argparse.Namespace) -> list[str]:
                    f"hostfwd=udp:127.0.0.1:{UDP_LISTEN_HOST_PORT}-:7777",
         "-device", ("virtio-net-pci" if args.case == "virtio" else "e1000e")
         + ",netdev=net0,addr=02.0,mac=52:54:00:12:34:56",
+        # The PC speaker, recorded (only while it sounds): limoncho's shots.
+        *(["-audiodev", f"wav,id=sound0,path={args.sound}", "-machine", "pcspk-audiodev=sound0"]
+          if args.case == "normal" and getattr(args, "sound", None) else []),
     ]
+
+
+def check_sound(wav: Path) -> str | None:
+    """None if the recording holds a loud sample (16-bit PCM after the
+    44-byte header QEMU writes)."""
+    if not wav.is_file():
+        return "QEMU recorded no sound file"
+    data = wav.read_bytes()[44:]
+    loud = any(abs(int.from_bytes(data[i:i + 2], "little", signed=True)) > 1000
+               for i in range(0, len(data) - 1, 2))
+    return None if loud else "the PC speaker made no sound (limoncho's shot)"
 
 
 def pump_lines(stream, sink: "queue.Queue[str | None]") -> None:
@@ -2096,6 +2110,9 @@ def run(args: argparse.Namespace) -> int:
     finally:
         stop(process)
 
+    if failure is None and args.case == "normal" and getattr(args, "sound", None):
+        failure = check_sound(Path(args.sound))
+
     # Collect anything printed before QEMU stopped.
     while True:
         try:
@@ -2150,7 +2167,8 @@ def run_with_fresh_vars(args: argparse.Namespace) -> int:
         ssdt = Path(scratch) / "battery.aml"
         ssdt.write_bytes(battery_ssdt.ssdt())
         return run(argparse.Namespace(**{**vars(args), "ovmf_vars": private_vars,
-                                         "monitor": monitor, "ssdt": ssdt}))
+                                         "monitor": monitor, "ssdt": ssdt,
+                                         "sound": Path(scratch) / "speaker.wav"}))
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

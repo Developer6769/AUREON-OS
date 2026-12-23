@@ -411,9 +411,12 @@ $(OVMF_VARS_COPY): $(OVMF_VARS)
 run: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
 	$(QEMU) $(QEMU_FLAGS) -display none -serial mon:stdio
 
-# With a display window (framebuffer), serial still on this terminal.
+# With a display window (framebuffer), serial still on this terminal, and
+# the PC speaker played through PulseAudio (WSLg and most Linux desktops
+# have it); `make run-gui AUDIO=` for none.
+AUDIO ?= -audiodev pa,id=sound0 -machine pcspk-audiodev=sound0
 run-gui: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
-	$(QEMU) $(QEMU_FLAGS) -serial mon:stdio
+	$(QEMU) $(QEMU_FLAGS) $(AUDIO) -serial mon:stdio
 
 # Freeze at startup and wait for GDB on localhost:1234. See docs/BUILDING.md.
 debug: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
