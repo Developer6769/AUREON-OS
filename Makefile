@@ -342,7 +342,7 @@ $(OBJ_DIR)/%.o: %.c | $(DEPS_STAMP)
 
 $(OBJ_DIR)/%.asm.o: %.asm
 	@mkdir -p $(dir $@)
-	$(NASM) $(KERNEL_NASMFLAGS) -MD $(@:.o=.d) -MP $< -o $@
+	$(NASM) $(KERNEL_NASMFLAGS) -i$(BUILD_DIR)/ -MD $(@:.o=.d) -MP $< -o $@
 
 # User programs (user/*.c): static ELF executables for ring 3, built into
 # the kernel image by kernel/programs.asm. Built without SSE all the same

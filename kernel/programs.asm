@@ -10,7 +10,7 @@ section .rodata
 global program_%1, program_%1_end
 align 16
 program_%1:
-    incbin %strcat("build/user/", %str(%1), ".elf")
+    incbin %strcat("user/", %str(%1), ".elf") ; under BUILD_DIR (-i)
 program_%1_end:
 %endmacro
 
