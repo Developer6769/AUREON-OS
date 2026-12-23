@@ -17,7 +17,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define WAIT_LIST_CAPACITY 16u /* SCHED_MAX_THREADS */
+#define WAIT_LIST_CAPACITY 64u /* SCHED_MAX_THREADS */
 
 struct wait_list {
     uint32_t ids[WAIT_LIST_CAPACITY]; /* ids[0] waited longest */
