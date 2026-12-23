@@ -280,6 +280,10 @@ void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
         }
         return;
     }
+    if ((in.flags & NET_TCP_SYN) != 0) {
+        send_ack(c); /* not on an open connection: old or forged (RFC 5961, 4.2) */
+        return;
+    }
     if ((in.flags & NET_TCP_ACK) != 0 && seq_after_or_equal(in.acknowledgment, c->send_unacked) &&
         seq_after_or_equal(c->send_next, in.acknowledgment)) {
         if (in.acknowledgment != c->send_unacked) {
@@ -292,7 +296,7 @@ void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
         c->send_unacked = in.acknowledgment;
         c->peer_window = in.window;
     }
-    bool acknowledge = in.payload_size > 0 || (in.flags & (NET_TCP_FIN | NET_TCP_SYN)) != 0;
+    bool acknowledge = in.payload_size > 0 || (in.flags & NET_TCP_FIN) != 0;
     if (in.sequence == c->receive_next && !c->fin_received) {
         /* In order: keep what fits; the peer resends the rest. */
         size_t take = in.payload_size;

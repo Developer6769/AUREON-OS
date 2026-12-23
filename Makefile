@@ -205,6 +205,7 @@ UNIT_TEST_LINK_test_dns := lib/dns.c
 UNIT_TEST_LINK_test_http := lib/http.c
 UNIT_TEST_LINK_test_tcp_congestion := lib/tcp_congestion.c
 UNIT_TEST_LINK_test_tcp := lib/net.c lib/tcp_congestion.c
+UNIT_TEST_LINK_test_tcp := lib/net.c lib/tcp_congestion.c
 UNIT_TEST_LINK_test_crc32 := lib/crc32.c
 UNIT_TEST_LINK_test_expr := lib/expr.c
 UNIT_TEST_LINK_test_sha256 := lib/sha256.c
