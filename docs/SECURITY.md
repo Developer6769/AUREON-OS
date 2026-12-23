@@ -202,7 +202,9 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 - The ARP cache adds new entries only from packets addressed to us, and
   never believes a claim to our own address.
 - Pings to the broadcast address are not answered.
-- `httpd` serves only files inside the directory it was given.
+- `httpd` serves only files inside the directory it was given. It runs in
+  user mode as the user who started it, and once it listens it can no
+  longer change files, start programs or open connections.
 
 ## Known weaknesses
 

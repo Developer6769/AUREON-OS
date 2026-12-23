@@ -106,7 +106,7 @@ ring 3, through 42 system calls; among them a shell (`/bin/sh`, started by
 |---|---|
 | The shell that boots | `/bin/sh` exists; left: line editing and completion in user space (a terminal control call), job control (Ctrl+C reaching a child), and the kernel shell's ~80 built-ins as programs |
 | Utilities | The basic ones are in `/bin`; the kernel shell's own versions are still what it runs first |
-| Network services (`httpd`, `wget`) | The TCP socket calls exist (`fetch` uses them); left: the programs themselves, and UDP |
+| Network services | `httpd` is a program (`user/httpd.c`) and gives up every right it does not need; left: `wget` (`fetch` does most of it), and UDP |
 | The desktop | Mapping the framebuffer (or a shared buffer) into a process, and mouse and keyboard events by system call |
 
 The order that keeps everything working: the process model and file

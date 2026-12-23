@@ -14,7 +14,7 @@ virtio-net. It has not been tested on real network hardware.
 | TCP | `kernel/tcp.c` | Implemented, simple (see limitations) |
 | DHCP | `lib/dhcp.c`, `net_dhcp()` | Unit-tested; at boot, then the lease is renewed (boot test) |
 | DNS | `lib/dns.c`, `net_lookup()` | Unit-tested; A records, following CNAMEs |
-| HTTP | `lib/http.c`; `wget` and `httpd` in `kernel/shell.c` | HTTP/1.0, no TLS |
+| HTTP | `lib/http.c`; `wget` in `kernel/shell.c`, `httpd` in `user/httpd.c` | HTTP/1.0, no TLS |
 | Random identifiers | `kernel/random.c` | ChaCha20 seeded from RDRAND where present, otherwise TSC timing |
 | TCP sockets for programs (`connect`, `listen`, `accept`, then `read`, `write_fd`, `close`) | `kernel/syscall.c` over `kernel/tcp.c` | Implemented; `fetch` (user/fetch.c) uses them; boot test |
 | IPv6, TLS, UDP sockets for programs | | Not implemented |
@@ -169,6 +169,8 @@ cryptographic. The boot log says which is in use:
 not followed. `httpd [dir] [port]` serves files from a directory: only GET
 and HEAD, request heads up to 2048 bytes (413 beyond it), and paths are
 resolved and refused (403) if they lead outside the served directory.
+`httpd` is a user program (`user/httpd.c`) and answers one connection at a
+time; a request has 5 s to arrive.
 
 The desktop's weather widget fetches `http://wttr.in/?format=...` (see
 `WEATHER_PATH` in `lib/weather.h`) by itself when the desktop opens and

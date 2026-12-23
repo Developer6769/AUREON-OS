@@ -349,7 +349,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # kernel saves at every thread switch (user/fputest.c).
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
-                 filetest fputest waitbench chmod whoami fuzz
+                 filetest fputest waitbench chmod whoami fuzz httpd
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -362,9 +362,18 @@ $(USER_DIR)/%.o: user/%.c Makefile user/aureon.h
 
 $(USER_DIR)/mv.o: user/cp.c
 
+# Parsers shared with the kernel.
+$(USER_DIR)/lib/%.o: lib/%.c lib/%.h Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
+
+$(USER_DIR)/httpd.o: USER_CFLAGS += -I.
+$(USER_DIR)/httpd.o: lib/http.h lib/path.h
+$(USER_DIR)/httpd.elf: $(USER_DIR)/lib/http.o $(USER_DIR)/lib/path.o
+
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld Makefile
 	$(LD) -m elf_x86_64 -nostdlib -static -pie --no-dynamic-linker \
-		-z max-page-size=0x1000 -z noexecstack -z norelro --strip-all -T user/user.ld $(USER_DIR)/crt0.o $< -o $@
+		-z max-page-size=0x1000 -z noexecstack -z norelro --strip-all -T user/user.ld $(filter %.o,$^) -o $@
 
 $(OBJ_DIR)/kernel/programs.asm.o: $(USER_ELFS)
 

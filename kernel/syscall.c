@@ -515,7 +515,7 @@ static int64_t sys_listen(uint64_t port)
     return listener < 0 ? network_error(listener) : socket_fd(listener, PROCESS_FILE_LISTENER);
 }
 
-static int64_t sys_accept(uint64_t fd)
+static int64_t sys_accept(uint64_t fd, uint64_t read_ms)
 {
     const struct process_file *f = process_file((int64_t)fd);
     if (f == NULL || f->mode != PROCESS_FILE_LISTENER) {
@@ -530,11 +530,23 @@ static int64_t sys_accept(uint64_t fd)
             return -1; /* the dispatcher ends the program */
         }
     }
-    return socket < 0 ? network_error(socket) : socket_fd(socket, PROCESS_FILE_SOCKET);
+    if (socket < 0) {
+        return network_error(socket);
+    }
+    const int64_t accepted = socket_fd(socket, PROCESS_FILE_SOCKET);
+    if (accepted >= 0) {
+        process_file(accepted)->read_ms = read_ms;
+    }
+    return accepted;
 }
 
 /* Read from a readable file or pipe end into the program's `buffer`
  * (already checked). */
+static uint64_t milliseconds(void)
+{
+    return pit_ticks() * (pit_tick_length_ns() / 1000u) / 1000u;
+}
+
 static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size)
 {
     if (f->mode == PROCESS_FILE_PIPE_READ) {
@@ -548,11 +560,15 @@ static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size)
     if (f->mode == PROCESS_FILE_SOCKET) {
         uint8_t chunk[PIPE_CHUNK];
         long got;
+        const uint64_t start = milliseconds();
         /* Short waits, so that a program asked to end does. */
         while ((got = tcp_receive(f->socket, chunk, size < sizeof chunk ? size : sizeof chunk,
                                   100)) == TCP_TIMEOUT) {
             if (sched_exit_requested()) {
                 return -1; /* the dispatcher ends the program */
+            }
+            if (f->read_ms != 0 && milliseconds() - start >= f->read_ms) {
+                break;
             }
         }
         if (got < 0) {
@@ -960,11 +976,6 @@ static int64_t sys_screen_size(void)
     return (int64_t)(columns << 16 | rows);
 }
 
-static uint64_t milliseconds(void)
-{
-    return pit_ticks() * (pit_tick_length_ns() / 1000u) / 1000u;
-}
-
 void syscall_dispatch(struct interrupt_frame *frame)
 {
     int64_t result = 0;
@@ -1092,7 +1103,7 @@ void syscall_dispatch(struct interrupt_frame *frame)
         result = sys_listen(frame->rdi);
         break;
     case SYS_ACCEPT:
-        result = sys_accept(frame->rdi);
+        result = sys_accept(frame->rdi, frame->rsi);
         break;
     case SYS_CHMOD:
         result = sys_chmod(frame->rdi, frame->rsi);
