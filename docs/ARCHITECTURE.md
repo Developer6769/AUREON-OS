@@ -80,7 +80,7 @@ tested in QEMU only, never on real hardware.
 | User-space shell and init | `user/sh.c`, `user/init.c`, `user/*.c` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |
 | Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse; no GUI programs |
 | Driver framework | | Missing: each driver is found and started by name from `kmain()` |
-| IOMMU | | Missing |
+| IOMMU | `drivers/pci/iommu.c`, `lib/dmar.c` | Implemented for Intel VT-d ([PCI.md](PCI.md#dma-isolation)): a page table per device; no interrupt remapping, no AMD-Vi |
 | Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers (47 suites), mtools interop, QEMU boot tests on two network cards, install, power, the PIC/PIT fallback, four CPUs, 22 fault-injection boots |
 
 ## Boot sequence

@@ -78,7 +78,45 @@ the first driver whose `attach()` returns true and is offered to no other.
 A driver switches its device on with `pci_enable()` and gets every page the
 device may touch from `dma_alloc()`, which gives zeroed contiguous memory.
 
+## DMA isolation
+
+On a machine with Intel VT-d the kernel switches the IOMMU on before any
+driver starts (`drivers/pci/iommu.c`). It reads the unit's address from the
+ACPI DMAR table (`lib/dmar.c`). Each device gets a page table of its own,
+which holds only:
+
+- the pages `dma_alloc()` gave that device, at their physical addresses,
+  until `dma_free()` takes them back;
+- the ranges firmware reserved for that device (RMRR), unless they overlap
+  memory the kernel uses.
+
+Everything else is blocked, and a device without a driver reaches nothing.
+Each blocked access raises an interrupt and is logged, up to 8 of them:
+`[iommu] blocked: device 0x0020 writing 0x0000000000264000, reason 0x05`
+(the device is bus, then device and function: 00:04.0).
+
+What it does not cover:
+
+- **Interrupts.** A device can still send any interrupt message: there is no
+  interrupt remapping.
+- **Devices under another unit**, usually Intel graphics: that unit stays
+  off, since its device goes on showing the screen from memory that firmware
+  set up.
+- **Devices behind a PCI Express to PCI bridge** use the bridge's id, which
+  has no page table: they do not work with the IOMMU on.
+- **AMD's IOMMU**, and QEMU's legacy virtio devices, which go around VT-d.
+
+`iommu=off` on the kernel's command line leaves it off. It has run only in
+QEMU, not on hardware.
+
 ## Verification
+
+- **DMA isolation** (`make test-iommu`): boots with `-device intel-iommu`
+  and uses the disk (SATA, then NVMe) and the network. QEMU's `edu` test
+  device copies to memory it was given, which must arrive, then to a page it
+  was not given and to one it gave back, which must stay as they were and be
+  reported (`iommu_self_test()`; a panic otherwise). `tests/unit/test_dmar.c`
+  parses sound tables and 20,000 damaged ones.
 
 - **Unit tests** (`tests/unit/test_pci.c`): addresses for each field and
   their limits, the low offset bits dropped, every bus, device and function

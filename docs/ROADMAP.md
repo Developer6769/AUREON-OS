@@ -76,10 +76,10 @@ Dependencies are in brackets.
    scheduler (its lock held across a context switch), the process table
    and the console (skipped by a panic). Per-CPU data (`smp_cpus[]`, found
    by LAPIC id) and per-CPU lock owners; `lock-twice` fault test. [none]
-7. **IOMMU (Intel VT-d):** DMAR parsing, a page table per device, a
-   `dma_alloc_pages(device, ...)` API used by e1000, virtio-net and AHCI,
-   translation on only once all three use it; DMA faults reported. QEMU
-   (`-device intel-iommu`) only, until tested on hardware. [none]
+7. **IOMMU (Intel VT-d)** (done, [PCI.md](PCI.md#dma-isolation)): a page
+   table per device, filled by `dma_alloc()`; blocked accesses reported;
+   `make test-iommu`. Not tried on hardware. Left: interrupt remapping,
+   AMD-Vi. [none]
 
 8. **Wait queues** (audit A10, done): `kernel/waitq.c`, no lost
    wake-ups (a per-thread wake-up flag); `wait`, thread end, pipes,

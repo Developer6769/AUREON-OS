@@ -133,6 +133,7 @@ make test-smp      # boot on four CPUs: stress, TLB shootdown, threads and progr
 make test-faults  # boot with each deliberate CPU fault, verify the reports
 make test-virtio  # the network on a virtio-net card
 make test-nvme    # the disk on an NVMe controller
+make test-iommu   # every device behind an Intel IOMMU
 make test-users   # accounts: log in, reboot, log in again
 make test-users-refused # what a user may not do
 make test-diskerror # a disk that fails a read, a write and a flush

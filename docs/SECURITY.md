@@ -214,8 +214,10 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 - **Randomness without RDRAND** is not cryptographic.
 - **No journal:** a write cut short leaves the volume sound, but the
   change is lost, and lost clusters remain until `checkfs -f`.
-- **Hardware is trusted** to do DMA only where the kernel asks: there is no
-  IOMMU.
+- **Hardware is trusted** to do DMA only where the kernel asks, unless the
+  machine has an Intel IOMMU: then a device reaches only the memory its
+  driver gave it ([PCI.md](PCI.md#dma-isolation)). AMD's IOMMU is not
+  supported, and interrupts that devices send are not checked.
 
 ## How it is tested
 

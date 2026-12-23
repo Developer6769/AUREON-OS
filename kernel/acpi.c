@@ -447,16 +447,17 @@ bool acpi_ready(void)
     return ready;
 }
 
-bool acpi_init(uint64_t rsdp_address)
+/* The root table (XSDT or RSDT) and its entries, or NULL. */
+static uint8_t *read_root(uint64_t rsdp_address, size_t *count, unsigned int *entry)
 {
     if (rsdp_address == 0) {
-        return false;
+        return NULL;
     }
     const uint64_t hhdm = (uint64_t)(uintptr_t)pmm_physical_to_virtual(0);
     const uint64_t rsdp_physical = rsdp_address >= hhdm ? rsdp_address - hhdm : rsdp_address;
     uint8_t rsdp[36];
     if (!copy_physical(rsdp, rsdp_physical, 20) || memcmp(rsdp, "RSD PTR ", 8) != 0) {
-        return false;
+        return NULL;
     }
     bool extended = rsdp[15] >= 2 && copy_physical(rsdp, rsdp_physical, 36) && le(rsdp + 24, 8);
     uint32_t root_length;
@@ -465,12 +466,40 @@ bool acpi_init(uint64_t rsdp_address)
         !checksum_ok(root, root_length)) {
         console_write("[acpi] root table malformed or bad checksum: ACPI not used\n");
         kfree(root);
-        return false;
+        return NULL;
     }
-    const unsigned int entry = extended ? 8 : 4;
-    size_t count = (root_length - 36) / entry;
-    if (count > MAX_TABLES) {
-        count = MAX_TABLES;
+    *entry = extended ? 8 : 4;
+    *count = (root_length - 36) / *entry;
+    if (*count > MAX_TABLES) {
+        *count = MAX_TABLES;
+    }
+    return root;
+}
+
+uint8_t *acpi_copy_table(uint64_t rsdp_address, const char *signature, uint32_t *length)
+{
+    size_t count;
+    unsigned int entry;
+    uint8_t *table = NULL;
+    uint8_t *root = read_root(rsdp_address, &count, &entry);
+    for (size_t i = 0; root != NULL && table == NULL && i < count; i++) {
+        uint8_t header[36];
+        const uint64_t address = le(root + 36 + i * entry, entry);
+        if (copy_physical(header, address, sizeof header) && memcmp(header, signature, 4) == 0) {
+            table = read_table(address, length);
+        }
+    }
+    kfree(root);
+    return table;
+}
+
+bool acpi_init(uint64_t rsdp_address)
+{
+    size_t count;
+    unsigned int entry;
+    uint8_t *root = read_root(rsdp_address, &count, &entry);
+    if (root == NULL) {
+        return false;
     }
     /* The FADT names the DSDT; the SSDTs come after it, in table order. */
     uint8_t *dsdt = NULL, *ecdt = NULL;

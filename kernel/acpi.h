@@ -16,6 +16,10 @@ struct madt_info;
  * False if there are no tables. */
 bool acpi_init(uint64_t rsdp_address);
 
+/* A copy (kfree it) of the first table with this 4-letter signature, its
+ * checksum not checked, or NULL. Works before acpi_init(). */
+uint8_t *acpi_copy_table(uint64_t rsdp_address, const char *signature, uint32_t *length);
+
 /* Whether acpi_init() loaded a namespace. */
 bool acpi_ready(void);
 

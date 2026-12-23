@@ -74,6 +74,9 @@ jobs:
       - name: An NVMe disk, and a disk with errors, in QEMU
         run: make test-nvme test-diskerror
 
+      - name: Devices behind an IOMMU (Intel VT-d) in QEMU
+        run: make test-iommu
+
       - name: User accounts and file permissions in QEMU
         run: make test-users test-users-refused
 

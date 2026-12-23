@@ -27,6 +27,7 @@
 #include "drivers/net/e1000.h"
 #include "drivers/net/nic.h"
 #include "drivers/net/virtio_net.h"
+#include "drivers/pci/iommu.h"
 #include "drivers/pci/pci.h"
 #include "drivers/serial/uart16550.h"
 #include "drivers/storage/ahci.h"
@@ -273,7 +274,7 @@ static void init_idt(void)
     if (!idt_is_loaded()) {
         panic("IDTR does not point at the kernel IDT");
     }
-    console_write("[idt] loaded: 32 exception gates, 20 IRQ gates, limit=0x0fff\n");
+    console_write("[idt] loaded: 32 exception gates, 23 IRQ gates, limit=0x0fff\n");
 }
 
 /*
@@ -670,6 +671,27 @@ static bool init_keyboard(void)
 }
 
 /* Find the PCI devices and list them in the boot log. */
+static const char *kernel_cmdline = "";
+/* Copied from Limine's response, which is in memory that gets reused. */
+static uint64_t rsdp_address;
+
+/* The machine's IOMMU, if it has one: on, unless iommu=off is on the command
+ * line. Before the drivers, so that no device runs without it. */
+static void init_iommu(void)
+{
+    uint32_t length;
+    uint8_t *dmar = acpi_copy_table(rsdp_address, "DMAR", &length);
+    if (dmar == NULL) {
+        return;
+    }
+    if (cmdline_value_equals(kernel_cmdline, "iommu", "off")) {
+        console_write("[iommu] iommu=off: devices can reach all memory\n");
+    } else {
+        iommu_init(dmar, length);
+    }
+    kfree(dmar);
+}
+
 static void init_pci(void)
 {
     char number[FORMAT_DEC_U64_BUFFER_SIZE];
@@ -690,10 +712,12 @@ static void init_pci(void)
         console_write("[pci]   (only the first 64 are listed)\n");
     }
 
+    init_iommu();
     /* In this order: of two disks, or two network cards, the first is used. */
     static const struct pci_driver *const drivers[] = {&ahci_driver, &nvme_driver, &e1000_driver,
                                                        &virtio_net_driver};
     pci_attach_drivers(drivers, sizeof drivers / sizeof drivers[0]);
+    iommu_self_test();
     if (nic_driver()[0] == '\0') {
         console_write("[net] no supported network card\n");
     }
@@ -709,7 +733,6 @@ __attribute__((noreturn)) static void idle_forever(void)
 }
 
 /* The command line copy, for the code that runs on the kernel stack. */
-static const char *kernel_cmdline = "";
 
 /*
  * The rest of boot, on the kernel's own stack. Nothing below may use the
@@ -858,10 +881,14 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     console_write(hex);
     console_write(", guard page below\n");
 
-    /* Nothing uses Limine's memory any more: no response is read past here. */
+    /* Nothing uses Limine's memory any more: no response is read once it is
+     * reclaimed below. */
     const struct limine_executable_file_response *kernel_file = executable_file_request.response;
     boot_files_capture(kernel_file != NULL ? kernel_file->executable_file : NULL,
                        module_request.response);
+    if (rsdp_request.response != NULL) {
+        rsdp_address = (uint64_t)(uintptr_t)rsdp_request.response->address;
+    }
     /* The parked CPUs run from bootloader memory: start them first. */
     init_lapic();
     if (smp_start(mp_request.response)) {
@@ -881,8 +908,7 @@ __attribute__((noreturn)) static void kmain_on_kernel_stack(void)
     net_dhcp();
     vfs_init();
     vfs_mount_disk();
-    acpi_init(rsdp_request.response != NULL ? (uint64_t)(uintptr_t)rsdp_request.response->address
-                                            : 0);
+    acpi_init(rsdp_address);
     /* The I/O APIC takes the IRQs over from the PICs, which stay as the
      * fallback: without one, or with ioapic=off on the command line. */
     if (cmdline_value_equals(kernel_cmdline, "ioapic", "off")) {

@@ -93,6 +93,7 @@ KERNEL_SRCS := \
 	drivers/input/mouse.c \
 	drivers/input/scancode.c \
 	drivers/pci/pci.c \
+	drivers/pci/iommu.c \
 	drivers/pci/pci_class.c \
 	drivers/rtc/rtc.c \
 	drivers/rtc/rtc_decode.c \
@@ -147,6 +148,7 @@ KERNEL_SRCS := \
 	lib/text_editor.c \
 	lib/aml.c \
 	lib/madt.c \
+	lib/dmar.c \
 	lib/byte_queue.c \
 	lib/string.c
 
@@ -184,6 +186,7 @@ UNIT_TEST_LINK_test_args := lib/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
 UNIT_TEST_LINK_test_line_editor := lib/line_editor.c
+UNIT_TEST_LINK_test_dmar := lib/dmar.c
 UNIT_TEST_LINK_test_pci := drivers/pci/pci_class.c
 UNIT_TEST_LINK_test_line_style := lib/line_style.c
 UNIT_TEST_LINK_test_rtc := drivers/rtc/rtc_decode.c
@@ -315,7 +318,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-users test-users-refused test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-iommu test-users test-users-refused test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -463,6 +466,13 @@ test-nvme: $(ISO_IMAGE)
 	rm -f $(TEST_DISK).nvme
 	truncate -s 64M $(TEST_DISK).nvme
 	$(BOOT_TEST) --case nvme --iso $(ISO_IMAGE) --disk $(TEST_DISK).nvme
+
+# Every device behind an Intel IOMMU, with a SATA and with an NVMe disk.
+test-iommu: $(ISO_IMAGE)
+	rm -f $(TEST_DISK).iommu $(TEST_DISK).iommu2
+	truncate -s 64M $(TEST_DISK).iommu $(TEST_DISK).iommu2
+	$(BOOT_TEST) --case iommu --iso $(ISO_IMAGE) --disk $(TEST_DISK).iommu
+	$(BOOT_TEST) --case iommu-nvme --iso $(ISO_IMAGE) --disk $(TEST_DISK).iommu2
 
 # User accounts on a blank disk, then the login that disk brings.
 test-users: $(ISO_IMAGE)
