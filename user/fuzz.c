@@ -7,7 +7,7 @@
  *   fuzz SEED run   one of those programs
  *
  * Left out: calls that wait for a key, a child, a connection or a pipe, that
- * end the program, that draw on the screen, or that take the program's own
+ * end the program, that write to the console, or that take the program's own
  * rights. The programs may not use the network or start others, and work in
  * /tmp/fuzz with names from there. A name can still come out of what the
  * kernel answered, so this is for a test machine.
@@ -39,6 +39,10 @@ static const char *const names[] = {
     "/tmp/fuzz", "/tmp/fuzz/a", "/tmp/fuzz/b", "/tmp/fuzz/d", "/tmp/fuzz/d/e", "a", "", ".", "d//e",
 };
 
+/* No pointers in it: a table of them is written to at the start, to add
+ * the program's address (crt0.c), and so lies in writable memory. */
+static const char read_only[64] = "nothing is written here";
+
 static long random_number(void)
 {
     static const long edges[] = {
@@ -66,7 +70,7 @@ static long random_pointer(void)
     const unsigned long r = next_random();
     switch (r % 16) {
     case 0:
-        return (long)&names; /* read-only */
+        return (long)read_only;
     case 1:
         return (long)&random_number; /* code */
     case 2:
