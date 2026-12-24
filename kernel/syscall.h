@@ -66,6 +66,8 @@
 #define SYS_UDP_OPEN    43 /* udp_open(port): a descriptor for a UDP port (0: any free one) */
 #define SYS_UDP_SEND    44 /* udp_send(fd, datagram): bytes sent */
 #define SYS_UDP_RECEIVE 45 /* udp_receive(fd, datagram): bytes received */
+#define SYS_PING        46 /* ping(echo): an ICMP echo request, and wait for the reply */
+#define SYS_TIMEOUT     47 /* timeout(fd, ms): how long a read of a connection waits */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)

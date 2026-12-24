@@ -57,6 +57,8 @@
 #define SYS_UDP_OPEN    43
 #define SYS_UDP_SEND    44
 #define SYS_UDP_RECEIVE 45
+#define SYS_PING        46
+#define SYS_TIMEOUT     47
 
 /* Rights restrict_rights() gives up. */
 #define DENY_WRITE   1ul /* changing files */
@@ -421,6 +423,36 @@ static inline long udp_send(long fd, const struct datagram *d)
 static inline long udp_receive(long fd, struct datagram *d)
 {
     return syscall3(SYS_UDP_RECEIVE, fd, (long)d, 0);
+}
+
+struct echo {
+    unsigned long address, sequence, timeout_ms; /* at most 10000 ms */
+    unsigned long rtt_ms, ttl;                   /* the reply's */
+};
+
+/* Send an ICMP echo request and wait for the reply: 0, or a negative
+ * error (ERR_NETWORK: none came in time). */
+static inline long ping(struct echo *e)
+{
+    return syscall3(SYS_PING, (long)e, 0, 0);
+}
+
+/* A read of connection `fd` that gets nothing for `ms` fails with
+ * ERR_NETWORK (0: it waits on). */
+static inline long timeout(long fd, unsigned long ms)
+{
+    return syscall3(SYS_TIMEOUT, fd, (long)ms, 0);
+}
+
+/* An IPv4 address as 10.0.2.15. */
+static inline void print_address(unsigned long address)
+{
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        print_number(address >> shift & 255);
+        if (shift > 0) {
+            print(".");
+        }
+    }
 }
 
 /* Give back a whole region from mmap, with the length given there. */

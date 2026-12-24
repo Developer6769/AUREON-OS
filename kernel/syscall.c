@@ -631,6 +631,44 @@ static int64_t sys_udp_receive(uint64_t fd, uint64_t address)
                : SYSCALL_ERROR_BAD_ADDRESS;
 }
 
+/* A program's `struct echo` (user/aureon.h). */
+struct user_echo {
+    uint64_t address, sequence, timeout_ms; /* in */
+    uint64_t rtt_ms, ttl;                   /* out */
+};
+
+#define PING_TIMEOUT_MAX 10000u
+
+static int64_t sys_ping(uint64_t address)
+{
+    if (process_denied(PROCESS_DENY_NETWORK)) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    struct user_echo e;
+    if (!user_range(address, sizeof e, true) || !copy_from_user(&e, address, sizeof e)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (e.address > UINT32_MAX || e.sequence > 65535 || e.timeout_ms > PING_TIMEOUT_MAX) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    uint8_t ttl;
+    if (!net_ping((net_ip)e.address, (uint16_t)e.sequence, e.timeout_ms, &e.rtt_ms, &ttl)) {
+        return SYSCALL_ERROR_NETWORK;
+    }
+    e.ttl = ttl;
+    return copy_to_user(address, &e, sizeof e) ? 0 : SYSCALL_ERROR_BAD_ADDRESS;
+}
+
+static int64_t sys_timeout(uint64_t fd, uint64_t ms)
+{
+    struct process_file *f = process_file((int64_t)fd);
+    if (f == NULL || f->mode != PROCESS_FILE_SOCKET) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    f->read_ms = ms;
+    return 0;
+}
+
 static int64_t sys_listen(uint64_t port)
 {
     if (process_denied(PROCESS_DENY_NETWORK)) {
@@ -1245,6 +1283,12 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_UDP_RECEIVE:
         result = sys_udp_receive(frame->rdi, frame->rsi);
+        break;
+    case SYS_PING:
+        result = sys_ping(frame->rdi);
+        break;
+    case SYS_TIMEOUT:
+        result = sys_timeout(frame->rdi, frame->rsi);
         break;
     case SYS_GETUSER:
         result = sys_getuser(frame->rdi);

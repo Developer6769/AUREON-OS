@@ -553,9 +553,7 @@ COMMANDS = [
     ("format", "disk [label]", "erase the disk: new FAT32"),
     ("df", "", "space used and free"),
     ("ifconfig", "", "the network card and addresses"),
-    ("nc", "host port [line ...]", "talk to a TCP server"),
     ("netstat", "", "network counters, connections and the ARP cache"),
-    ("ping", "host [count]", "send ICMP echo requests"),
     ("host", "name [server]", "look a name up in DNS"),
     ("wget", "url [file]", "download a file over HTTP"),
     ("sha256", "file ...", "SHA-256 digests of files"),
@@ -1059,6 +1057,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
      + ("ret",), [
         lit(f'{PROMPT}nc 10.0.2.2 {HTTP_URL.rsplit(":", 1)[1]} "GET /hello.txt HTTP/1.0" ""'),
         r"HTTP/1\.[01] 200 OK", lit("Hello over TCP!"), r"nc: [1-9][0-9]* bytes received"]),
+    (keys_for("nc 10.0.2.2 0") + ("ret",), [
+        lit(f"{PROMPT}nc 10.0.2.2 0"), lit("nc: the port is 1 to 65535")]),
+    (keys_for("sandbox ping 10.0.2.2 1") + ("ret",), [
+        lit(f"{PROMPT}sandbox ping 10.0.2.2 1"), lit("ping: 10.0.2.2: not allowed")]),
     (keys_for(f"host WWW.aureon.test {DNS_SERVER}") + ("ret",), [
         lit(f"{PROMPT}host WWW.aureon.test {DNS_SERVER}"),
         lit("WWW.aureon.test has address 192.0.2.10")]),
@@ -1157,6 +1159,12 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("echo bg > /tmp/sh2 &") + ("ret",), [
         lit(f"{SH_PROMPT}echo bg > /tmp/sh2 &"), r"\[[0-9]+\]"]),
     (keys_for("wait; cat /tmp/sh2") + ("ret",), [lit(f"{SH_PROMPT}wait; cat /tmp/sh2"), lit("bg")]),
+    # Two pings at once: each gets its own replies.
+    (keys_for("ping 10.0.2.2 3 > /tmp/sh2 &") + ("ret",), [
+        lit(f"{SH_PROMPT}ping 10.0.2.2 3 > /tmp/sh2 &"), r"\[[0-9]+\]"]),
+    (keys_for("ping 10.0.2.2 2; wait; grep sent /tmp/sh2") + ("ret",), [
+        lit(f"{SH_PROMPT}ping 10.0.2.2 2; wait; grep sent /tmp/sh2"),
+        lit("2 sent, 2 received"), lit("3 sent, 3 received")]),
     (keys_for("rm /tmp/shd/h /tmp/shd /tmp/sh1 /tmp/sh2; echo removed $?") + ("ret",), [
         lit(f"{SH_PROMPT}rm /tmp/shd/h /tmp/shd /tmp/sh1 /tmp/sh2; echo removed $?"),
         lit("removed 0")]),
@@ -1453,7 +1461,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("wget ftp://x/y") + ("ret",), [
         lit(f"{PROMPT}wget ftp://x/y"), lit("wget: not an http:// URL: ftp://x/y")]),
     (keys_for("ping bad..name") + ("ret",), [
-        lit(f"{PROMPT}ping bad..name"), lit("ping: bad..name: not a valid name")]),
+        lit(f"{PROMPT}ping bad..name"), lit("ping: bad..name: no such host")]),
     (keys_for("ifconfig") + ("ret",), [
         lit(f"{PROMPT}ifconfig"),
         lit("eth0  MAC 52:54:00:12:34:56, link up"),

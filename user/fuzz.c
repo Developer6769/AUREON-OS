@@ -118,7 +118,8 @@ static int run(void)
         SYS_READ,    SYS_WRITE_FD, SYS_SEEK,  SYS_CHDIR,     SYS_GETCWD,     SYS_STAT,
         SYS_DUP,     SYS_READDIR, SYS_WRITE_AT, SYS_SPAWN_IO, SYS_PIPE,      SYS_KILL,
         SYS_REMOVE,  SYS_MKDIR,  SYS_MMAP,    SYS_MUNMAP,    SYS_CONNECT,    SYS_LISTEN,
-        SYS_CHMOD,   SYS_GETUSER, SYS_LOOKUP, SYS_UDP_OPEN, SYS_UDP_SEND, SYS_UDP_RECEIVE, 200,
+        SYS_CHMOD,   SYS_GETUSER, SYS_LOOKUP, SYS_UDP_OPEN, SYS_UDP_SEND, SYS_UDP_RECEIVE,
+        SYS_PING,    SYS_TIMEOUT, 200,
     };
     for (size_t i = 0; i < sizeof area.before; i++) {
         area.before[i] = area.after[i] = GUARD;

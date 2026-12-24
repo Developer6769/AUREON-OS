@@ -28,6 +28,8 @@ PROGRAM sandbox
 PROGRAM fuzz
 PROGRAM httpd
 PROGRAM udp
+PROGRAM ping
+PROGRAM nc
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy
