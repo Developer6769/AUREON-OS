@@ -78,6 +78,9 @@ firmware and Limine into its own C kernel, which:
   the network address is in: on opening, every 30 minutes, and on W or a
   click), and
   a mouse pointer (PS/2 mouse on IRQ 12);
+- has windows in user space too: `desk` is a program that takes the screen
+  and shows up to three terminals, each with a shell, and the system's
+  state (Ctrl+T, Ctrl+S, Ctrl+N, Ctrl+W, Ctrl+Q, or the mouse);
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
   done starts a shell of 85 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,

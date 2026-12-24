@@ -68,6 +68,11 @@
 #define SYS_UDP_RECEIVE 45 /* udp_receive(fd, datagram): bytes received */
 #define SYS_PING        46 /* ping(echo): an ICMP echo request, and wait for the reply */
 #define SYS_TIMEOUT     47 /* timeout(fd, ms): how long a read of a connection waits */
+/* The whole screen, for one program at a time (kernel/screen.h). */
+#define SYS_SCREEN 48 /* screen(size): take it; its width and height. 0: give it back */
+#define SYS_DRAW   49 /* draw(picture): pixels onto it */
+#define SYS_EVENT  50 /* event(event): wait for a key, the mouse or a pipe */
+#define SYS_READY  51 /* ready(fds): which pipes would not make a read or a byte's write wait */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
@@ -81,6 +86,7 @@
 #define SYSCALL_ERROR_NETWORK     (-10) /* no network, no such host, timed out, port in use */
 #define SYSCALL_ERROR_REFUSED     (-11) /* connect: refused; read/write: reset by the peer */
 #define SYSCALL_ERROR_DENIED      (-12) /* a right given up, or the file permissions */
+#define SYSCALL_ERROR_BUSY        (-13) /* screen: another has it, or there is none */
 #define SYSCALL_ERROR_FILE        (-100)
 
 /* Handle the system call in `frame`, called from interrupt_dispatch(). */

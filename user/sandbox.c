@@ -1,6 +1,6 @@
 /*
  * user/sandbox.c - Run a program that may not change files, use the network
- * or start other programs: sandbox [-w] [-n] [-s] program [args ...]. Each
+ * start other programs or take the screen: sandbox [-w] [-n] [-s] program [args ...]. Each
  * option leaves it one of those rights: -w files, -n network, -s programs. It
  * still reads files, and writes to its standard output, wherever that goes.
  * The kernel enforces it (SYS_RESTRICT), also on whatever the program starts.
@@ -11,7 +11,7 @@
 
 int main(int argc, char **argv)
 {
-    unsigned long denied = DENY_WRITE | DENY_NETWORK | DENY_SPAWN;
+    unsigned long denied = DENY_WRITE | DENY_NETWORK | DENY_SPAWN | DENY_SCREEN;
     int at = 1;
     for (; at < argc && argv[at][0] == '-'; at++) {
         const char option = argv[at][1];

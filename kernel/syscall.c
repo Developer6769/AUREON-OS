@@ -9,11 +9,13 @@
 #include "drivers/input/keyboard.h"
 #include "drivers/timer/pit.h"
 #include "drivers/video/fb_console.h"
+#include "drivers/video/framebuffer.h"
 #include "kernel/console.h"
 #include "kernel/net.h"
 #include "kernel/pipe.h"
 #include "kernel/process.h"
 #include "kernel/sched.h"
+#include "kernel/screen.h"
 #include "kernel/tcp.h"
 #include "kernel/usercopy.h"
 #include "kernel/users.h"
@@ -1140,6 +1142,138 @@ static int64_t sys_screen_size(void)
     return (int64_t)(columns << 16 | rows);
 }
 
+static int64_t sys_screen(uint64_t out)
+{
+    if (out == 0) {
+        screen_give(sched_current_id());
+        return 0;
+    }
+    if (!user_range(out, 16, true)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (process_denied(PROCESS_DENY_SCREEN)) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    if (!screen_mine() && !screen_take()) {
+        return SYSCALL_ERROR_BUSY;
+    }
+    const struct framebuffer_info *fb = framebuffer_get();
+    const uint64_t size[2] = {fb->width, fb->height};
+    return copy_to_user(out, size, sizeof size) ? 0 : SYSCALL_ERROR_BAD_ADDRESS;
+}
+
+/* As user/aureon.h has them: 64-bit words. */
+struct user_picture {
+    uint64_t pixels, stride; /* 0x00RRGGBB, row by row; pixels from a row to the next */
+    uint64_t x, y, width, height;
+};
+
+static int64_t sys_draw(uint64_t address)
+{
+    struct user_picture p;
+    if (!copy_from_user(&p, address, sizeof p)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (!screen_mine()) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    const struct framebuffer_info *fb = framebuffer_get();
+    if (p.x > fb->width || p.width > fb->width - p.x || p.y > fb->height ||
+        p.height > fb->height - p.y || p.stride < p.width || p.stride > UINT32_MAX) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    if (p.pixels >= UINT64_MAX / 2) { /* so that no row's address wraps around */
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    return screen_draw(p.pixels, p.stride, (uint32_t)p.x, (uint32_t)p.y, (uint32_t)p.width,
+                       (uint32_t)p.height)
+               ? 0
+               : SYSCALL_ERROR_BAD_ADDRESS;
+}
+
+/* Which of the descriptors in the bits `fds` are pipes that would not make
+ * a read, or the write of a byte, wait; or an error if one is no pipe. */
+static int64_t ready_pipes(uint64_t fds)
+{
+    int64_t ready = 0;
+    for (int64_t fd = 0; fd < 64; fd++) {
+        if ((fds & 1ull << fd) == 0) {
+            continue;
+        }
+        const struct process_file *f = process_file(fd);
+        if (f == NULL ||
+            (f->mode != PROCESS_FILE_PIPE_READ && f->mode != PROCESS_FILE_PIPE_WRITE)) {
+            return SYSCALL_ERROR_BAD_FD;
+        }
+        const bool now =
+            f->mode == PROCESS_FILE_PIPE_READ ? pipe_readable(f->pipe) : pipe_writable(f->pipe);
+        ready |= now ? (int64_t)1 << fd : 0;
+    }
+    return ready;
+}
+
+struct user_event {
+    uint64_t timeout_ms, fds; /* in: 0: do not wait; pipes read from, a bit each */
+    int64_t key;              /* out: -1: none */
+    uint64_t x, y, buttons, clicks;
+    int64_t wheel;
+};
+
+static int64_t sys_event(uint64_t address)
+{
+    struct user_event e;
+    if (!user_range(address, sizeof e, true) || !copy_from_user(&e, address, sizeof e)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    if (!screen_mine()) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    if (ready_pipes(e.fds) < 0) {
+        return SYSCALL_ERROR_BAD_FD;
+    }
+    for (int64_t fd = 0; fd < PROCESS_FILES; fd++) {
+        if ((e.fds & 1ull << fd) != 0 && process_file(fd)->mode != PROCESS_FILE_PIPE_READ) {
+            return SYSCALL_ERROR_BAD_FD;
+        }
+    }
+    const uint64_t tick_ms = pit_tick_length_ns() / 1000000u;
+    const uint64_t start = pit_ticks();
+    const uint64_t limit =
+        tick_ms == 0 ? e.timeout_ms : e.timeout_ms / tick_ms + (e.timeout_ms % tick_ms != 0);
+    struct screen_mouse mouse;
+    char key = 0;
+    bool typed, happened;
+    for (;;) {
+        wait_prepare(&input_wait); /* before the checks: kernel/waitq.h */
+        for (int64_t fd = 0; fd < PROCESS_FILES; fd++) {
+            if ((e.fds & 1ull << fd) != 0) {
+                wait_prepare(pipe_read_queue(process_file(fd)->pipe));
+            }
+        }
+        const bool used = screen_mouse_take(&mouse);
+        typed = keyboard_read_char(&key);
+        happened = typed || used || ready_pipes(e.fds) != 0;
+        const uint64_t waited = pit_ticks() - start;
+        if (happened || waited >= limit || sched_exit_requested()) {
+            break;
+        }
+        wait_sleep(limit - waited);
+    }
+    for (int64_t fd = 0; fd < PROCESS_FILES; fd++) {
+        if ((e.fds & 1ull << fd) != 0) {
+            wait_finish(pipe_read_queue(process_file(fd)->pipe));
+        }
+    }
+    wait_finish(&input_wait);
+    e.key = typed ? (uint8_t)key : -1;
+    e.x = mouse.x;
+    e.y = mouse.y;
+    e.buttons = mouse.buttons;
+    e.clicks = mouse.clicks;
+    e.wheel = mouse.wheel;
+    return copy_to_user(address, &e, sizeof e) ? happened : SYSCALL_ERROR_BAD_ADDRESS;
+}
+
 void syscall_dispatch(struct interrupt_frame *frame)
 {
     int64_t result = 0;
@@ -1289,6 +1423,18 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_TIMEOUT:
         result = sys_timeout(frame->rdi, frame->rsi);
+        break;
+    case SYS_SCREEN:
+        result = sys_screen(frame->rdi);
+        break;
+    case SYS_DRAW:
+        result = sys_draw(frame->rdi);
+        break;
+    case SYS_EVENT:
+        result = sys_event(frame->rdi);
+        break;
+    case SYS_READY:
+        result = ready_pipes(frame->rdi);
         break;
     case SYS_GETUSER:
         result = sys_getuser(frame->rdi);

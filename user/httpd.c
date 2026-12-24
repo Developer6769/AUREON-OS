@@ -290,7 +290,7 @@ int main(int argc, char **argv)
         print_error("httpd", "cannot listen", listener);
         return 1;
     }
-    const unsigned long all = DENY_WRITE | DENY_NETWORK | DENY_SPAWN;
+    const unsigned long all = DENY_WRITE | DENY_NETWORK | DENY_SPAWN | DENY_SCREEN;
     if (restrict_rights(all, all) != 0) {
         print("httpd: could not give up its rights\n");
         return 1;

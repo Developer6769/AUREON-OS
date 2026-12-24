@@ -60,7 +60,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 36 | `connect` | host, port | a TCP connection to `host` (a name, looked up with DNS, or a dotted address); a descriptor for `read`, `write_fd` and `close`; -10 or -11 |
 | 37 | `listen` | port | listens on TCP `port`; a descriptor for `accept` and `close`; -10 if the port is taken |
 | 38 | `accept` | fd, read ms | waits for the next connection to the listened port; its descriptor. A `read` of it that gets nothing for `read ms` fails with -10 (0: it waits on) |
-| 39 | `restrict` | own, children | gives up rights for good, for the program itself and for every program it starts: 1 changing files (`write_file`, `append_file`, `open` to write or append, `remove`, `mkdir`), 2 the network (`connect`, `listen`, `lookup`, `udp_open`, `ping`), 4 starting programs (`spawn`, `spawn_io`); what is open stays usable; -3 for any other bit |
+| 39 | `restrict` | own, children | gives up rights for good, for the program itself and for every program it starts: 1 changing files (`write_file`, `append_file`, `open` to write or append, `remove`, `mkdir`), 2 the network (`connect`, `listen`, `lookup`, `udp_open`, `ping`), 4 starting programs (`spawn`, `spawn_io`), 8 taking the screen (`screen`); what is open stays usable; -3 for any other bit |
 | 40 | `chmod` | path, mode | sets the permission bits (octal, at most 07777); -12 unless the caller owns it or is root; -118 on the disk, /proc and /dev, where they are fixed |
 | 41 | `getuser` | name | the user id the program runs as (0: root); its name, padded with NULs, into 16 bytes unless `name` is 0 |
 | 42 | `lookup` | name | the IPv4 address of a host (10.0.2.15 is 0x0a00020f); -10 if there is none |
@@ -69,6 +69,19 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 45 | `udp_receive` | fd, datagram | waits at most `timeout_ms` (0: no limit) for a datagram, puts it in `data` (what is beyond `size` is dropped) and its sender in `address` and `port`; its size, or -10 |
 | 46 | `ping` | echo | sends an ICMP echo request and waits for its reply; 0, or -10 if none came (or 8 are waited for already) |
 | 47 | `timeout` | fd, ms | a `read` of connection `fd` that gets nothing for `ms` fails with -10 (0: it waits on); 0 |
+| 48 | `screen` | size | takes the whole screen; its width and height, two 64-bit words. -13 while something else has it. 0 as the address gives it back, and so does the program's end |
+| 49 | `draw` | picture | copies pixels to the screen; -12 without the screen, -3 if they would not all lie on it |
+| 50 | `event` | event | waits for a key, the mouse or a pipe; 1, or 0 after the time; -12 without the screen |
+| 51 | `ready` | fds | which of the pipe ends in the bits `fds` (bit n: descriptor n) would not make a `read`, or the `write_fd` of one byte, wait, in the same bits; -6 if one is not a pipe |
+
+A picture is six 64-bit words: `pixels` (0x00RRGGBB, 32 bits each, row by
+row), `stride` (pixels from one row to the next), `x`, `y`, `width`,
+`height`. An event is eight: `timeout_ms` (0: do not wait) and `fds` (read
+ends of pipes, as in `ready`) go in; `key` (-1: none), the pointer's `x` and
+`y`, `buttons` held (1 left, 2 right, 4 middle), `clicks` of the left button
+since the last event and `wheel` notches come out. The framebuffer is not
+mapped into programs: one that has lost the screen can then draw nothing on
+it, and the kernel alone knows its pixel format.
 
 An echo is five 64-bit words: `address`, `sequence` and `timeout_ms` (at
 most 10000) go in; `rtt_ms` and `ttl` come out.
@@ -134,6 +147,7 @@ one stopped with Ctrl+C with 130, one killed with 137.
 | -10 | network: none, no such host, timed out, or the port is in use |
 | -11 | connection refused, or reset by the peer |
 | -12 | not allowed: a right given up with `restrict`, or the file's permissions |
+| -13 | `screen`: something else has the screen, or there is none |
 | -101 | no such file or directory |
 | -102 | already exists |
 | -103 | not a directory |

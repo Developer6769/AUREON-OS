@@ -59,11 +59,16 @@
 #define SYS_UDP_RECEIVE 45
 #define SYS_PING        46
 #define SYS_TIMEOUT     47
+#define SYS_SCREEN      48
+#define SYS_DRAW        49
+#define SYS_EVENT       50
+#define SYS_READY       51
 
 /* Rights restrict_rights() gives up. */
 #define DENY_WRITE   1ul /* changing files */
 #define DENY_NETWORK 2ul
 #define DENY_SPAWN   4ul /* starting programs */
+#define DENY_SCREEN  8ul /* taking the screen */
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
@@ -79,6 +84,7 @@
 #define ERR_NETWORK     (-10)
 #define ERR_REFUSED     (-11)
 #define ERR_DENIED      (-12)
+#define ERR_BUSY        (-13)
 #define ERR_NOT_FOUND   (-101)
 #define ERR_EXISTS      (-102)
 #define ERR_NOT_DIR     (-103)
@@ -248,9 +254,9 @@ static inline long wait_program(long id)
 }
 
 /* Open files: a descriptor, or a negative error. */
-#define OPEN_READ   0
-#define OPEN_WRITE  1 /* made if missing, emptied */
-#define OPEN_APPEND 2 /* made if missing, kept */
+#define OPEN_READ      0
+#define OPEN_WRITE     1 /* made if missing, emptied */
+#define OPEN_APPEND    2 /* made if missing, kept */
 #define OPEN_DIRECTORY 3 /* a directory, for readdir */
 
 static inline long open(const char *path, int mode)
@@ -444,6 +450,54 @@ static inline long timeout(long fd, unsigned long ms)
     return syscall3(SYS_TIMEOUT, fd, (long)ms, 0);
 }
 
+/* Take the whole screen, for draw() and wait_event(): 0, its width and
+ * height in pixels in `size`. The console is back when it is given back or
+ * the program ends. */
+static inline long take_screen(unsigned long size[2])
+{
+    return syscall3(SYS_SCREEN, (long)size, 0, 0);
+}
+
+static inline void give_screen(void)
+{
+    syscall3(SYS_SCREEN, 0, 0, 0);
+}
+
+struct picture {
+    const unsigned int *pixels; /* 0x00RRGGBB, row by row */
+    unsigned long stride;       /* pixels from one row to the next */
+    unsigned long x, y, width, height;
+};
+
+/* Copy the picture to the screen, on which all of it must lie. */
+static inline long draw(const struct picture *p)
+{
+    return syscall3(SYS_DRAW, (long)p, 0, 0);
+}
+
+struct event {
+    unsigned long timeout_ms, fds; /* to wait at most; pipes to wait for too, a bit each */
+    long key;                      /* -1: none */
+    unsigned long x, y;            /* the pointer */
+    unsigned long buttons;         /* held: 1 left, 2 right, 4 middle */
+    unsigned long clicks;          /* presses of the left button */
+    long wheel;                    /* notches toward the user */
+};
+
+/* Wait for a key, the mouse, or a pipe that can be read: 1, or 0 after the
+ * time. For the program that has the screen. */
+static inline long wait_event(struct event *e)
+{
+    return syscall3(SYS_EVENT, (long)e, 0, 0);
+}
+
+/* Which of the pipe ends in the bits `fds` would not make a read, or the
+ * write of a byte, wait. */
+static inline long ready(unsigned long fds)
+{
+    return syscall3(SYS_READY, (long)fds, 0, 0);
+}
+
 /* An IPv4 address as 10.0.2.15. */
 static inline void print_address(unsigned long address)
 {
@@ -564,6 +618,8 @@ static inline const char *error_name(long error)
         return "connection refused";
     case ERR_DENIED:
         return "not allowed";
+    case ERR_BUSY:
+        return "in use, or not there";
     case ERR_NOT_CHILD:
         return "not a child";
     case ERR_BAD_ADDRESS:

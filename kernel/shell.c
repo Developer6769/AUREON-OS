@@ -31,6 +31,7 @@
 #include "kernel/procfs.h"
 #include "kernel/programs.h"
 #include "kernel/sched.h"
+#include "kernel/screen.h"
 #include "kernel/tcp.h"
 #include "kernel/users.h"
 #include "kernel/version.h"
@@ -3946,7 +3947,10 @@ static void show_limoncho(void)
         console_write("limoncho: the screen is too small\n");
         return;
     }
-    fb_console_set_hidden(true); /* the console keeps its text meanwhile */
+    if (!screen_take()) { /* the console keeps its text meanwhile */
+        console_write("limoncho: a program has the screen\n");
+        return;
+    }
     framebuffer_fill_rect(0, 0, fb->width, fb->height, limoncho_color('.'));
     const uint32_t pixel = 12;
     const uint32_t left = (fb->width - 32 * pixel) / 2;
@@ -3968,7 +3972,7 @@ static void show_limoncho(void)
                       hint, 2, framebuffer_color(0x80, 0x88, 0x98));
         (void)wait_for_char(); /* a key that stopped it was taken already */
     }
-    fb_console_set_hidden(false);
+    screen_give(sched_current_id());
     console_write("limoncho: ");
     write_dec(shots);
     console_write(shots == 1 ? " shot" : " shots");
@@ -4145,7 +4149,7 @@ static void command_desktop(size_t argc, char **argv)
                                              idle_ticks_for_input};
     if (!desktop_run(&host)) {
         console_write(argv[0]);
-        console_write(": needs the framebuffer and 8 MiB of memory\n");
+        console_write(": needs the framebuffer, which no other program has, and 8 MiB of memory\n");
     }
 }
 

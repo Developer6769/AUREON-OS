@@ -30,6 +30,7 @@ PROGRAM httpd
 PROGRAM udp
 PROGRAM ping
 PROGRAM nc
+PROGRAM desk
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy

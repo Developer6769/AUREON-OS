@@ -1267,6 +1267,22 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}neofetch"), r".* root@aureon", r".* OS       AUREON OS 0\.1\.0-dev x86_64",
         r".* Shell    aureon, [0-9]+ commands, [0-9]+ programs",
         r".* Memory   [0-9]+ MiB / [0-9]+ MiB"]),
+    # Windows in user space: shells in terminals, the system's state; the
+    # console is back when desk leaves, and when Ctrl+C ends it.
+    (keys_for("sandbox desk") + ("ret",), [
+        lit(f"{PROMPT}sandbox desk"), lit("desk: the screen: not allowed")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),)
+     + keys_for("echo from the window > /tmp/w") + ("ret", "ctrl-s",
+      DesktopCheck("System | Ctrl+N next, Ctrl+W close"), "ctrl-t",
+      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-n",
+      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close")) + keys_for("exit")
+     + ("ret", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-w", "ctrl-w",
+        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
+        lit("desk: 2 terminals were open")]),
+    (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
     # The desktop: icons, chosen with the keyboard and the mouse.
     (keys_for("echo x > /zz.txt") + ("ret",), [lit(f"{PROMPT}echo x > /zz.txt")]),
     (keys_for("sleep 1000 &") + ("ret",), [
