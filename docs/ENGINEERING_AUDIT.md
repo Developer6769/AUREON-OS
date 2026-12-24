@@ -45,8 +45,8 @@ Run in WSL (Ubuntu 24.04, clang 18) on `858d28b`:
   and `/bin/sh` exist; the kernel shell (`kernel/shell.c`, 4.4 k lines)
   is still the one that boots.
 - **Files:** a VFS in `kernel/vfs.c` routing paths to a RAM tree
-  (`lib/ramfs.c`), `/proc`, `/dev`, and `/disk` (FAT12/16/32 read-write,
-  ext2 read-only). No inodes or open-file objects inside the VFS: the
+  (`lib/ramfs.c`), `/proc`, `/dev`, and `/disk` (FAT12/16/32 or ext2,
+  read-write). No inodes or open-file objects inside the VFS: the
   per-process descriptor table (`kernel/process.c`) keeps a path and an
   offset.
 - **Drivers:** PCI scan (`drivers/pci`), AHCI, e1000/e1000e, virtio-net,
@@ -185,6 +185,8 @@ Smaller findings from the same pass:
   `tests/unit/test_tcp.c` runs it against a hostile peer. Sending data on
   SYNs too, it found that such data was taken into an open connection, one byte off.
 - **ext2** is read-only; FAT is the only writable disk filesystem.
+  **Fixed:** `lib/ext2.c` writes too, checked by `e2fsck` in
+  `tests/unit/test_ext2.c` and `make test-ext2`.
 
 **Selected next task: W1, wait queues.** It has no dependencies, it is
 small (the primitives `sched_sleep` and `sched_wake` exist), and W2 (I/O

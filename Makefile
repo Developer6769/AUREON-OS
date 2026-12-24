@@ -320,7 +320,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-iommu test-usb test-users test-users-refused test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-iommu test-usb test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -501,6 +501,21 @@ test-users-refused: $(ISO_IMAGE)
 	rm -f $(TEST_DISK).refused
 	truncate -s 64M $(TEST_DISK).refused
 	$(BOOT_TEST) --case users-refused --iso $(ISO_IMAGE) --disk $(TEST_DISK).refused
+
+# An ext2 disk (needs e2fsprogs): e2fsck must find nothing to say about what
+# was written, then it is marked as if a change had been cut short.
+test-ext2: $(ISO_IMAGE)
+	rm -rf $(TEST_DISK).ext2 $(BUILD_DIR)/ext2-tree
+	mkdir -p $(BUILD_DIR)/ext2-tree
+	echo "hello ext2" > $(BUILD_DIR)/ext2-tree/hello.txt
+	mke2fs -q -t ext2 -E root_owner=0:0 -L AUREON-EXT2 -d $(BUILD_DIR)/ext2-tree $(TEST_DISK).ext2 64M
+	debugfs -w -R "sif /hello.txt uid 0" $(TEST_DISK).ext2 # whoever builds this
+	$(BOOT_TEST) --case ext2 --iso $(ISO_IMAGE) --disk $(TEST_DISK).ext2
+	e2fsck -fn $(TEST_DISK).ext2
+	debugfs -R "dump /d/sh $(BUILD_DIR)/ext2-tree/sh" $(TEST_DISK).ext2
+	cmp $(USER_DIR)/sh.elf $(BUILD_DIR)/ext2-tree/sh
+	debugfs -w -R "ssv state 0" $(TEST_DISK).ext2
+	$(BOOT_TEST) --case ext2-marked --iso $(ISO_IMAGE) --disk $(TEST_DISK).ext2
 
 # Install on a blank disk from the ISO, then boot that disk alone.
 test-install: $(ISO_IMAGE)

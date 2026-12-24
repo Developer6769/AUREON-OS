@@ -4,6 +4,7 @@
 #include "kernel/vfs.h"
 
 #include "arch/x86_64/cpu.h"
+#include "drivers/rtc/rtc.h"
 #include "kernel/block.h"
 #include "kernel/console.h"
 #include "kernel/devfs.h"
@@ -28,9 +29,10 @@ static struct ramfs memory_fs;
 static bool memory_ready;
 static struct fat_fs disk_fs;
 static bool disk_mounted;
-/* A disk without FAT that holds ext2 is mounted from it, read-only. */
+/* A disk without FAT that holds ext2 is mounted from it. */
 static struct ext2_fs disk_ext2;
 static bool disk_is_ext2;
+static bool disk_keeps_files; /* it could be written when it was mounted */
 /* What one user's files in memory may take, root's excepted, and what each
  * file or directory counts as besides its bytes. */
 #define USER_MEMORY_FILES_MAX (16u << 20)
@@ -224,8 +226,30 @@ static enum vfs_error from_ext2(enum ext2_result e)
         return VFS_IS_DIRECTORY;
     case EXT2_CORRUPT:
         return VFS_DAMAGED;
+    case EXT2_READ_ONLY:
+        return VFS_READ_ONLY;
+    case EXT2_EXISTS:
+        return VFS_EXISTS;
+    case EXT2_NOT_EMPTY:
+        return VFS_NOT_EMPTY;
+    case EXT2_BAD_NAME:
+        return VFS_BAD_NAME;
+    case EXT2_FULL:
+        return VFS_FULL;
+    case EXT2_TOO_BIG:
+        return VFS_TOO_BIG;
     }
     return VFS_IO_ERROR;
+}
+
+/* The ext2 volume, about to change: with the time for the inodes. */
+static struct ext2_fs *changing_ext2(void)
+{
+    struct rtc_date date;
+    /* Without a clock, some valid time: 0 would say that a deleted file was
+     * never deleted. */
+    disk_ext2.now = rtc_read(&date) == 0 ? rtc_unix_time(&date) : 1767225600; /* 2026 */
+    return &disk_ext2;
 }
 
 static bool disk_write(void *context, uint64_t lba, uint32_t count, const void *buffer)
@@ -268,7 +292,13 @@ static void log_mount(void)
     console_write(number);
     console_write(" MiB free\n");
     if (disk_is_ext2) {
-        console_write("[fs] " VFS_DISK_PATH ": ext2 is mounted read-only\n");
+        if (!disk_ext2.clean) {
+            console_write("[fs] " VFS_DISK_PATH ": not cleanly unmounted (a change was cut short): "
+                          "read-only until e2fsck has checked it\n");
+        } else if (!disk_ext2.writable) {
+            console_write("[fs] " VFS_DISK_PATH
+                          ": read-only: it has features only reading is safe with\n");
+        }
     } else if (disk_fs.mounted_dirty) {
         console_write("[fs] " VFS_DISK_PATH ": not cleanly unmounted (a change was cut short); "
                       "run checkfs -f\n");
@@ -286,9 +316,11 @@ enum vfs_error vfs_mount_disk(void)
     const enum fat_result r = fat_mount(&disk_fs, &device);
     disk_is_ext2 = false;
     if (r == FAT_NOT_FAT) {
-        const struct ext2_device ext2 = {device.context, disk_read, device.sectors};
+        const struct ext2_device ext2 = {device.context, disk_read, device.sectors, disk_write,
+                                         disk_flush};
         disk_is_ext2 = ext2_mount(&disk_ext2, &ext2) == EXT2_OK;
     }
+    disk_keeps_files = r == FAT_OK || (disk_is_ext2 && disk_ext2.writable);
     disk_mounted = r == FAT_OK || disk_is_ext2;
     unlock(VFS_OK);
     if (!disk_mounted) {
@@ -355,6 +387,11 @@ const char *vfs_disk_type(void)
         return "ext2";
     }
     return disk_fs.type == 12 ? "FAT12" : disk_fs.type == 16 ? "FAT16" : "FAT32";
+}
+
+bool vfs_disk_keeps_files(void)
+{
+    return disk_mounted && disk_keeps_files;
 }
 
 bool vfs_disk_usage(char label[12], uint64_t *total, uint64_t *free)
@@ -586,55 +623,51 @@ enum vfs_error vfs_access(const char *path, unsigned int want)
     return unlock(owner_of(path, &owner) ? VFS_OK : VFS_NOT_FOUND);
 }
 
-/* The file in memory whose owner or bits the caller may change. */
-static enum vfs_error owned_node(const char *path, struct ramfs_node **node)
+/* Set the owner (if `uid` is not NULL) and the permission bits (if `mode` is
+ * not) of `path`. The bits are its owner's to set, the owner root's. */
+static enum vfs_error set_owner(const char *path, const uint32_t *uid, const uint16_t *mode)
 {
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    lock();
     const enum vfs_error denied = permit(path, 0);
     if (denied != VFS_OK) {
-        return denied;
+        return unlock(denied);
     }
-    if (on_disk(path) != NULL || path_within(path, PROCFS_PATH) || path_within(path, DEVFS_PATH)) {
-        return VFS_NO_OWNERS;
+    const char *disk_path = on_disk(path);
+    if ((disk_path != NULL && !disk_is_ext2) || path_within(path, PROCFS_PATH) ||
+        path_within(path, DEVFS_PATH)) {
+        return unlock(VFS_NO_OWNERS);
     }
-    enum ramfs_error e;
-    *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
-    return from_ramfs(e);
+    struct owner owner;
+    if (!owner_of(path, &owner)) {
+        return unlock(VFS_NOT_FOUND);
+    }
+    const uint32_t caller = sched_current_uid();
+    if (caller != 0 && (uid != NULL || caller != owner.uid)) {
+        return unlock(VFS_DENIED);
+    }
+    owner.uid = uid != NULL ? *uid : owner.uid;
+    owner.mode = mode != NULL ? *mode & 07777 : owner.mode;
+    if (disk_path != NULL) {
+        return unlock(from_ext2(
+            ext2_set_owner(changing_ext2(), *disk_path ? disk_path : "/", owner.uid, owner.mode)));
+    }
+    struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, NULL);
+    node->uid = owner.uid;
+    node->mode = owner.mode;
+    return unlock(VFS_OK);
 }
 
 enum vfs_error vfs_chmod(const char *path, uint16_t mode)
 {
-    if (!memory_ready) {
-        return VFS_NO_MEMORY;
-    }
-    lock();
-    struct ramfs_node *node;
-    const enum vfs_error error = owned_node(path, &node);
-    if (error != VFS_OK) {
-        return unlock(error);
-    }
-    const uint32_t uid = sched_current_uid();
-    if (uid != 0 && uid != node->uid) {
-        return unlock(VFS_DENIED);
-    }
-    node->mode = mode & 07777;
-    return unlock(VFS_OK);
+    return set_owner(path, NULL, &mode);
 }
 
 enum vfs_error vfs_chown(const char *path, uint32_t uid)
 {
-    if (!memory_ready) {
-        return VFS_NO_MEMORY;
-    }
-    if (sched_current_uid() != 0) {
-        return VFS_DENIED;
-    }
-    lock();
-    struct ramfs_node *node;
-    const enum vfs_error error = owned_node(path, &node);
-    if (error == VFS_OK) {
-        node->uid = uid;
-    }
-    return unlock(error);
+    return sched_current_uid() != 0 ? VFS_DENIED : set_owner(path, &uid, NULL);
 }
 
 enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat)
@@ -997,7 +1030,11 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
     }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
-        return unlock(VFS_READ_ONLY);
+        if (size > 0xffffffffu) {
+            return unlock(VFS_TOO_BIG);
+        }
+        return unlock(from_ext2(ext2_write(changing_ext2(), disk_path, data, (uint32_t)size, append,
+                                           sched_current_uid())));
     }
     if (disk_path != NULL) {
         if (size > 0xffffffffu) {
@@ -1020,7 +1057,7 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
 }
 
 /* Under the lock from the read to the write, so that no other write is lost.
- * shortcut: the whole file is read and written again, O(file size) per
+ * shortcut, on FAT: the whole file is read and written again, O(file size) per
  * write; give FAT a write at an offset when large disk files are written so. */
 static enum vfs_error disk_write_at(const char *path, uint32_t offset, const void *data,
                                     uint32_t size)
@@ -1029,10 +1066,10 @@ static enum vfs_error disk_write_at(const char *path, uint32_t offset, const voi
     if (denied != VFS_OK) {
         return denied;
     }
-    if (disk_is_ext2) {
-        return VFS_READ_ONLY;
-    }
     const char *disk_path = on_disk(path);
+    if (disk_is_ext2) {
+        return from_ext2(ext2_write_at(changing_ext2(), disk_path, offset, data, size));
+    }
     struct fat_stat st;
     enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
     if (r != FAT_OK) {
@@ -1105,7 +1142,7 @@ enum vfs_error vfs_mkdir(const char *path)
     }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
-        return unlock(VFS_READ_ONLY);
+        return unlock(from_ext2(ext2_mkdir(changing_ext2(), disk_path, sched_current_uid())));
     }
     if (disk_path != NULL) {
         return unlock(from_fat(fat_mkdir(&disk_fs, disk_path)));
@@ -1143,7 +1180,7 @@ enum vfs_error vfs_remove(const char *path, const char *cwd)
     }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
-        return unlock(VFS_READ_ONLY);
+        return unlock(from_ext2(ext2_remove(changing_ext2(), disk_path)));
     }
     if (disk_path != NULL) {
         return unlock(from_fat(fat_remove(&disk_fs, disk_path)));

@@ -1545,7 +1545,7 @@ static void command_install(size_t argc, char **argv)
     if (!need_root(argv[0])) {
         return;
     }
-    if (vfs_disk_type()[0] == '\0') {
+    if (vfs_disk_type()[0] != 'F') { /* UEFI firmware starts from FAT only */
         console_write(argv[0]);
         console_write(": no FAT disk at " VFS_DISK_PATH " (type 'format disk' to make one)\n");
         return;
@@ -3109,7 +3109,7 @@ static const struct command commands[] = {
      false},
     {"calc", "expression", "integer arithmetic, as in C", SHELL_ARGS_MAX, command_calc, false},
     {"disk", "", "the disks, SATA and NVMe", 0, command_disk, false},
-    {"mount", "", "mount the disk's FAT volume at /disk", 0, command_mount, false},
+    {"mount", "", "mount the disk's FAT or ext2 volume at /disk", 0, command_mount, false},
     {"checkfs", "[-f]", "check the disk's filesystem (-f: fix)", 1, command_checkfs, false},
     {"umount", "", "unmount the disk from /disk", 0, command_umount, false},
     {"mounts", "", "what is mounted where", 0, command_mounts, false},

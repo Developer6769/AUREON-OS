@@ -238,7 +238,7 @@ FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "usb", "users",
-                 "users-again", "users-refused")
+                 "users-again", "users-refused", "ext2", "ext2-marked")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -545,7 +545,7 @@ COMMANDS = [
     ("run", "file [args ...]", "run a file's lines as commands"),
     ("calc", "expression", "integer arithmetic, as in C"),
     ("disk", "", "the disks, SATA and NVMe"),
-    ("mount", "", "mount the disk's FAT volume at /disk"),
+    ("mount", "", "mount the disk's FAT or ext2 volume at /disk"),
     ("checkfs", "[-f]", "check the disk's filesystem (-f: fix)"),
     ("umount", "", "unmount the disk from /disk"),
     ("mounts", "", "what is mounted where"),
@@ -2059,6 +2059,51 @@ USERS_AGAIN_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (type_line("shutdown"), [lit(f"{ALICE}shutdown"), *SHUTDOWN_STEP[1][1:]]),
 ]
 
+# An ext2 disk from mke2fs, written by the shell, by programs and as another
+# user, whose files are kept from each other by the disk's own bits.
+EXT2_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    refused(PROMPT, "cat /disk/hello.txt", "hello ext2"),
+    refused(PROMPT, "install",
+            "install: no FAT disk at /disk (type 'format disk' to make one)"),
+    (type_line("mkdir /disk/d"), [lit(f"{PROMPT}mkdir /disk/d")]),
+    (type_line("cp /bin/sh /disk/d/sh"), [lit(f"{PROMPT}cp /bin/sh /disk/d/sh")]),
+    refused(PROMPT, '/disk/d/sh -c "echo from ext2 > /disk/d/x; cat /disk/d/x"', "from ext2"),
+    (type_line("append /disk/d/x more"), [lit(f"{PROMPT}append /disk/d/x more")]),
+    (type_line("cat /disk/d/x"), [
+        lit(f"{PROMPT}cat /disk/d/x"), lit("from ext2"), lit("more")]),
+    refused(PROMPT, "rm /disk/d", "rm: /disk/d: directory not empty"),
+    (type_line("write /disk/hello.txt changed"), [
+        lit(f"{PROMPT}write /disk/hello.txt changed")]),
+    (type_line("chmod 600 /disk/hello.txt"), [lit(f"{PROMPT}chmod 600 /disk/hello.txt")]),
+    (type_line("passwd") + type_line(ROOT_PASSWORD) * 2, [lit("passwd: new password for root")]),
+    (type_line("adduser alice") + type_line(ALICE_PASSWORD) * 2, [lit("adduser: added alice")]),
+    (type_line("ls -l /disk/etc"), [
+        lit(f"{PROMPT}ls -l /disk/etc"), r"-rw-------  root +[0-9]+  accounts"]),
+    (type_line("login alice"), [lit(f"{PROMPT}login alice")]),
+    refused(ALICE, "pwd", "/disk/home/alice"),
+    refused(ALICE, "cat /disk/etc/accounts", "cat: /disk/etc/accounts: not allowed"),
+    refused(ALICE, "cat /disk/hello.txt", "cat: /disk/hello.txt: not allowed"),
+    refused(ALICE, "rm /disk/hello.txt", "rm: /disk/hello.txt: not allowed"),
+    refused(ALICE, "chmod 666 /disk/hello.txt", "chmod: /disk/hello.txt: not allowed"),
+    refused(ALICE, "write /disk/x y", "write: /disk/x: not allowed"),
+    (type_line("write mine text"), [lit(f"{ALICE}write mine text")]),
+    (type_line("chmod 640 mine"), [lit(f"{ALICE}chmod 640 mine")]),
+    (type_line("ls -l"), [lit(f"{ALICE}ls -l"), r"-rw-r-----  alice +5  mine"]),
+    (type_line("ls -l /disk/home"), [
+        lit(f"{ALICE}ls -l /disk/home"), r"drwx------  alice +[0-9]+  alice/"]),
+    (type_line("shutdown"), [lit(f"{ALICE}shutdown"), *SHUTDOWN_STEP[1][1:]]),
+]
+# The same disk, as after a change cut short: read only, but the accounts on
+# it still count.
+EXT2_MARKED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (type_line("root") + type_line("wrong"), [lit("login: wrong name or password")]),
+    (type_line("root") + type_line(ROOT_PASSWORD) + type_line("cat /disk/home/alice/mine"), [
+        lit(f"{PROMPT}cat /disk/home/alice/mine"), lit("text")]),
+    refused(PROMPT, "write /disk/x y", "write: /disk/x: read-only"),
+    refused(PROMPT, "rm /disk/d/x", "rm: /disk/d/x: read-only"),
+    SHUTDOWN_STEP,
+]
+
 
 def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
     return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
@@ -2066,7 +2111,8 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
             "smp": SMP_SESSION, "diskerror": DISKERROR_SESSION, "nvme": NVME_SESSION,
             "iommu": IOMMU_SESSION, "iommu-nvme": NVME_SESSION, "usb": USB_SESSION,
             "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
-            "users-again": USERS_AGAIN_SESSION}.get(case, SHELL_SESSION)
+            "users-again": USERS_AGAIN_SESSION, "ext2": EXT2_SESSION,
+            "ext2-marked": EXT2_MARKED_SESSION}.get(case, SHELL_SESSION)
 
 
 def cpus_for(case: str) -> int:
@@ -2215,6 +2261,11 @@ def expected_lines(case: str) -> list[str]:
                       lit('[block] nvme0: "QEMU NVMe Ctrl", 64 MiB'), *blocked,
                       lit("[fs] /disk: no FAT filesystem on the disk "
                           "(type 'format disk' to make one)")]
+        if case.startswith("ext2"):
+            lines += [r'\[fs\] /disk: ext2 volume "AUREON-EXT2", 64 MiB, [56][0-9] MiB free']
+        if case == "ext2-marked":
+            lines += [lit("[fs] /disk: not cleanly unmounted (a change was cut short): "
+                          "read-only until e2fsck has checked it")]
         if case == "fallback":
             lines += [lit("[irq] ioapic=off: interrupts stay on the PICs"),
                       r"\[lapic\] timer: [1-9][0-9]* kHz \(bus clock / 16\), measured over "

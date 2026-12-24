@@ -70,7 +70,7 @@ tested in QEMU only, never on real hardware.
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; owners follow from the path (FAT keeps none) |
 | Users | `kernel/users.c`, `lib/accounts.c`, checks in `kernel/vfs.c` | Implemented: accounts, login, owners and permission bits; no groups (see SECURITY.md) |
-| ext2 | `lib/ext2.c` | Partial: read-only (files, directories, holes, indirect blocks); mounted at `/disk` when the disk holds no FAT; no writes, links or ext3/4 features |
+| ext2 | `lib/ext2.c` | Reading and writing (files, directories, holes, indirect blocks, owners and bits); mounted at `/disk` when the disk holds no FAT; links are not followed or made; no ext3/4 features |
 | Block devices | `kernel/block.c` | Implemented ([BLOCK_LAYER.md](BLOCK_LAYER.md), step 1): drivers register a named device (sector count, read and write); every request is range-checked there; the VFS mounts the first device at `/disk`. No request queue yet; one disk mounted |
 | Block storage | `drivers/storage/ahci.c`, `nvme.c` | Partial: one AHCI port, completed by MSI (polled without it), restarted after a failed command, which is tried once more; one NVMe namespace, completed by MSI-X (or MSI, or polled); a one-page bounce buffer and one command at a time each; the file system flushes the disk's own cache; no request queue |
 | PCI | `drivers/pci/` | Implemented ([PCI.md](PCI.md)): bus scan by port I/O, a driver table matched by ids or class, MSI and MSI-X; no hot-plug, no ECAM |

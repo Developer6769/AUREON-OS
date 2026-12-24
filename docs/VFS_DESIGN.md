@@ -12,7 +12,7 @@ working, and comes with tests.
 | Prefix | Filesystem | Code | Writes |
 |---|---|---|---|
 | `/` | RAM filesystem | `lib/ramfs.c` | yes |
-| `/disk` | FAT12/16/32, or ext2 read-only | `lib/fat.c`, `lib/ext2.c` | FAT yes, ext2 no |
+| `/disk` | FAT12/16/32, or ext2 | `lib/fat.c`, `lib/ext2.c` | yes |
 | `/proc` | generated text files | `kernel/procfs.c` | no |
 | `/dev` | `null`, `zero`, `random`, `console` | `kernel/devfs.c` | some |
 
