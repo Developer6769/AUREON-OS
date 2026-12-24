@@ -218,7 +218,7 @@ TESTING.md) and measured (SCHEDULER_BENCHMARKS.md §6): a pipe round trip
 went from 10 ms to 0.05-0.35 ms, starting a program and waiting for it
 from 10 ms to 0.2-2 ms.
 
-Left: the desktop's input loop still halts in place on CPU 0; the kernel
+The desktop's input loop sleeps on the same queue since. Left: the kernel
 shell wakes once a second for its clock (and a tick after a serial byte,
 to tell Esc from an escape sequence); every thread end wakes every waiter
 for any thread end (few waiters, so not measured as a cost); mutexes keep
