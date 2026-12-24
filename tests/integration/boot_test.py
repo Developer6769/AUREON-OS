@@ -1469,6 +1469,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # stops it, then the console is back.
     (keys_for("limoncho") + ("ret",), [lit(f"{PROMPT}limoncho")]),
     (("spc",), [r"limoncho: [1-8] shots?(, stopped by a key| fired)"]),
+    # The kernel's shell (thread 0) gave the screen back: a program gets it.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-q"), [
+        lit("desk: 1 terminal was open")]),
     (keys_for("life gun") + ("ret", "q"), [lit(f"{PROMPT}life gun"), r"life: [0-9]+ generations?"]),
     (keys_for(f"wget {HTTP_URL}/missing") + ("ret",), [
         lit(f"{PROMPT}wget {HTTP_URL}/missing"),

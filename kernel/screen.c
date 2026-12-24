@@ -13,7 +13,9 @@
 #include <stddef.h>
 
 static struct spinlock owner_lock = SPINLOCK_INIT("screen: lock taken twice on one CPU");
-static uint32_t owner; /* a thread's id; 0: the console has the screen */
+/* The thread's id. The shell, which runs the kernel's desktop, is thread 0. */
+#define NOBODY UINT32_MAX /* the console has the screen */
+static uint32_t owner = NOBODY;
 
 /* The rest is the owner's. */
 static uint32_t pointer_x, pointer_y; /* kept from one owner to the next */
@@ -32,7 +34,7 @@ bool screen_take(void)
         return false;
     }
     const bool enabled = spin_lock_irqsave(&owner_lock);
-    const bool taken = owner == 0;
+    const bool taken = owner == NOBODY;
     if (taken) {
         __atomic_store_n(&owner, sched_current_id(), __ATOMIC_RELEASE);
     }
@@ -55,11 +57,11 @@ bool screen_take(void)
 
 void screen_give(uint32_t id)
 {
-    if (id == 0 || __atomic_load_n(&owner, __ATOMIC_ACQUIRE) != id) {
+    if (id == NOBODY || __atomic_load_n(&owner, __ATOMIC_ACQUIRE) != id) {
         return;
     }
     fb_console_set_hidden(false); /* before another can take it */
-    __atomic_store_n(&owner, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&owner, NOBODY, __ATOMIC_RELEASE);
 }
 
 bool screen_draw(uint64_t pixels, uint64_t stride, uint32_t x, uint32_t y, uint32_t width,
