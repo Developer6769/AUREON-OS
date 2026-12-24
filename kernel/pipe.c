@@ -139,6 +139,27 @@ bool pipe_poll(struct pipe *p, uint8_t *byte, bool *end)
     return got;
 }
 
+bool pipe_readable(struct pipe *p)
+{
+    const bool enabled = spin_lock_irqsave(&p->lock);
+    const bool ready = byte_queue_count(&p->queue) > 0 || p->writers == 0;
+    spin_unlock_irqrestore(&p->lock, enabled);
+    return ready;
+}
+
+bool pipe_writable(struct pipe *p)
+{
+    const bool enabled = spin_lock_irqsave(&p->lock);
+    const bool ready = byte_queue_count(&p->queue) < BYTE_QUEUE_CAPACITY || p->readers == 0;
+    spin_unlock_irqrestore(&p->lock, enabled);
+    return ready;
+}
+
+struct wait_queue *pipe_read_queue(struct pipe *p)
+{
+    return &p->readable;
+}
+
 size_t pipe_count(void)
 {
     return (size_t)__atomic_load_n(&pipes_in_use, __ATOMIC_SEQ_CST);

@@ -65,6 +65,7 @@ KERNEL_SRCS := \
 	kernel/devfs.c \
 	kernel/boot_files.c \
 	kernel/desktop.c \
+	kernel/screen.c \
 	kernel/net.c \
 	kernel/tcp.c \
 	kernel/process.c \
@@ -349,7 +350,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # kernel saves at every thread switch (user/fputest.c).
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
-                 filetest fputest waitbench chmod whoami fuzz httpd udp ping nc
+                 filetest fputest waitbench chmod whoami fuzz httpd udp ping nc desk
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -370,6 +371,15 @@ $(USER_DIR)/lib/%.o: lib/%.c lib/%.h Makefile
 $(USER_DIR)/httpd.o: USER_CFLAGS += -I.
 $(USER_DIR)/httpd.o: lib/http.h lib/path.h
 $(USER_DIR)/httpd.elf: $(USER_DIR)/lib/http.o $(USER_DIR)/lib/path.o
+
+# The console's font, for a program that draws its own text.
+$(USER_DIR)/font.o: drivers/video/font.c drivers/video/font.h Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
+
+$(USER_DIR)/desk.o: USER_CFLAGS += -I.
+$(USER_DIR)/desk.o: drivers/video/font.h
+$(USER_DIR)/desk.elf: $(USER_DIR)/font.o
 
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld Makefile
 	$(LD) -m elf_x86_64 -nostdlib -static -pie --no-dynamic-linker \

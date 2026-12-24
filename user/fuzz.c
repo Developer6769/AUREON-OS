@@ -123,7 +123,7 @@ static int run(void)
         SYS_DUP,     SYS_READDIR, SYS_WRITE_AT, SYS_SPAWN_IO, SYS_PIPE,      SYS_KILL,
         SYS_REMOVE,  SYS_MKDIR,  SYS_MMAP,    SYS_MUNMAP,    SYS_CONNECT,    SYS_LISTEN,
         SYS_CHMOD,   SYS_GETUSER, SYS_LOOKUP, SYS_UDP_OPEN, SYS_UDP_SEND, SYS_UDP_RECEIVE,
-        SYS_PING,    SYS_TIMEOUT, 200,
+        SYS_PING,    SYS_TIMEOUT, SYS_SCREEN, SYS_DRAW, SYS_EVENT, SYS_READY, 200,
     };
     for (size_t i = 0; i < sizeof area.before; i++) {
         area.before[i] = area.after[i] = GUARD;
@@ -158,6 +158,10 @@ static int run(void)
             a = next_random() % 4 == 0 ? random_argument() : (long)names[next_random() % 9];
             b = (long)(area.bytes + next_random() % 4096);
             c = (long)(area.bytes + next_random() % 4096);
+            break;
+        case SYS_EVENT: /* it may wait, but not for long */
+            a = (long)(area.bytes + 8 * (next_random() % 512));
+            *(unsigned long *)a = next_random() % 20;
             break;
         case SYS_PIPE: {
             /* An end left open could make a later read wait for ever. */

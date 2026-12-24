@@ -117,8 +117,10 @@ Dependencies are in brackets.
 6. **Storage:** ext2 is done, writes included (`lib/ext2.c`: a disk without
    FAT that holds ext2 mounts at `/disk`; `test_ext2`, `make test-ext2`).
    Left: checking and making ext2 volumes here, a request queue. [P1.5]
-7. **Desktop in user space:** a framebuffer mapping and input events by
-   system call; a window manager process. [P1.2, 2.1]
+7. **Desktop in user space:** begun: the screen and its input by system
+   call, and `desk`, a program with terminals in windows. Left: what the
+   kernel desktop has beyond that, windows for other programs, and then
+   the kernel desktop out of the kernel. [P1.2, 2.1]
 
 ### P3: advanced
 

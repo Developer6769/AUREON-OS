@@ -11,6 +11,7 @@
 #include "kernel/pipe.h"
 #include "kernel/random.h"
 #include "kernel/sched.h"
+#include "kernel/screen.h"
 #include "kernel/shell.h"
 #include "kernel/tcp.h"
 #include "lib/elf.h"
@@ -281,6 +282,7 @@ void process_record_exit(uint32_t id, int status)
     struct process *mine = find(id);
     if (mine != NULL && !mine->exited) {
         close_all(mine, true);
+        screen_give(id);
     }
     const bool enabled = spin_lock_irqsave(&process_lock);
     struct process *p = find(id);

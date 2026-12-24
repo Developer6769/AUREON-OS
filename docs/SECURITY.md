@@ -85,12 +85,17 @@ Each program runs in ring 3, in its own address space, with one thread:
 - **Memory from `mmap`:** zeroed, writable and non-executable; at most
   32 MiB present per program, so one program cannot take all memory.
 - **Giving up rights** (`SYS_RESTRICT`): a program can drop, for itself or
-  for the programs it starts, the right to change files, to use the network
-  or to start programs. Nothing gives a right back, and children inherit
+  for the programs it starts, the right to change files, to use the
+  network, to start programs or to take the screen. Nothing gives a right back, and children inherit
   what is missing. Descriptors already open stay usable. `sandbox program`
-  runs one without any of the three (`-w`, `-n`, `-s` leave it one). It
+  runs one without any of the four (`-w`, `-n`, `-s` leave it one). It
   limits what a program may change, not what it may read; a program started
   without `sandbox` has every right.
+- **The screen** (`kernel/screen.h`): one program at a time has it, with the
+  keys and the mouse; without it `draw` and `event` are refused. Pixels are
+  copied by the kernel, the framebuffer is mapped into no program. Any
+  program not in a sandbox may take it when it is free, also one started
+  with `&`, and could imitate a login; Ctrl+C ends only one in front.
 - **Faults:** a CPU exception in ring 3 ends the program with status 139
   and a line on the console; the kernel carries on.
 - **Ending:** Ctrl+C (status 130) and `kill` (status 137) end a program at
