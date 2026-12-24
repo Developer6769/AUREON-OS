@@ -32,6 +32,9 @@ struct rtc_date {
  * from a clock that was never set). */
 int rtc_decode(const struct rtc_registers *registers, struct rtc_date *date);
 
+/* Seconds since 1970 (UTC). */
+uint32_t rtc_unix_time(const struct rtc_date *date);
+
 /* Bytes rtc_format() needs: "2026-12-15 09:30:00" and the NUL. */
 #define RTC_DATE_TEXT_SIZE 20
 

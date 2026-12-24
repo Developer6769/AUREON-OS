@@ -75,7 +75,7 @@ typedef void (*vfs_list_fn)(void *context, const char *name, bool directory, uin
  * empty /disk, and /readme.txt. */
 void vfs_init(void);
 
-/* Mount the disk's FAT32 filesystem at /disk, logging the result. */
+/* Mount the disk's FAT or ext2 filesystem at /disk, logging the result. */
 enum vfs_error vfs_mount_disk(void);
 
 /* Write an empty FAT32 filesystem over the whole disk, then mount it. */
@@ -93,8 +93,13 @@ enum vfs_error vfs_check_disk(bool fix, struct fat_check *report, fat_problem_fn
 /* Whether the disk is mounted; its label and sizes in bytes if so. */
 bool vfs_disk_usage(char label[12], uint64_t *total, uint64_t *free);
 
-/* "FAT12", "FAT16" or "FAT32": the mounted disk's filesystem ("" if none). */
+/* "FAT12", "FAT16", "FAT32" or "ext2": the mounted disk's filesystem (""
+ * if none). */
 const char *vfs_disk_type(void);
+
+/* Whether a disk is mounted that could be written then: ext2 can be
+ * read-only. */
+bool vfs_disk_keeps_files(void);
 
 /* Bytes of file data in memory. */
 size_t vfs_memory_bytes(void);

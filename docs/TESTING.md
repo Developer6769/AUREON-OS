@@ -18,6 +18,7 @@ Test categories that do not exist yet are listed as planned.
 | QEMU boot with a USB keyboard and mouse and no PS/2 controller: typing, a held key, Ctrl+C, the desktop, unplugging and plugging in | `make test-usb` | Yes | Implemented |
 | Rights a program is without (`sandbox`): reading works; removing, copying, spawning and connecting are refused; a nested sandbox cannot give a right back; `-w` leaves the one | `make test` | Yes | Implemented |
 | User accounts: passwords, login, homes, permissions, pipes; a user's threads, aliases and script end with the session; the accounts and the login after a reboot | `make test-users` | Yes | Implemented |
+| An ext2 disk from `mke2fs`: files, programs and accounts on it, permissions; `e2fsck` checks the result; the same disk marked as not clean is read-only, with its accounts in force | `make test-ext2` | Yes | Implemented |
 | What a user may not do, by commands and by programs, on the disk under another spelling | `make test-users-refused` | Yes | Implemented |
 | The accounts file: written and read back, cut short, ids that would make a user root, 100,000 random damages | `make unit-test` | Yes | Implemented |
 | QEMU boot on a disk that fails one read, one write and one flush: the AHCI port is restarted, each command tried again, the file intact | `make test-diskerror` | Yes | Implemented |
@@ -44,7 +45,7 @@ Test categories that do not exist yet are listed as planned.
 | Wait latency: a pipe round trip and starting and waiting for a program, timed (`waitbench`) | `make test` | Yes | Implemented (prints the averages) |
 | Host-side unit tests (with AddressSanitizer and UBSan) | `make unit-test` | Yes | Implemented |
 | FAT interoperability with mtools, both ways | `make test-fat` | Yes | Implemented |
-| Regression tests | part of the above | Yes | Implemented: fixed bugs get a check where the fault can be produced (see [ROADMAP.md](ROADMAP.md); F7 has none): fault cases such as `stack-smash`, shell steps such as `fault pointers`, `fault files` and `fault dir &`, unit tests such as `test_fat` and `test_madt`. `test_ext2` reads images `mke2fs` makes (e2fsprogs) and fuzzes 4000 damaged copies |
+| Regression tests | part of the above | Yes | Implemented: fixed bugs get a check where the fault can be produced (see [ROADMAP.md](ROADMAP.md); F7 has none): fault cases such as `stack-smash`, shell steps such as `fault pointers`, `fault files` and `fault dir &`, unit tests such as `test_fat` and `test_madt`. `test_ext2` reads and changes images `mke2fs` makes (e2fsprogs), with `e2fsck` as the judge, cuts changes short after every write and fuzzes 7000 damaged copies |
 
 ## Formatting
 

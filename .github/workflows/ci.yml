@@ -83,6 +83,9 @@ jobs:
       - name: User accounts and file permissions in QEMU
         run: make test-users test-users-refused
 
+      - name: Files and accounts on an ext2 disk in QEMU
+        run: make test-ext2
+
       - name: Install on a disk, then boot it alone
         run: make test-install
 

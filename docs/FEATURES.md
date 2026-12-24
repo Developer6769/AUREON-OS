@@ -85,9 +85,10 @@ firmware and Limine into its own C kernel, which:
   `touch`, `cat`, `write`, `append`, `cp`, `mv`, `rm` over one tree: a
   filesystem in memory with the SATA disk's FAT12, FAT16 or FAT32 volume
   (long file names, readable by mtools and other systems) mounted at
-  `/disk`, or, on a disk without FAT, its ext2 volume, read-only (ext2
-  revision 0/1, 1-4 KiB blocks; no extents, so not ext3/ext4 with a
-  journal or extents); `disk`, `mount`, `umount`, `mounts`, `format disk`, `df` and
+  `/disk`, or, on a disk without FAT, its ext2 volume, with its owners
+  and permission bits (ext2 revision 0/1, 1-4 KiB blocks; no extents, so
+  not ext3/ext4 with a journal or extents; read-only after a change was cut
+  short, until `e2fsck` on another system); `disk`, `mount`, `umount`, `mounts`, `format disk`, `df` and
   `checkfs` (finds lost clusters, broken and cross-linked chains; `-f`
   frees lost clusters) for the disk; `install`, which copies the running
   system onto the disk so it boots by itself, without the ISO; the text tools `head`,

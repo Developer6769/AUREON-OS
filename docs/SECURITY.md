@@ -105,8 +105,9 @@ Each program runs in ring 3, in its own address space, with one thread:
 - **Passwords** are kept as PBKDF2-HMAC-SHA256, 50,000 rounds, with a
   random 16-byte salt each, in `/disk/etc/accounts`, which only root can
   read. A wrong guess costs a second; an unknown name takes as long as a
-  known one. A damaged file lets nobody in. Without a FAT disk accounts
-  last until the machine stops.
+  known one. A damaged file lets nobody in. Without a disk that can
+  be written accounts last until the machine stops; those on an ext2 disk
+  that is read-only still count.
 - **Identity** is the thread's (`sched_current_uid()`), inherited by every
   thread and program it starts; no call changes a program's.
 - **Files** have an owner and permission bits, checked in `permit()` in
@@ -183,6 +184,20 @@ grow a directory) after every possible number of writes, on FAT32, FAT16
 and FAT12 images, and checking the volume after each cut; and again with an
 arbitrary part of what the disk had not flushed lost as well.
 
+**ext2** has no journal either, and is written in the same manner
+(`lib/ext2.c`): what a change allocates and writes first, then the inode or
+the directory entry that leads to it, in one block, then what it frees. New
+pointers to an existing file's blocks go into copies of the blocks of
+pointers, so that replacing a file or adding to it is done or not done as a
+whole; only writing over a file's middle can be left half done. The
+superblock says "not clean" from before a change until after it. A volume
+found so is mounted read-only, as is one that a write failed on, until
+`e2fsck` has checked it on another system: AUREON OS has no check of its own
+for ext2. A volume with a feature that a writer would have to know (metadata
+checksums, for one) is read-only too. `tests/unit/test_ext2.c` cuts changes
+short as above, has `e2fsck` look at every result, and writes to damaged
+volumes.
+
 ## Network
 
 See [NETWORKING.md](NETWORKING.md) for the details. In short:
@@ -213,8 +228,8 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 - **No groups;** the group's permission bits are kept and shown, and allow
   nobody anything. The execute bit of files is not checked: a program that
   can be read can be run.
-- **FAT keeps no owners,** so a user cannot share a file on the disk or
-  change who may read it.
+- **FAT keeps no owners,** so a user cannot share a file on a FAT disk or
+  change who may read it. On ext2 they can.
 - **Partial address randomization:** everything of a program is
   randomized, but the kernel loads at a fixed address.
 - **No encryption:** no TLS; HTTP, DNS and DHCP are in clear text and DHCP

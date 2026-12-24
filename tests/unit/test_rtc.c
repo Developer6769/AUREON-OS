@@ -85,8 +85,18 @@ static void test_every_valid_bcd_time(void)
     }
 }
 
+static void test_unix_time(void)
+{
+    /* As date -u +%s says. */
+    CHECK_EQ(rtc_unix_time(&(struct rtc_date){2000, 1, 1, 0, 0, 0}), 946684800);
+    CHECK_EQ(rtc_unix_time(&(struct rtc_date){2000, 3, 1, 0, 0, 0}), 951868800);
+    CHECK_EQ(rtc_unix_time(&(struct rtc_date){2026, 12, 24, 21, 57, 3}), 1798149423);
+    CHECK_EQ(rtc_unix_time(&(struct rtc_date){2099, 12, 31, 23, 59, 59}), 4102444799);
+}
+
 int main(void)
 {
+    test_unix_time();
     test_formats();
     test_invalid();
     test_every_valid_bcd_time();
