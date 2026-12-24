@@ -67,7 +67,7 @@ uint64_t net_interrupt_count(void);
 /*
  * Send an ICMP echo request to `ip` and wait up to `timeout_ms` for the
  * reply. True with the round trip time in milliseconds and the reply's TTL
- * if one came.
+ * if one came. Up to eight threads may wait at once; one more gets false.
  */
 bool net_ping(net_ip ip, uint16_t sequence, uint64_t timeout_ms, uint64_t *rtt_ms, uint8_t *ttl);
 

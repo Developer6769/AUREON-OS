@@ -60,13 +60,18 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 36 | `connect` | host, port | a TCP connection to `host` (a name, looked up with DNS, or a dotted address); a descriptor for `read`, `write_fd` and `close`; -10 or -11 |
 | 37 | `listen` | port | listens on TCP `port`; a descriptor for `accept` and `close`; -10 if the port is taken |
 | 38 | `accept` | fd, read ms | waits for the next connection to the listened port; its descriptor. A `read` of it that gets nothing for `read ms` fails with -10 (0: it waits on) |
-| 39 | `restrict` | own, children | gives up rights for good, for the program itself and for every program it starts: 1 changing files (`write_file`, `append_file`, `open` to write or append, `remove`, `mkdir`), 2 the network (`connect`, `listen`, `lookup`, `udp_open`), 4 starting programs (`spawn`, `spawn_io`); what is open stays usable; -3 for any other bit |
+| 39 | `restrict` | own, children | gives up rights for good, for the program itself and for every program it starts: 1 changing files (`write_file`, `append_file`, `open` to write or append, `remove`, `mkdir`), 2 the network (`connect`, `listen`, `lookup`, `udp_open`, `ping`), 4 starting programs (`spawn`, `spawn_io`); what is open stays usable; -3 for any other bit |
 | 40 | `chmod` | path, mode | sets the permission bits (octal, at most 07777); -12 unless the caller owns it or is root; -118 on the disk, /proc and /dev, where they are fixed |
 | 41 | `getuser` | name | the user id the program runs as (0: root); its name, padded with NULs, into 16 bytes unless `name` is 0 |
 | 42 | `lookup` | name | the IPv4 address of a host (10.0.2.15 is 0x0a00020f); -10 if there is none |
 | 43 | `udp_open` | port | holds a UDP port (0: any free one); a descriptor for `udp_send`, `udp_receive` and `close`; -10 if it is taken, is the DHCP client's (68), or programs hold 8 already |
 | 44 | `udp_send` | fd, datagram | sends `size` bytes (at most 1472) to `address` and `port`; the size, or -10 |
 | 45 | `udp_receive` | fd, datagram | waits at most `timeout_ms` (0: no limit) for a datagram, puts it in `data` (what is beyond `size` is dropped) and its sender in `address` and `port`; its size, or -10 |
+| 46 | `ping` | echo | sends an ICMP echo request and waits for its reply; 0, or -10 if none came (or 8 are waited for already) |
+| 47 | `timeout` | fd, ms | a `read` of connection `fd` that gets nothing for `ms` fails with -10 (0: it waits on); 0 |
+
+An echo is five 64-bit words: `address`, `sequence` and `timeout_ms` (at
+most 10000) go in; `rtt_ms` and `ttl` come out.
 
 A datagram is five 64-bit words: `address`, `port`, `data` (a pointer),
 `size`, `timeout_ms`. Up to 4 that arrive between two `udp_receive` calls

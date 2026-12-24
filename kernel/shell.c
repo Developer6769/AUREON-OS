@@ -2547,89 +2547,6 @@ static bool lookup(const char *command, const char *name, net_ip server, uint16_
     return false;
 }
 
-/* A port number argument: 1-65535. */
-static bool port_argument(const char *command, const char *text, uint16_t *port)
-{
-    uint64_t value;
-    if (!number_argument(command, text, &value)) {
-        return false;
-    }
-    if (value == 0 || value > 65535) {
-        console_write(command);
-        console_write(": not a port number: ");
-        console_write(text);
-        console_putc('\n');
-        return false;
-    }
-    *port = (uint16_t)value;
-    return true;
-}
-
-/* Received bytes, as text: carriage returns left out, other unprintable
- * bytes as '.'. */
-static void write_received(const uint8_t *data, size_t size)
-{
-    for (size_t i = 0; i < size; i++) {
-        const char c = (char)data[i];
-        if (c != '\r') {
-            console_putc(c == '\n' || c == '\t' || (c >= ' ' && c <= '~') ? c : '.');
-        }
-    }
-}
-
-/* nc host port [line ...]: connect over TCP, send each line (ending it
- * with CR LF), and show what comes back until the other side closes, it
- * goes quiet for 3 seconds, or Ctrl+C. */
-static void command_nc(size_t argc, char **argv)
-{
-    net_ip ip;
-    uint16_t port;
-    if (!need_args(argc, 2, argv[0], "host port [line ...]") ||
-        !port_argument(argv[0], argv[2], &port) || !lookup(argv[0], argv[1], 0, DNS_PORT, &ip)) {
-        return;
-    }
-    const int connection = tcp_connect(ip, port, 5000);
-    if (connection < 0) {
-        console_write("nc: ");
-        console_write(tcp_error_name(connection));
-        console_putc('\n');
-        return;
-    }
-    for (size_t i = 3; i < argc; i++) {
-        int r = tcp_send(connection, argv[i], strlen(argv[i]), 5000);
-        if (r == TCP_OK) {
-            r = tcp_send(connection, "\r\n", 2, 5000);
-        }
-        if (r != TCP_OK) {
-            console_write("nc: ");
-            console_write(tcp_error_name(r));
-            console_putc('\n');
-            tcp_close(connection);
-            return;
-        }
-    }
-    size_t total = 0;
-    uint64_t quiet = 0;
-    while (quiet < 3000 && !interrupted()) {
-        uint8_t data[512];
-        const long got = tcp_receive(connection, data, sizeof data, 100);
-        if (got == TCP_TIMEOUT) {
-            quiet += 100;
-            continue;
-        }
-        if (got <= 0) {
-            break; /* closed, or reset */
-        }
-        quiet = 0;
-        total += (size_t)got;
-        write_received(data, (size_t)got);
-    }
-    tcp_close(connection);
-    console_write("\nnc: ");
-    write_dec(total);
-    console_write(" bytes received\n");
-}
-
 /* The file name a download is saved under by default: the URL path's last
  * part, without a query. */
 static void default_file_name(const char *path, char *out, size_t size)
@@ -2969,53 +2886,6 @@ static void command_host(size_t argc, char **argv)
     }
 }
 
-static void command_ping(size_t argc, char **argv)
-{
-    net_ip ip;
-    uint64_t count = 4;
-    if (!need_args(argc, 1, argv[0], "host [count]")) {
-        return;
-    }
-    if (argc > 2 && (!parse_number(argv[2], &count) || count == 0 || count > 100)) {
-        console_write("ping: the count must be 1 to 100\n");
-        return;
-    }
-    if (!lookup(argv[0], argv[1], 0, DNS_PORT, &ip)) {
-        return;
-    }
-    uint64_t received = 0;
-    for (uint64_t i = 1; i <= count; i++) {
-        uint64_t rtt;
-        uint8_t ttl;
-        const uint64_t started = pit_ticks();
-        if (net_ping(ip, (uint16_t)i, 2000, &rtt, &ttl)) {
-            received++;
-            console_write("reply from ");
-            write_ip(ip);
-            console_write(": seq=");
-            write_dec(i);
-            console_write(" ttl=");
-            write_dec(ttl);
-            console_write(" time=");
-            write_dec(rtt);
-            console_write(" ms\n");
-        } else {
-            console_write("no reply: seq=");
-            write_dec(i);
-            console_putc('\n');
-        }
-        /* One a second. */
-        const uint64_t waited = pit_ticks() - started;
-        if (i < count && waited < 100) {
-            sched_sleep(100 - waited);
-        }
-    }
-    write_dec(count);
-    console_write(" sent, ");
-    write_dec(received);
-    console_write(" received\n");
-}
-
 static void command_disk(size_t argc, char **argv)
 {
     (void)argc;
@@ -3247,9 +3117,7 @@ static const struct command commands[] = {
     {"format", "disk [label]", "erase the disk: new FAT32", 2, command_format, false},
     {"df", "", "space used and free", 0, command_df, false},
     {"ifconfig", "", "the network card and addresses", 0, command_ifconfig, false},
-    {"nc", "host port [line ...]", "talk to a TCP server", SHELL_ARGS_MAX, command_nc, false},
     {"netstat", "", "network counters, connections and the ARP cache", 0, command_netstat, false},
-    {"ping", "host [count]", "send ICMP echo requests", 2, command_ping, false},
     {"host", "name [server]", "look a name up in DNS", 2, command_host, false},
     {"wget", "url [file]", "download a file over HTTP", 2, command_wget, false},
     {"sha256", "file ...", "SHA-256 digests of files", SHELL_ARGS_MAX, command_sha256, false},

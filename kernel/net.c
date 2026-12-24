@@ -50,12 +50,18 @@ static struct {
 static unsigned int arp_next;
 static struct net_stats stats;
 
-/* The echo reply net_ping() waits for. */
+/* The echo replies net_ping() calls wait for, each with an id of its own, so
+ * that pings at the same time do not take each other's. A slot whose thread
+ * was ended while it waited is free again once its time is up. */
+#define PING_SLOTS 8
+#define PING_ID    0xa0e0u /* and the slot */
 static struct {
-    bool waiting, arrived;
-    uint16_t id, sequence;
+    uint64_t until; /* now_ms(); in use before this */
+    net_ip ip;
+    uint16_t sequence;
+    bool arrived;
     uint8_t ttl;
-} ping_state;
+} pings[PING_SLOTS];
 
 /* Datagrams kept for net_udp_receive(), by bound port. A port stays bound
  * until it is closed (a program's), or UDP_KEEP_MS after a send from it or a receive on it, so a
@@ -260,10 +266,11 @@ static void handle_icmp(const struct net_eth *eth, const struct net_ip_packet *i
         return;
     }
     if (echo.type == NET_ICMP_ECHO_REPLY) {
-        if (ping_state.waiting && echo.id == ping_state.id &&
-            echo.sequence == ping_state.sequence) {
-            ping_state.arrived = true;
-            ping_state.ttl = ip->ttl;
+        const unsigned int slot = echo.id - PING_ID;
+        if (slot < PING_SLOTS && now_ms() < pings[slot].until && pings[slot].ip == ip->source &&
+            pings[slot].sequence == echo.sequence) {
+            pings[slot].arrived = true;
+            pings[slot].ttl = ip->ttl;
         }
         return;
     }
@@ -510,34 +517,40 @@ bool net_ping(net_ip ip, uint16_t sequence, uint64_t timeout_ms, uint64_t *rtt_m
     static const char data[] = "AUREON OS ping: 0123456789abcdefghijklmnopqrstuvwxyz";
     uint8_t *icmp = frame_out + NET_ETH_HEADER + NET_IP_HEADER;
     const size_t room = sizeof frame_out - NET_ETH_HEADER - NET_IP_HEADER;
-    ping_state.id = 0xa0e5;
-    ping_state.sequence = sequence;
-    ping_state.arrived = false;
-    ping_state.waiting = true;
-    const uint64_t start = now_ms();
     /* Resolve first: building the packet after ARP keeps frame_out intact. */
     uint8_t mac[6];
-    bool ok = next_hop_mac(ip, mac);
-    if (ok) {
-        const size_t n = net_icmp_echo_build(icmp, room, NET_ICMP_ECHO_REQUEST, ping_state.id,
-                                             sequence, data, sizeof data - 1);
-        const uint64_t sent = now_ms();
-        ok = send_ip(ip, NET_PROTO_ICMP, n);
-        while (ok && !ping_state.arrived && now_ms() < start + timeout_ms) {
-            poll_locked();
-            if (!ping_state.arrived) {
-                unlock();
-                pause_briefly();
-                lock();
-            }
+    unsigned int slot = PING_SLOTS;
+    if (next_hop_mac(ip, mac)) {
+        for (slot = 0; slot < PING_SLOTS && now_ms() < pings[slot].until; slot++) {
         }
-        ok = ok && ping_state.arrived;
-        *rtt_ms = now_ms() - sent;
-        *ttl = ping_state.ttl;
     }
-    ping_state.waiting = false;
+    if (slot == PING_SLOTS) {
+        unlock();
+        return false; /* no answer to ARP, or too many at once */
+    }
+    const uint64_t sent = now_ms();
+    pings[slot].until = sent + timeout_ms;
+    pings[slot].ip = ip;
+    pings[slot].sequence = sequence;
+    pings[slot].arrived = false;
+    const size_t n =
+        net_icmp_echo_build(icmp, room, NET_ICMP_ECHO_REQUEST, (uint16_t)(PING_ID + slot), sequence,
+                            data, sizeof data - 1);
+    const bool ok = send_ip(ip, NET_PROTO_ICMP, n);
+    while (ok && !pings[slot].arrived && now_ms() < sent + timeout_ms && !sched_exit_requested()) {
+        poll_locked();
+        if (!pings[slot].arrived) {
+            unlock();
+            pause_briefly();
+            lock();
+        }
+    }
+    const bool arrived = ok && pings[slot].arrived;
+    *rtt_ms = now_ms() - sent;
+    *ttl = pings[slot].ttl;
+    pings[slot].until = 0;
     unlock();
-    return ok;
+    return arrived;
 }
 
 /* The slot bound to `port`, binding a free (or expired) one if none is;

@@ -204,9 +204,7 @@ result is not checked, only that the desktop goes on working.
   acknowledgement, no out-of-order buffering on receive.
 - **No TIME-WAIT:** a closed connection's slot is reused at once.
 - **No IP fragment reassembly**, and no IP options are interpreted.
-- **TCP only for user programs:** `connect`, `listen` and `accept` give
-  descriptors; a socket has one (no `dup`, not passed to a child), and
-  programs have no UDP calls.
+- **One descriptor per socket:** no `dup`, and not passed to a child.
 - **No IPv6, no TLS.**
 - **One card.** The 82540EM (no MSI) is polled every 10 ms.
 - **Without RDRAND, identifiers are not cryptographically random.**

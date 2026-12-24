@@ -65,7 +65,7 @@ tested in QEMU only, never on real hardware.
 | Wait queues | `kernel/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), AHCI completion, and the desktop's input loop. Not yet: the network thread |
 | SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Experimental (four CPUs in QEMU, `make test-smp`): APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
-| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 46 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP and UDP sockets; no `fork` or signals |
+| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 48 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP and UDP sockets; no `fork` or signals |
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; owners follow from the path (FAT keeps none) |
@@ -99,14 +99,14 @@ battery, the network receiver thread, then the shell. See [BOOT_PROCESS.md](BOOT
 
 Today the shell, the desktop, the text editor and every network service
 run in the kernel, as kernel threads. Only the programs in `user/` run in
-ring 3, through 46 system calls; among them a shell (`/bin/sh`, started by
+ring 3, through 48 system calls; among them a shell (`/bin/sh`, started by
 `/sbin/init`) with pipes and redirection, and the basic file utilities. What keeps the rest in the kernel:
 
 | To move to user space | Missing first |
 |---|---|
 | The shell that boots | `/bin/sh` exists; left: line editing and completion in user space (a terminal control call), job control (Ctrl+C reaching a child), and the kernel shell's ~80 built-ins as programs |
 | Utilities | The basic ones are in `/bin`; the kernel shell's own versions are still what it runs first |
-| Network services | `httpd` is a program (`user/httpd.c`) and gives up every right it does not need; so is `udp`; left: `wget` (`fetch` does most of it), `nc`, `ping` |
+| Network services | `httpd` is a program (`user/httpd.c`) and gives up every right it does not need; so is `udp`; `ping` and `nc` are programs too; left: `wget` (`fetch` does most of it), `host` |
 | The desktop | Mapping the framebuffer (or a shared buffer) into a process, and mouse and keyboard events by system call |
 
 The order that keeps everything working: the process model and file

@@ -11,10 +11,8 @@ static char data[UDP_MAX];
 /* "10.0.2.2:53: text": what could steer the terminal is shown as '.'. */
 static void show(const struct datagram *d, long size)
 {
-    for (int shift = 24; shift >= 0; shift -= 8) {
-        print_number(d->address >> shift & 255);
-        print(shift > 0 ? "." : ":");
-    }
+    print_address(d->address);
+    print(":");
     print_number(d->port);
     print(": ");
     for (long i = 0; i < size; i++) {
