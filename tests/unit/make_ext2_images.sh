@@ -16,6 +16,23 @@ python3 -c 'import sys; sys.stdout.buffer.write(bytes((i * 7 + i // 251) & 0xff 
 printf 'start' > "$tree/sparse.bin"
 dd if=/dev/zero of="$tree/sparse.bin" bs=1 count=0 seek=100000 2>/dev/null
 printf 'end' >> "$tree/sparse.bin"
+# For the changes: a second name, links, and a directory of many blocks.
+ln "$tree/docs/deep/note.txt" "$tree/docs/hard.txt"
+ln -s deep/note.txt "$tree/docs/short-link"
+ln -s "$(printf '%0100d' 0)" "$tree/docs/long-link"
+mkdir "$tree/docs/many"
+for i in $(seq 300); do : > "$tree/docs/many/a-file-with-a-long-name-$i"; done
+printf '%0700d' 7 > "$tree/value"
+mv "$tree/value" "$tree.value"
+trap 'rm -rf "$tree" "$tree.value"' EXIT
 mkdir -p "$out"
-mke2fs -q -F -t ext2 -b 1024 -L AUREON-EXT2 -d "$tree" "$out/ext2-1k.img" 2048 >/dev/null
-mke2fs -q -F -t ext2 -b 4096 -L AUREON-EXT2 -d "$tree" "$out/ext2-4k.img" 2048 >/dev/null
+for size in 1 4; do
+    image=$out/ext2-${size}k.img
+    mke2fs -q -F -t ext2 -b $((size * 1024)) -N 1024 -L AUREON-EXT2 -d "$tree" "$image.tmp" \
+        $((size == 1 ? 4096 : 2048)) >/dev/null
+    # An extended attribute too large for the inode, and an htree for the
+    # large directory (e2fsck ends with 1 when it changed something).
+    debugfs -w -R "ea_set -f $tree.value /docs/hard.txt user.big" "$image.tmp" 2>/dev/null
+    e2fsck -fyD "$image.tmp" >/dev/null 2>&1 || [ $? -eq 1 ]
+    mv "$image.tmp" "$image"
+done
