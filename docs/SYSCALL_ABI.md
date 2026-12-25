@@ -69,7 +69,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 45 | `udp_receive` | fd, datagram | waits at most `timeout_ms` (0: no limit) for a datagram, puts it in `data` (what is beyond `size` is dropped) and its sender in `address` and `port`; its size, or -10 |
 | 46 | `ping` | echo | sends an ICMP echo request and waits for its reply; 0, or -10 if none came (or 8 are waited for already) |
 | 47 | `timeout` | fd, ms | a `read` of connection `fd` that gets nothing for `ms` fails with -10 (0: it waits on); 0 |
-| 48 | `screen` | size | takes the whole screen; its width and height, two 64-bit words. -13 while something else has it. 0 as the address gives it back, and so does the program's end |
+| 48 | `screen` | size | takes the whole screen; its width and height, two 64-bit words. -13 while something else has it. 0 as the address gives it back, and so does the program's end. -12 for a program that is not in front: the one the shell waits for, or started by it with every program between them still running |
 | 49 | `draw` | picture | copies pixels to the screen; -12 without the screen, -3 if they would not all lie on it |
 | 50 | `event` | event | waits for a key, the mouse or a pipe; 1, or 0 after the time; -12 without the screen |
 | 51 | `ready` | fds | which of the pipe ends in the bits `fds` (bit n: descriptor n) would not make a `read`, or the `write_fd` of one byte, wait, in the same bits; -6 if one is not a pipe |
@@ -100,7 +100,8 @@ follows argv's NULL on its stack (`user/crt0.c` sets `environ`).
 Standard input and output: each program has one of each, apart from its
 8 descriptors: the console, a file, or a pipe's end. `write` writes to
 standard output and `read_key`, `poll_key` and `read_in` read standard
-input (`read_key` and `poll_key` return -1 at its end). A child gets the
+input (`read_key` and `poll_key` return -1 at its end). The keyboard is at
+its end for a program that is not in front (see `screen`). A child gets the
 caller's, or with `spawn_io` any of the caller's descriptors.
 
 Sockets: `read` waits for data and returns 0 once the peer has closed

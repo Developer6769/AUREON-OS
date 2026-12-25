@@ -319,6 +319,30 @@ bool process_exit_status(uint32_t id, int *status)
     return found;
 }
 
+static uint32_t front;
+
+uint32_t process_set_front(uint32_t id)
+{
+    return __atomic_exchange_n(&front, id, __ATOMIC_ACQ_REL);
+}
+
+bool process_in_front(void)
+{
+    uint32_t in_front;
+    while ((in_front = __atomic_load_n(&front, __ATOMIC_ACQUIRE)) == PROCESS_NOT_YET) {
+        sched_sleep(1); /* it may be this one, running before the shell knows */
+    }
+    const bool enabled = spin_lock_irqsave(&process_lock);
+    const struct process *p = find(sched_current_id());
+    /* Ids only grow, so this ends. */
+    while (p != NULL && !p->exited && p->id != in_front) {
+        p = p->parent < p->id ? find(p->parent) : NULL;
+    }
+    const bool found = p != NULL && !p->exited;
+    spin_unlock_irqrestore(&process_lock, enabled);
+    return found;
+}
+
 bool process_is_child(uint32_t id)
 {
     const bool enabled = spin_lock_irqsave(&process_lock);

@@ -149,6 +149,18 @@ struct process_file *process_stdin(void);
 struct process_file *process_stdout(void);
 
 /*
+ * The program in front: the one the shell waits for. It and what it started,
+ * as long as every program between them runs, get the keys typed and may
+ * take the screen; what is left of it in the background afterwards, or was
+ * started there, gets neither.
+ */
+#define PROCESS_NOT_YET UINT32_MAX /* about to be started: its id is not known */
+/* Set it (0: none); what was set before. */
+uint32_t process_set_front(uint32_t id);
+/* Whether the running program is in front. May sleep. */
+bool process_in_front(void);
+
+/*
  * Rights a program can be without. It gives them up itself, or its parent
  * did for its children; nothing gives one back, and every program it starts
  * is without them too. What it already has open stays usable, so it can be

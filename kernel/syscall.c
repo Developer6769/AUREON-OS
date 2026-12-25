@@ -93,6 +93,9 @@ static int64_t sys_read_key(void)
     }
     for (;;) {
         char c;
+        if (!process_in_front()) {
+            return -1; /* the keys are someone else's: as at the input's end */
+        }
         wait_prepare(&input_wait);
         const bool got = keyboard_read_char(&c);
         if (got || sched_exit_requested()) {
@@ -235,6 +238,9 @@ static int64_t sys_poll_key(void)
     if (in != NULL) {
         uint8_t byte;
         return stdin_byte(in, &byte) == 1 ? byte : -1;
+    }
+    if (!process_in_front()) {
+        return -1;
     }
     char c;
     cpu_disable_interrupts();
@@ -833,8 +839,8 @@ static int64_t sys_read_in(uint64_t buffer, uint64_t size)
     char keys[64];
     size_t n = 0;
     const int64_t first = sys_read_key();
-    if (first < 0) {
-        return -1; /* asked to end while waiting */
+    if (first < 0) { /* asked to end while waiting, or not in front */
+        return sched_exit_requested() ? -1 : 0;
     }
     keys[n++] = (char)first;
     while (n < size && n < sizeof keys) {
@@ -1151,11 +1157,15 @@ static int64_t sys_screen(uint64_t out)
     if (!user_range(out, 16, true)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    if (process_denied(PROCESS_DENY_SCREEN)) {
+    if (process_denied(PROCESS_DENY_SCREEN) || !process_in_front()) {
         return SYSCALL_ERROR_DENIED;
     }
     if (!screen_mine() && !screen_take()) {
         return SYSCALL_ERROR_BUSY;
+    }
+    if (!process_in_front()) { /* no longer, and the shell looked before it was taken */
+        screen_give(sched_current_id());
+        return SYSCALL_ERROR_DENIED;
     }
     const struct framebuffer_info *fb = framebuffer_get();
     const uint64_t size[2] = {fb->width, fb->height};
@@ -1242,7 +1252,7 @@ static int64_t sys_event(uint64_t address)
         tick_ms == 0 ? e.timeout_ms : e.timeout_ms / tick_ms + (e.timeout_ms % tick_ms != 0);
     struct screen_mouse mouse;
     char key = 0;
-    bool typed, happened;
+    bool mine, typed = false, happened = false;
     for (;;) {
         wait_prepare(&input_wait); /* before the checks: kernel/waitq.h */
         for (int64_t fd = 0; fd < PROCESS_FILES; fd++) {
@@ -1250,8 +1260,13 @@ static int64_t sys_event(uint64_t address)
                 wait_prepare(pipe_read_queue(process_file(fd)->pipe));
             }
         }
+        mine = screen_begin();
+        if (!mine) { /* taken away: the keys are not for this one */
+            break;
+        }
         const bool used = screen_mouse_take(&mouse);
         typed = keyboard_read_char(&key);
+        screen_end();
         happened = typed || used || ready_pipes(e.fds) != 0;
         const uint64_t waited = pit_ticks() - start;
         if (happened || waited >= limit || sched_exit_requested()) {
@@ -1265,6 +1280,9 @@ static int64_t sys_event(uint64_t address)
         }
     }
     wait_finish(&input_wait);
+    if (!mine) {
+        return SYSCALL_ERROR_DENIED;
+    }
     e.key = typed ? (uint8_t)key : -1;
     e.x = mouse.x;
     e.y = mouse.y;

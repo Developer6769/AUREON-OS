@@ -91,11 +91,13 @@ Each program runs in ring 3, in its own address space, with one thread:
   runs one without any of the four (`-w`, `-n`, `-s` leave it one). It
   limits what a program may change, not what it may read; a program started
   without `sandbox` has every right.
-- **The screen** (`kernel/screen.h`): one program at a time has it, with the
-  keys and the mouse; without it `draw` and `event` are refused. Pixels are
-  copied by the kernel, the framebuffer is mapped into no program. Any
-  program not in a sandbox may take it when it is free, also one started
-  with `&`, and could imitate a login; Ctrl+C ends only one in front.
+- **The screen and the keys** (`kernel/screen.h`, `process_in_front()`): only
+  the program the shell waits for, and what it started, gets the keys typed
+  and may take the screen; what runs in the background gets neither, so it
+  cannot imitate a login or read a password. When the program in front
+  ends, the screen is taken from whatever it left running. Without the
+  screen `draw` and `event` are refused; pixels are copied by the kernel, the
+  framebuffer is mapped into no program.
 - **Faults:** a CPU exception in ring 3 ends the program with status 139
   and a line on the console; the kernel carries on.
 - **Ending:** Ctrl+C (status 130) and `kill` (status 137) end a program at
