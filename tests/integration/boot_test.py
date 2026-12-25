@@ -1283,6 +1283,28 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
     ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
+    # Its files window: a program opened from it, a file read, one deleted.
+    (keys_for("mkdir /tmp/dk") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/dk")]),
+    (keys_for("echo old > /tmp/dk/b.txt") + ("ret",), [lit(f"{PROMPT}echo old > /tmp/dk/b.txt")]),
+    (keys_for("cp /bin/hello /tmp/dk/a") + ("ret",), [lit(f"{PROMPT}cp /bin/hello /tmp/dk/a")]),
+    (keys_for("cd /tmp/dk") + ("ret",), [lit(f"{PROMPT}cd /tmp/dk")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    (("ctrl-k",) + keys_for("(2+3)*4") + ("ret",
+      DesktopCheck("Calculator | Ctrl+N next, Ctrl+W close"), "ctrl-f",
+      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"), "ret",
+      DesktopCheck("a 2 ended - any key closes it | Ctrl+N next, Ctrl+W close"), "x",
+      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"),
+      "down", "ret", "backspace", "delete", "y", "ctrl-q"), [
+        lit("desk: 2 terminals were open")]),
+    (keys_for("ls") + ("ret",), [lit(f"{PROMPT}ls"), r"\s*a\b.*"]),
+    (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
+    # Only the program in front has the screen and the keys, with what it
+    # started; the screen is back when it ends, whoever had it.
+    (keys_for("desk &") + ("ret",), [
+        lit(f"{PROMPT}desk &"), r"\[[0-9]+\] desk started in the background",
+        rf"({re.escape(PROMPT)})?desk: the screen: not allowed"]),
+    (("ret",) + keys_for("sh -c desk") + ("ret",), [lit(f"{PROMPT}sh -c desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
     # The desktop: icons, chosen with the keyboard and the mouse.
     (keys_for("echo x > /zz.txt") + ("ret",), [lit(f"{PROMPT}echo x > /zz.txt")]),
     (keys_for("sleep 1000 &") + ("ret",), [

@@ -118,7 +118,7 @@ Dependencies are in brackets.
    FAT that holds ext2 mounts at `/disk`; `test_ext2`, `make test-ext2`).
    Left: checking and making ext2 volumes here, a request queue. [P1.5]
 7. **Desktop in user space:** begun: the screen and its input by system
-   call, and `desk`, a program with terminals in windows. Left: what the
+   call, and `desk`, a program with terminals, files and a calculator in windows. Left: what the
    kernel desktop has beyond that, windows for other programs, and then
    the kernel desktop out of the kernel. [P1.2, 2.1]
 
