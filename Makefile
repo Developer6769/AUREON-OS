@@ -378,8 +378,8 @@ $(USER_DIR)/font.o: drivers/video/font.c drivers/video/font.h Makefile
 	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
 
 $(USER_DIR)/desk.o: USER_CFLAGS += -I.
-$(USER_DIR)/desk.o: drivers/video/font.h
-$(USER_DIR)/desk.elf: $(USER_DIR)/font.o
+$(USER_DIR)/desk.o: drivers/video/font.h lib/expr.h lib/key_codes.h lib/path.h
+$(USER_DIR)/desk.elf: $(USER_DIR)/font.o $(USER_DIR)/lib/expr.o $(USER_DIR)/lib/path.o
 
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld Makefile
 	$(LD) -m elf_x86_64 -nostdlib -static -pie --no-dynamic-linker \

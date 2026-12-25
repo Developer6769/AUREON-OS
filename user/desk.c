@@ -2,20 +2,23 @@
  * user/desk.c - Windows in user space.
  *
  *   desk [program]   terminals, each running a program (/bin/sh if none is
- *                    named), and a window with the state of the system
+ *                    named), the files, a calculator and the system's state
  *
  * Everything here runs in ring 3: it takes the screen, draws every pixel in
  * memory of its own and hands the kernel the rectangles that changed, and
  * waits in one place for a key, the mouse or the output of a program. The
  * kernel's own desktop (kernel/desktop.c) is what this is to replace.
  *
- * Ctrl+T a terminal, Ctrl+S the system, Ctrl+N the next window, Ctrl+W
- * closes this one, Ctrl+Q leaves. With the mouse: a title bar moves its
- * window, the square in it closes it, the bottom bar has buttons. Other keys
- * go to the program in front. Ctrl+C ends desk itself, whatever it is doing.
+ * Ctrl+T a terminal, Ctrl+F the files, Ctrl+K the calculator, Ctrl+S the
+ * system, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves. With the mouse: a title
+ * bar moves its window, the square in it closes it, the bottom bar has buttons. Other keys go to
+ * the program in front. Ctrl+C ends desk itself, whatever it is doing.
  */
 #include "aureon.h"
 #include "drivers/video/font.h"
+#include "lib/expr.h"
+#include "lib/key_codes.h"
+#include "lib/path.h"
 
 #define CELL_W        12 /* as the console's: the font twice its size */
 #define CELL_H        18
@@ -27,7 +30,7 @@
 #define WINDOW_W      (COLUMNS * CELL_W + 2 * EDGE)
 #define WINDOW_H      (ROWS * CELL_H + TITLE_H + EDGE)
 #define TERMINALS_MAX 3 /* each takes 2 of the 8 descriptors, and 2 more to start */
-#define WINDOWS_MAX   (TERMINALS_MAX + 1)
+#define WINDOWS_MAX   (TERMINALS_MAX + 3) /* and one of each other kind */
 #define POINTER_W     12
 #define POINTER_H     17
 
@@ -42,11 +45,17 @@ struct rectangle {
     int x, y, w, h;
 };
 
+enum kind { TERMINAL, FILES, CALCULATOR, SYSTEM };
+
 struct window {
-    int open, is_system;
+    int open;
+    enum kind kind;
     int x, y;
     long id, to, from; /* a terminal's program, and the ends of its pipes */
     int number;
+    int hold;  /* a program, not a shell: its window stays when it ends, */
+    int ended; /* until a key */
+    char name[32];
     int column, row;
     unsigned int color;
     int escape; /* 0; 1: after ESC; 2: in ESC [ */
@@ -64,7 +73,6 @@ static struct rectangle damage; /* what of it is out of date */
 static struct rectangle clip;   /* where drawing has an effect */
 static int pointer_x, pointer_y;
 static const char *program = "/bin/sh";
-static char program_name[COLUMNS];
 
 /* ---- Drawing --------------------------------------------------------------- */
 
@@ -185,7 +193,11 @@ static void move_pointer(int x, int y)
 static const struct button {
     const char *label;
     char key; /* what it does is what this key does */
-} buttons[] = {{"Terminal", 'T' - '@'}, {"System", 'S' - '@'}, {"Leave", 'Q' - '@'}};
+} buttons[] = {{"Terminal", 'T' - '@'},
+               {"Files", 'F' - '@'},
+               {"Calculator", 'K' - '@'},
+               {"System", 'S' - '@'},
+               {"Leave", 'Q' - '@'}};
 #define BUTTONS (int)(sizeof buttons / sizeof buttons[0])
 
 /* Button `i`'s left edge, and its width. */
@@ -210,11 +222,13 @@ static size_t add(char *out, size_t n, size_t size, const char *text)
 
 static void title_of(const struct window *w, char *out, size_t size)
 {
+    static const char *const names[] = {"", "Files", "Calculator", "System"};
     const char digit[2] = {(char)('0' + w->number % 10), '\0'};
-    size_t n = add(out, 0, size, w->is_system ? "System" : program_name);
-    if (!w->is_system) {
+    size_t n = add(out, 0, size, w->kind == TERMINAL ? w->name : names[w->kind]);
+    if (w->kind == TERMINAL) {
         n = add(out, n, size, " ");
-        add(out, n, size, digit);
+        n = add(out, n, size, digit);
+        add(out, n, size, w->ended ? " ended - any key closes it" : "");
     }
 }
 
@@ -237,7 +251,7 @@ static void draw_window(const struct window *w, int front)
                       w->text[row][column], w->colors[row][column]);
         }
     }
-    if (!w->is_system && front) {
+    if ((w->kind == TERMINAL || w->kind == CALCULATOR) && front) {
         fill(w->x + EDGE + w->column * CELL_W, w->y + TITLE_H + w->row * CELL_H + CELL_H - 2,
              CELL_W - 2, 2, COLOR_WHITE);
     }
@@ -264,6 +278,9 @@ static void redraw(void)
         title_of(stack[open_count - 1], status, sizeof status);
         add(status, strlen(status), sizeof status, " | Ctrl+N next, Ctrl+W close");
     }
+    int ignored;
+    const int room = (button_at(0, &ignored) - 24) / CELL_W;
+    status[least(most(room, 0), COLUMNS - 1)] = '\0';
     draw_text(12, height - BAR_H + 8, status, COLOR_TEXT);
     for (int i = 0; i < BUTTONS; i++) {
         int w;
@@ -419,7 +436,7 @@ static void to_front(int i)
     bar_changed();
 }
 
-static struct window *new_window(int is_system)
+static struct window *new_window(enum kind kind)
 {
     struct window *w = NULL;
     for (int i = 0; i < WINDOWS_MAX && w == NULL; i++) {
@@ -433,11 +450,13 @@ static struct window *new_window(int is_system)
     }
     const int step = (int)(w - windows);
     w->open = 1;
-    w->is_system = is_system;
+    w->kind = kind;
+    w->hold = w->ended = 0;
+    w->number = 0;
     w->color = COLOR_TEXT;
     w->escape = 0;
-    w->x = most(least(40 + 150 * step, width - WINDOW_W - 10), 0);
-    w->y = most(least(30 + 90 * step, height - BAR_H - WINDOW_H - 10), 0);
+    w->x = most(least(40 + 100 * step, width - WINDOW_W - 10), 0);
+    w->y = most(least(30 + 60 * step, height - BAR_H - WINDOW_H - 10), 0);
     clear_window(w);
     stack[open_count++] = w;
     window_changed(w);
@@ -445,11 +464,11 @@ static struct window *new_window(int is_system)
     return w;
 }
 
-static void open_terminal(void)
+static void open_terminal(const char *path)
 {
     int terminals = 0;
     for (int i = 0; i < open_count; i++) {
-        terminals += !stack[i]->is_system;
+        terminals += stack[i]->kind == TERMINAL;
     }
     long in[2], out[2];
     if (terminals == TERMINALS_MAX || pipe(in) != 0) {
@@ -460,12 +479,12 @@ static void open_terminal(void)
         close(in[1]);
         return;
     }
-    char *const args[] = {(char *)program, NULL};
+    char *const args[] = {(char *)path, NULL};
     const struct spawn_io io = {environ, in[0], out[1]};
-    const long id = spawn_io(program, args, &io);
+    const long id = spawn_io(path, args, &io);
     close(in[0]); /* the child has these: its end is then the pipes' */
     close(out[1]);
-    struct window *w = id < 0 ? NULL : new_window(0);
+    struct window *w = id < 0 ? NULL : new_window(TERMINAL);
     if (w == NULL) {
         close(in[1]);
         close(out[0]);
@@ -475,17 +494,28 @@ static void open_terminal(void)
     w->to = in[1];
     w->from = out[0];
     w->number = ++terminals_made;
+    w->hold = strcmp(path, "/bin/sh") != 0;
+    const char *name = path;
+    for (const char *c = path; *c != '\0'; c++) {
+        name = *c == '/' ? c + 1 : name;
+    }
+    copy_string(w->name, name, sizeof w->name);
+}
+
+static void end_program(const struct window *w)
+{
+    kill(w->id); /* if it has not ended by itself */
+    close(w->to);
+    close(w->from);
+    wait_program(w->id);
 }
 
 static void close_window(int i)
 {
     window_changed(stack[i]);
     struct window *w = unstack(i);
-    if (!w->is_system) {
-        kill(w->id); /* if it has not ended by itself */
-        close(w->to);
-        close(w->from);
-        wait_program(w->id);
+    if (w->kind == TERMINAL && !w->ended) {
+        end_program(w);
     }
     w->open = 0;
     if (front() != NULL) {
@@ -515,17 +545,318 @@ static void fill_system(struct window *w)
     window_changed(w);
 }
 
-static void open_system(void)
+/* ---- Files ----------------------------------------------------------------------- */
+
+#define ENTRIES_MAX 256
+#define LIST_ROWS   (ROWS - 2) /* between the path and the keys */
+
+static char folder[PATH_MAX_LENGTH + 1] = "/";
+static char entries[ENTRIES_MAX][128]; /* "name", or "name/" for a directory */
+static int entry_count, selected, top_entry;
+static char viewed[64 * 1024]; /* the text of the file being looked at */
+static long viewed_size = -1;  /* -1: the list is shown */
+static long viewed_from;       /* where the first line shown starts */
+static char files_message[COLUMNS];
+static int deleting; /* the next key says whether to */
+
+static int before(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return (unsigned char)*a < (unsigned char)*b;
+}
+
+static void read_folder(void)
+{
+    entry_count = 0;
+    const long dir = open(folder, OPEN_DIRECTORY);
+    if (dir < 0) {
+        copy_string(files_message, error_name(dir), sizeof files_message);
+        return;
+    }
+    char name[128];
+    while (entry_count < ENTRIES_MAX && readdir(dir, name, sizeof name) > 0) {
+        int at = entry_count++;
+        for (; at > 0 && before(name, entries[at - 1]); at--) {
+            copy_string(entries[at], entries[at - 1], sizeof entries[at]);
+        }
+        copy_string(entries[at], name, sizeof entries[at]);
+    }
+    if (entry_count == ENTRIES_MAX) {
+        copy_string(files_message, "There are more: these are 256", sizeof files_message);
+    }
+    close(dir);
+    selected = most(least(selected, entry_count - 1), 0);
+}
+
+static void put_line(struct window *w, int row, const char *text, unsigned int color)
+{
+    for (int column = 0; column < COLUMNS && text[column] != '\0'; column++) {
+        w->text[row][column] = text[column];
+        w->colors[row][column] = color;
+    }
+}
+
+/* Where the line after the one at `at` starts, as the window wraps them. */
+static long line_after(long at)
+{
+    for (int column = 0; at < viewed_size && column < COLUMNS; column++) {
+        if (viewed[at++] == '\n') {
+            break;
+        }
+    }
+    return at;
+}
+
+static void fill_files(struct window *w)
+{
+    clear_window(w);
+    put_line(w, 0, folder, COLOR_WHITE);
+    const char *keys = "Enter open  Backspace up  Delete";
+    if (viewed_size >= 0) {
+        keys = "Up, Down, Page Up, Page Down  Backspace back";
+        long at = viewed_from;
+        for (int row = 1; row <= LIST_ROWS; row++) {
+            const long end = line_after(at);
+            for (int column = 0; at < end; at++, column++) {
+                const char c = viewed[at];
+                w->text[row][column] = c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
+            }
+        }
+    } else {
+        top_entry = least(top_entry, selected);
+        top_entry = most(top_entry, selected - LIST_ROWS + 1);
+        for (int i = top_entry; i < entry_count && i - top_entry < LIST_ROWS; i++) {
+            const int row = 1 + i - top_entry;
+            const int is_directory = entries[i][strlen(entries[i]) - 1] == '/';
+            w->text[row][0] = i == selected ? '>' : ' ';
+            char line[COLUMNS - 1];
+            copy_string(line, entries[i], sizeof line);
+            for (int column = 0; line[column] != '\0'; column++) {
+                w->text[row][column + 2] = line[column];
+                w->colors[row][column + 2] = i == selected  ? COLOR_WHITE
+                                             : is_directory ? 0x6ca8ffu
+                                                            : COLOR_TEXT;
+            }
+        }
+    }
+    put_line(w, ROWS - 1, files_message[0] != '\0' ? files_message : keys, 0xf5d56eu);
+    window_changed(w);
+}
+
+/* The selected entry's path; 0 if there is none, or it is too long. */
+static int selected_path(char out[PATH_MAX_LENGTH + 1])
+{
+    return entry_count > 0 && path_resolve(folder, entries[selected], out, PATH_MAX_LENGTH + 1);
+}
+
+static void open_folder(const char *path)
+{
+    copy_string(folder, path, sizeof folder);
+    selected = top_entry = 0;
+    read_folder();
+}
+
+static void open_entry(void)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (!selected_path(path)) {
+        return;
+    }
+    if (entries[selected][strlen(entries[selected]) - 1] == '/') {
+        open_folder(path);
+        return;
+    }
+    const long file = open(path, OPEN_READ);
+    long size = file < 0 ? file : 0, got = 0;
+    while (file >= 0 && size < (long)sizeof viewed &&
+           (got = read(file, viewed + size, sizeof viewed - (size_t)size)) > 0) {
+        size += got;
+    }
+    if (file >= 0) {
+        close(file);
+    }
+    if (size < 0 || got < 0) {
+        copy_string(files_message, error_name(size < 0 ? size : got), sizeof files_message);
+    } else if (size >= 4 && viewed[0] == 0x7f && viewed[1] == 'E' && viewed[2] == 'L' &&
+               viewed[3] == 'F') {
+        open_terminal(path);
+    } else {
+        viewed_size = size;
+        viewed_from = 0;
+        if (size == (long)sizeof viewed) {
+            copy_string(files_message, "Only its first 64 KiB", sizeof files_message);
+        }
+    }
+}
+
+static void go_up(void)
+{
+    char from[PATH_MAX_LENGTH + 1], up[PATH_MAX_LENGTH + 1];
+    copy_string(from, folder, sizeof from);
+    if (!path_resolve(folder, "..", up, sizeof up)) {
+        return;
+    }
+    open_folder(up);
+    for (int i = 0; i < entry_count; i++) { /* stay on where it came from */
+        char path[PATH_MAX_LENGTH + 1];
+        if (path_resolve(folder, entries[i], path, sizeof path) && strcmp(path, from) == 0) {
+            selected = i;
+        }
+    }
+}
+
+static void view_key(int key)
+{
+    int lines = key == KEY_CODE_DOWN ? 1 : key == KEY_CODE_PAGE_DOWN ? LIST_ROWS - 1 : 0;
+    for (; lines > 0 && line_after(viewed_from) < viewed_size; lines--) {
+        viewed_from = line_after(viewed_from);
+    }
+    lines = key == KEY_CODE_UP ? 1 : key == KEY_CODE_PAGE_UP ? LIST_ROWS - 1 : 0;
+    if (lines > 0) { /* wrapped lines are only known from the start on */
+        static long starts[ROWS];
+        int count = 0;
+        for (long at = 0; at < viewed_from; at = line_after(at)) {
+            starts[count++ % ROWS] = at;
+        }
+        viewed_from = count == 0 ? 0 : starts[most(count - lines, 0) % ROWS];
+    }
+    if (key == '\b' || key == 27) {
+        viewed_size = -1;
+    }
+}
+
+static void files_key(struct window *w, int key)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    files_message[0] = '\0';
+    if (deleting) {
+        deleting = 0;
+        if ((key == 'y' || key == 'Y') && selected_path(path)) {
+            const long error = remove(path);
+            read_folder();
+            copy_string(files_message, error == 0 ? "Deleted" : error_name(error),
+                        sizeof files_message);
+        }
+    } else if (viewed_size >= 0) {
+        view_key(key);
+    } else if (key == KEY_CODE_UP || key == KEY_CODE_DOWN || key == KEY_CODE_PAGE_UP ||
+               key == KEY_CODE_PAGE_DOWN) {
+        const int by = key == KEY_CODE_UP        ? -1
+                       : key == KEY_CODE_DOWN    ? 1
+                       : key == KEY_CODE_PAGE_UP ? -LIST_ROWS
+                                                 : LIST_ROWS;
+        selected = most(least(selected + by, entry_count - 1), 0);
+    } else if (key == '\n' || key == '\r') {
+        open_entry();
+    } else if (key == '\b') {
+        go_up();
+    } else if (key == KEY_CODE_DELETE && selected_path(path)) {
+        deleting = 1;
+        const size_t n = add(files_message, 0, 45, "Delete ");
+        add(files_message, add(files_message, n, 45, entries[selected]), sizeof files_message,
+            "?  Y: yes");
+    }
+    fill_files(w);
+}
+
+/* A click on a row chooses its entry; on the chosen one, opens it. */
+static void files_click(struct window *w, int row)
+{
+    const int i = top_entry + row - 1;
+    if (viewed_size >= 0 || deleting || row < 1 || row > LIST_ROWS || i >= entry_count) {
+        return;
+    }
+    files_message[0] = '\0';
+    if (i == selected) {
+        open_entry();
+    } else {
+        selected = i;
+    }
+    fill_files(w);
+}
+
+/* ---- The calculator ------------------------------------------------------------------ */
+
+static char typed[COLUMNS - 2];
+static size_t typed_length;
+
+static void put_string(struct window *w, const char *text)
+{
+    put_text(w, text, strlen(text));
+}
+
+static void put_signed(struct window *w, long long value)
+{
+    char digits[24];
+    size_t at = sizeof digits;
+    unsigned long long left = value < 0 ? 0 - (unsigned long long)value : (unsigned long long)value;
+    digits[--at] = '\0';
+    do {
+        digits[--at] = (char)('0' + left % 10);
+        left /= 10;
+    } while (left != 0);
+    if (value < 0) {
+        digits[--at] = '-';
+    }
+    put_string(w, digits + at);
+}
+
+static void calculate(struct window *w)
+{
+    const struct expr_result r = expr_evaluate(typed);
+    put(w, '\n');
+    if (r.error == EXPR_OK) {
+        put_string(w, "= ");
+        put_signed(w, r.value);
+    } else {
+        put_string(w, expr_error_name(r.error));
+    }
+    put_string(w, "\n> ");
+}
+
+static void calculator_key(struct window *w, int key)
+{
+    if ((key == '\n' || key == '\r') && typed_length > 0) {
+        calculate(w);
+        typed[typed_length = 0] = '\0';
+    } else if (key == '\b' && typed_length > 0) {
+        typed[--typed_length] = '\0';
+        put_string(w, "\b \b");
+    } else if (key >= ' ' && key < 127 && typed_length + 2 < sizeof typed) {
+        typed[typed_length++] = (char)key;
+        typed[typed_length] = '\0';
+        put(w, (char)key);
+    }
+    window_changed(w);
+}
+
+/* The one window of a kind that is not a terminal. */
+static void open_single(enum kind kind)
 {
     for (int i = 0; i < open_count; i++) {
-        if (stack[i]->is_system) {
+        if (stack[i]->kind == kind) {
             to_front(i);
             return;
         }
     }
-    struct window *w = new_window(1);
-    if (w != NULL) {
+    struct window *w = new_window(kind);
+    if (w == NULL) {
+        return;
+    }
+    if (kind == SYSTEM) {
         fill_system(w);
+    } else if (kind == FILES) {
+        viewed_size = -1;
+        deleting = 0;
+        files_message[0] = '\0';
+        read_folder();
+        fill_files(w);
+    } else {
+        typed[typed_length = 0] = '\0';
+        put_string(w, "+ - * / % ( ), whole numbers, 0x and 0b\n> ");
     }
 }
 
@@ -538,10 +869,16 @@ static int handle_key(int key)
     case 'Q' - '@':
         return 0;
     case 'T' - '@':
-        open_terminal();
+        open_terminal(program);
+        return 1;
+    case 'F' - '@':
+        open_single(FILES);
+        return 1;
+    case 'K' - '@':
+        open_single(CALCULATOR);
         return 1;
     case 'S' - '@':
-        open_system();
+        open_single(SYSTEM);
         return 1;
     case 'N' - '@':
         if (open_count > 1) {
@@ -557,7 +894,13 @@ static int handle_key(int key)
         break;
     }
     struct window *w = front();
-    if (w != NULL && !w->is_system && ready(1ul << w->to) > 0) {
+    if (w != NULL && w->ended) {
+        close_window(open_count - 1);
+    } else if (w != NULL && w->kind == FILES) {
+        files_key(w, key);
+    } else if (w != NULL && w->kind == CALCULATOR) {
+        calculator_key(w, key);
+    } else if (w != NULL && w->kind == TERMINAL && ready(1ul << w->to) > 0) {
         const char c = (char)key; /* dropped if the program reads nothing */
         write_fd(w->to, &c, 1);
     }
@@ -595,6 +938,8 @@ static int handle_click(int x, int y)
             dragged = w;
             grab_x = x - w->x;
             grab_y = y - w->y;
+        } else if (w->kind == FILES) {
+            files_click(w, (y - w->y - TITLE_H) / CELL_H);
         }
         return 1;
     }
@@ -607,12 +952,19 @@ static void read_programs(void)
     static char text[4096];
     for (int i = open_count - 1; i >= 0; i--) {
         struct window *w = stack[i];
-        if (w->is_system || ready(1ul << w->from) <= 0) {
+        if (w->kind != TERMINAL || w->ended || ready(1ul << w->from) <= 0) {
             continue;
         }
         const long got = read(w->from, text, sizeof text);
         if (got <= 0) {
-            close_window(i);
+            if (w->hold) {
+                end_program(w);
+                w->ended = 1;
+                window_changed(w);
+                bar_changed();
+            } else {
+                close_window(i);
+            }
             continue;
         }
         put_text(w, text, (size_t)got);
@@ -629,12 +981,6 @@ int main(int argc, char **argv)
     if (argc == 2) {
         program = argv[1];
     }
-    const char *name = program;
-    for (const char *c = program; *c != '\0'; c++) {
-        name = *c == '/' ? c + 1 : name;
-    }
-    copy_string(program_name, name, 32);
-
     unsigned long size[2];
     const long error = take_screen(size);
     if (error != 0) {
@@ -656,16 +1002,21 @@ int main(int argc, char **argv)
     }
     frame = (unsigned int *)memory;
     changed(0, 0, width, height);
-    open_terminal();
+    getcwd(folder, sizeof folder); /* the files window starts there */
+    open_terminal(program);
     unsigned long next_look = 0;
     for (int going = 1; going;) {
         redraw();
         struct event e = {.timeout_ms = 2000};
         for (int i = 0; i < open_count; i++) {
-            e.fds |= stack[i]->is_system ? 0 : 1ul << stack[i]->from;
+            const int runs = stack[i]->kind == TERMINAL && !stack[i]->ended;
+            e.fds |= runs ? 1ul << stack[i]->from : 0;
         }
         if (wait_event(&e) < 0) {
-            break;
+            while (open_count > 0) {
+                close_window(open_count - 1);
+            }
+            return 1; /* the screen was taken away: what started this ended */
         }
         read_programs();
         if ((int)e.x != pointer_x || (int)e.y != pointer_y) {
@@ -689,7 +1040,7 @@ int main(int argc, char **argv)
         if (time_ms() >= next_look) {
             next_look = time_ms() + 2000;
             for (int i = 0; i < open_count; i++) {
-                if (stack[i]->is_system) {
+                if (stack[i]->kind == SYSTEM) {
                     fill_system(stack[i]);
                 }
             }

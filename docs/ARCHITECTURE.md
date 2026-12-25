@@ -107,7 +107,7 @@ ring 3, through 52 system calls; among them a shell (`/bin/sh`, started by
 | The shell that boots | `/bin/sh` exists; left: line editing and completion in user space (a terminal control call), job control (Ctrl+C reaching a child), and the kernel shell's ~80 built-ins as programs |
 | Utilities | The basic ones are in `/bin`; the kernel shell's own versions are still what it runs first |
 | Network services | `httpd` is a program (`user/httpd.c`) and gives up every right it does not need; so is `udp`; `ping` and `nc` are programs too; left: `wget` (`fetch` does most of it), `host` |
-| The desktop | `desk` is a program with windows, a terminal in each (`screen`, `draw`, `event`); left: the kernel desktop's icons and windows (files, monitor, calculator, ...) as programs, and a way for programs to have windows of their own |
+| The desktop | `desk` is a program with windows, a terminal in each (`screen`, `draw`, `event`); left: the kernel desktop's icons and windows (monitor, tasks, network, calendar, ...) as programs; its files and calculator are in `desk`, and a way for programs to have windows of their own |
 
 The order that keeps everything working: the process model and file
 descriptors first, then a user-space shell next to the kernel one (the
