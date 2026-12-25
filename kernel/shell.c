@@ -3337,10 +3337,17 @@ static bool run_program(size_t argc, char **argv, bool background)
     const char *error;
     char *envp[PROCESS_ENVC_MAX];
     const size_t envc = environment(envp, PROCESS_ENVC_MAX);
+    const uint32_t before = background ? 0 : process_set_front(PROCESS_NOT_YET);
     const uint32_t id = process_spawn(name, data, size, argc, argv, envc, envp, NULL, NULL, &error);
+    if (!background) {
+        process_set_front(id);
+    }
     free_environment(envp, envc);
     kfree(data);
     if (id == 0) {
+        if (!background) {
+            process_set_front(before);
+        }
         console_write(argv[0]);
         console_write(": cannot run: ");
         console_write(error);
@@ -3358,6 +3365,8 @@ static bool run_program(size_t argc, char **argv, bool background)
         return true;
     }
     wait_foreground(id);
+    process_set_front(before); /* what it left running has neither keys nor screen */
+    screen_take_away();
     return true;
 }
 

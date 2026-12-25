@@ -24,13 +24,24 @@ bool screen_take(void);
 /* Give it back. Nothing happens if thread `id` does not have it. */
 void screen_give(uint32_t id);
 
+/* Take it from whichever thread has it, and wait until nothing more of that
+ * one's is drawn. */
+void screen_take_away(void);
+
+/* While the running thread draws or reads keys as the one that has the
+ * screen: false if it has not, else screen_take_away() waits for
+ * screen_end(). */
+bool screen_begin(void);
+void screen_end(void);
+
 /* Whether the running thread has it. */
 bool screen_mine(void);
 
 /* Copy `width` x `height` pixels (0x00RRGGBB) at the running program's
  * address `pixels`, `stride` pixels from one row to the next, to (x, y).
- * False if they are not all its memory; what came before that is drawn. The
- * rectangle must lie on the screen. */
+ * False if they are not all its memory; what came before that is drawn.
+ * Nothing is drawn once it has lost the screen. The rectangle must lie on
+ * the screen. */
 bool screen_draw(uint64_t pixels, uint64_t stride, uint32_t x, uint32_t y, uint32_t width,
                  uint32_t height);
 

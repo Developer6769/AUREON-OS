@@ -9,13 +9,16 @@
 #include "drivers/video/framebuffer.h"
 #include "kernel/sched.h"
 #include "kernel/usercopy.h"
+#include "kernel/waitq.h"
 
 #include <stddef.h>
 
 static struct spinlock owner_lock = SPINLOCK_INIT("screen: lock taken twice on one CPU");
 /* The thread's id. The shell, which runs the kernel's desktop, is thread 0. */
-#define NOBODY UINT32_MAX /* the console has the screen */
+#define NOBODY  UINT32_MAX       /* the console has the screen */
+#define LEAVING (UINT32_MAX - 1) /* taken away, and the console not back yet */
 static uint32_t owner = NOBODY;
+static bool in_use; /* between screen_begin() and screen_end() */
 
 /* The rest is the owner's. */
 static uint32_t pointer_x, pointer_y; /* kept from one owner to the next */
@@ -55,22 +58,61 @@ bool screen_take(void)
     return true;
 }
 
-void screen_give(uint32_t id)
+/* The console back: from thread `id`, or from any with NOBODY. */
+static void take_back(uint32_t id)
 {
-    if (id == NOBODY || __atomic_load_n(&owner, __ATOMIC_ACQUIRE) != id) {
+    const bool enabled = spin_lock_irqsave(&owner_lock);
+    const bool had = owner != NOBODY && owner != LEAVING && (id == NOBODY || owner == id);
+    if (had) {
+        __atomic_store_n(&owner, LEAVING, __ATOMIC_RELEASE);
+    }
+    spin_unlock_irqrestore(&owner_lock, enabled);
+    if (!had) {
         return;
+    }
+    while (__atomic_load_n(&in_use, __ATOMIC_ACQUIRE)) {
+        sched_sleep(1);
     }
     fb_console_set_hidden(false); /* before another can take it */
     __atomic_store_n(&owner, NOBODY, __ATOMIC_RELEASE);
+    wait_wake_all(&input_wait); /* one waiting for an event learns of it */
 }
 
-bool screen_draw(uint64_t pixels, uint64_t stride, uint32_t x, uint32_t y, uint32_t width,
-                 uint32_t height)
+void screen_give(uint32_t id)
+{
+    if (id != NOBODY) {
+        take_back(id);
+    }
+}
+
+void screen_take_away(void)
+{
+    take_back(NOBODY);
+}
+
+bool screen_begin(void)
+{
+    const bool enabled = spin_lock_irqsave(&owner_lock);
+    const bool mine = screen_mine();
+    if (mine) {
+        __atomic_store_n(&in_use, true, __ATOMIC_RELEASE);
+    }
+    spin_unlock_irqrestore(&owner_lock, enabled);
+    return mine;
+}
+
+void screen_end(void)
+{
+    __atomic_store_n(&in_use, false, __ATOMIC_RELEASE);
+}
+
+static bool copy_picture(uint64_t pixels, uint64_t stride, uint32_t x, uint32_t y, uint32_t width,
+                         uint32_t height)
 {
     const struct framebuffer_info *fb = framebuffer_get();
     const bool native = framebuffer_color(0x12, 0x34, 0x56) == 0x123456u;
     uint32_t run[128]; /* a row, some pixels at a time */
-    for (uint32_t row = 0; row < height; row++) {
+    for (uint32_t row = 0; row < height && screen_mine(); row++) {
         volatile uint32_t *to =
             (volatile uint32_t *)(fb->virtual_address + (uint64_t)(y + row) * fb->pitch) + x;
         for (uint32_t done = 0; done < width;) {
@@ -90,6 +132,17 @@ bool screen_draw(uint64_t pixels, uint64_t stride, uint32_t x, uint32_t y, uint3
         }
     }
     return true;
+}
+
+bool screen_draw(uint64_t pixels, uint64_t stride, uint32_t x, uint32_t y, uint32_t width,
+                 uint32_t height)
+{
+    if (!screen_begin()) {
+        return true;
+    }
+    const bool ok = copy_picture(pixels, stride, x, y, width, height);
+    screen_end();
+    return ok;
 }
 
 static uint32_t moved(uint32_t from, int32_t by, uint32_t size)
