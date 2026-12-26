@@ -154,6 +154,14 @@ static uint16_t pick_local_port(void)
     return 0;
 }
 
+/* The most data the peer takes in a segment, from its MSS option (0: none
+ * given, RFC 9293's 536). No real peer offers under 64; one that does would
+ * have us send a frame for every few bytes. */
+static uint16_t segment_limit(uint16_t offered)
+{
+    return offered == 0 ? 536 : offered < 64 ? 64 : offered;
+}
+
 static void release(struct connection *c);
 
 /* Free the half-open connections whose ACK never came. */
@@ -201,7 +209,7 @@ static void accept_syn(int listener, const uint8_t mac[6], const struct net_ip_p
         .send_unacked = initial,
         .send_next = initial + 1, /* our SYN */
         .receive_next = in->sequence + 1,
-        .peer_mss = in->mss != 0 ? in->mss : 536,
+        .peer_mss = segment_limit(in->mss),
         .peer_window = in->window,
         .buffer = buffer,
         .listener = listener,
@@ -273,7 +281,7 @@ void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
             in.acknowledgment == c->send_next) {
             c->receive_next = in.sequence + 1;
             c->send_unacked = in.acknowledgment;
-            c->peer_mss = in.mss != 0 ? in.mss : 536;
+            c->peer_mss = segment_limit(in.mss);
             c->peer_window = in.window;
             c->state = ESTABLISHED;
             send_ack(c);
