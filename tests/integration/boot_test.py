@@ -2040,7 +2040,7 @@ USERS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # Her share of the machine is limited, and hers again afterwards.
     (type_line("memtest share"), [
         r"\[process\] memtest: page fault .*",
-        lit("memtest: 1 of 2 files with a gap of 12 MiB written"),
+        lit("memtest: 15 of 26 files with a gap of 1 MiB written"),
         r"memtest: 2 of 3 programs held 30 MiB, 15 of 24 started, 1[45] of 26 files .*"]),
     (type_line("memtest"), [lit(f"{ALICE}memtest"), r"memtest: 20 rounds of 8 MiB .*"]),
     # A kernel job, and a program whose parent is gone.
@@ -2063,7 +2063,7 @@ USERS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (type_line("cat /disk/home/alice/notes.txt"), [
         lit(f"{PROMPT}cat /disk/home/alice/notes.txt"), lit("remember")]),
     (type_line("memtest share"), [ # root's is not limited
-        lit("memtest: 2 of 2 files with a gap of 12 MiB written"),
+        lit("memtest: 26 of 26 files with a gap of 1 MiB written"),
         r"memtest: 3 of 3 programs held 30 MiB, 24 of 24 started, 26 of 26 files .*"]),
     (type_line("deluser bob"), [r"deluser: removed; .*: bob"]),
     SHUTDOWN_STEP,

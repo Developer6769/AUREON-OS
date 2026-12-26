@@ -323,9 +323,9 @@ AML interpreter and `kmain()`.
 | High | A program's image was not counted: one file with a large `p_memsz` could take all memory | `9b4fb3b` |
 | High | `httpd` run by root sent any file to anyone, the password hashes included | `6822ee3` |
 | Medium | A kernel panic when memory ran out at a page table | `2ab5b44` |
-| Medium | A write far past a file's end was not counted in the user's quota of memory | `73c253b` |
 | Medium | A killed thread could be ended just after it took a mutex, which then stayed locked | `02de2aa` |
 | Medium | An NMI, double fault or machine check in ring 3 was taken for the program's fault, and the kernel went on | `11a302b` |
+| Low | The gap a write past a file's end fills was not counted before it was made: a user's files in memory could pass their 16 MiB by up to 1 MiB (the commit's text says 16 MiB a time; a file holds 1 MiB at most) | `73c253b` |
 | Low | A long write to the console or a socket went on after its program was killed | `b55ec4b` |
 | Low | A connection's first sequence number was set only after the wait for ARP | `c280aa6` |
 | Low | A peer offering an MSS of 1 got a frame for every byte | `d5a135f` |
@@ -347,10 +347,10 @@ the MSS limit.
 
 - Kernel address space split into 256 free pieces makes the next free of a
   mapping panic (`va_range_free()` has no room for the piece).
-- A RAM file's room doubles as it grows, so the memory behind a user's
-  files can be up to twice what the quota counts.
+- A RAM file's room doubles as it grows, and is counted only from the next
+  write on: a user's files can pass their 16 MiB by less than 1 MiB.
 - Every write at an offset to a FAT file writes the whole file again.
 - Fault reports of several CPUs at once are mixed on the console.
 - The disk has no quota (known, see [SECURITY.md](SECURITY.md)).
 
-Next: a write at an offset in `lib/fat.c`, then the first two above.
+Next: a write at an offset in `lib/fat.c`, then the address space pieces.
