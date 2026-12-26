@@ -6,11 +6,7 @@
 
 static int fail(const char *what, long error)
 {
-    print("copy: ");
-    print(what);
-    print(": ");
-    print(error_name(error));
-    print("\n");
+    print_error("copy", what, error);
     return 1;
 }
 

@@ -984,9 +984,7 @@ int main(int argc, char **argv)
     unsigned long size[2];
     const long error = take_screen(size);
     if (error != 0) {
-        print("desk: the screen: ");
-        print(error_name(error));
-        print("\n");
+        print_error("desk", "the screen", error);
         return 1;
     }
     width = (int)size[0];

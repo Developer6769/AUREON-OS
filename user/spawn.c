@@ -9,11 +9,7 @@
 
 static int report(const char *what, long error)
 {
-    print("spawn: ");
-    print(what);
-    print(": ");
-    print(error_name(error));
-    print("\n");
+    print_error("spawn", what, error);
     return 1;
 }
 

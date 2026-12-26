@@ -675,15 +675,20 @@ static inline long restrict_rights(unsigned long own, unsigned long children)
     return syscall3(SYS_RESTRICT, (long)own, (long)children, 0);
 }
 
-/* "program: what: error" and a newline. */
+/* "program: what: error" and a newline, in one write: what others print at the
+ * same time does not land in it. A very long `what` is cut. */
 static inline void print_error(const char *program, const char *what, long error)
 {
-    print(program);
-    print(": ");
-    print(what);
-    print(": ");
-    print(error_name(error));
-    print("\n");
+    const char *const parts[] = {program, ": ", what, ": ", error_name(error), "\n"};
+    char line[512];
+    size_t n = 0;
+    for (int i = 0; i < 6; i++) {
+        const size_t end = i < 3 ? sizeof line - 128 : sizeof line; /* room for the reason */
+        for (const char *c = parts[i]; *c != '\0' && n < end; c++) {
+            line[n++] = *c;
+        }
+    }
+    write(line, n);
 }
 
 #endif /* AUREON_USER_AUREON_H */

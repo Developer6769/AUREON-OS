@@ -24,9 +24,7 @@ int main(int argc, char **argv)
         line[n++] = '\n';
         const long written = append_file(path, line, n);
         if (written < 0) {
-            print("note: cannot save: ");
-            print(error_name(written));
-            print("\n");
+            print_error("note", "cannot save", written);
             return 1;
         }
     }
@@ -36,9 +34,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (size < 0) {
-        print("note: cannot read the notes: ");
-        print(error_name(size));
-        print("\n");
+        print_error("note", "cannot read the notes", size);
         return 1;
     }
     write(notes, (size_t)size);
