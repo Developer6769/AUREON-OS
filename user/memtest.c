@@ -313,7 +313,7 @@ static int holes(void)
  * the working directory fits and a second does not, until the first goes. */
 static int disk_fill(void)
 {
-    static const char some[256 * 1024];
+    static char some[256 * 1024]; /* not const: that would be in the file */
     unsigned long quarters = 0;
     while (append_file("fill", some, sizeof some) >= 0) {
         quarters++;
