@@ -242,7 +242,8 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 
 ## Known weaknesses
 
-- **The disk's quota is a half of it for each user** (root has none), so
+- **The disk's quota is a half of it for each user** (root has none; on FAT
+  the home counts, on ext2 every file the user owns), so
   two users can still fill it between them. Kernel memory behind
   pipes, sockets and open files is limited per program only.
 - **No groups;** the group's permission bits are kept and shown, and allow

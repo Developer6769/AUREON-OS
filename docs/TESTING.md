@@ -48,6 +48,7 @@ Test categories that do not exist yet are listed as planned.
 | More holes in the kernel's address space than it can list: 700 files of one heap chunk each, every other one removed, then the rest (`memtest holes`) | `make test` | Yes | Implemented (panics without the fix) |
 | FAT writes at an offset: 900 random ones against a model on FAT12, 16 and 32, gaps, a full disk, a power loss at every write; in the OS, `fault on-disk` | `make unit-test` (`test_fat`), `make test` | Yes | Implemented |
 | A user's half of the disk: a second file of 16 MiB on 62 MiB is refused, and one fits once the first is gone (`memtest disk`); a tree's clusters against `fat_check()`, a looped directory | `make test-users`, `make unit-test` (`test_fat`) | Yes | Implemented |
+| The same on ext2, by owner: 64 MiB written until refused, and again once removed (`memtest fill`); a name of 200 letters listed | `make test-ext2`, `make unit-test` (`test_ext2`) | Yes | Implemented |
 | A file named like a command line, opened in the desktop, runs nothing (`fault quote`) | `make test` | Yes | Implemented (the old code ran it) |
 | An AML reference to no object is refused | `make unit-test` (`test_aml`) | Yes | Implemented (reads address 0 without the fix) |
 | Wait list (the ids behind a wait queue): order, removal, a full list, take one or all, 200000 random steps against a model | `make unit-test` | Yes | Implemented |

@@ -5,6 +5,9 @@ Every finding names the code it is about, and was confirmed by reading
 that code, by a test, or both. Nothing here is planned work described as
 done: see [ARCHITECTURE.md](ARCHITECTURE.md) for what exists.
 
+The strategy up to 1.0 is in
+[BEYOND_WINDOWS_ROADMAP.md](BEYOND_WINDOWS_ROADMAP.md).
+
 The latest audit (2026-12-26) and what it left open are at the end of
 [ENGINEERING_AUDIT.md](ENGINEERING_AUDIT.md).
 

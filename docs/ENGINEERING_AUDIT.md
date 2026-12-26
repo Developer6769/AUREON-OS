@@ -378,6 +378,12 @@ the MSS limit.
 - A user's home may take at most half of the disk (`fat_tree_clusters()`,
   `disk_may_grow()`; `memtest disk`). Before, one user could fill it. Someone
   who has more than that already keeps it, but can add nothing.
+- Merged from a branch: `desk`, a window system in ring 3, ext2 writes, `ping`
+  and `nc` as programs. Fixed on the way in: both sides had given `restrict`'s
+  bit 8 a meaning (`DENY_ROOT` keeps it, `DENY_SCREEN` is 16); `chmod` passed
+  over `DENY_ROOT`; ext2 had no quota (`memtest fill`, `make test-ext2`).
+- **Low:** `ls` and `desk` had room for names of 127 bytes, ext2 allows 255:
+  one longer name ended the list, and hid what came after it.
 
 The AML interpreter, the console and the desktop's file, text and window
 handling are now read as well; most of the kernel shell and the desktop's
