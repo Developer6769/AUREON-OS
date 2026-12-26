@@ -41,7 +41,7 @@ static int64_t sys_write(uint64_t buffer, uint64_t length)
         return write_to(out, buffer, length);
     }
     char chunk[129];
-    for (uint64_t done = 0; done < length;) {
+    for (uint64_t done = 0; done < length && !sched_exit_requested();) {
         const size_t n =
             length - done < sizeof chunk - 1 ? (size_t)(length - done) : sizeof chunk - 1;
         if (!copy_from_user(chunk, buffer + done, n)) {
@@ -717,7 +717,7 @@ static int64_t write_to(struct process_file *f, uint64_t data, uint64_t size)
 {
     if (f->mode == PROCESS_FILE_SOCKET) {
         uint8_t chunk[PIPE_CHUNK];
-        for (uint64_t done = 0; done < size;) {
+        for (uint64_t done = 0; done < size && !sched_exit_requested();) {
             const size_t n = size - done < sizeof chunk ? (size_t)(size - done) : sizeof chunk;
             if (!copy_from_user(chunk, data + done, n)) {
                 return SYSCALL_ERROR_BAD_ADDRESS;
