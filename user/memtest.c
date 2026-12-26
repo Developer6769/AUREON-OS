@@ -257,6 +257,21 @@ static int share(void)
         name[sizeof name - 2] = (char)('a' + i);
         remove(name);
     }
+    /* Two files that are 12 MiB of nothing and a byte: the gap counts too. */
+    int gaps = 0;
+    for (int i = 0; i < 2; i++) {
+        name[sizeof name - 2] = (char)('a' + i);
+        const long fd = open(name, OPEN_WRITE);
+        gaps += seek(fd, 12ul << 20) >= 0 && write_at(fd, "x", 1) == 1;
+        close(fd);
+    }
+    for (int i = 0; i < 2; i++) {
+        name[sizeof name - 2] = (char)('a' + i);
+        remove(name);
+    }
+    print("memtest: ");
+    print_number((unsigned long)gaps);
+    print(" of 2 files with a gap of 12 MiB written\n");
     print("memtest: ");
     print_number((unsigned long)held);
     print(" of 3 programs held 30 MiB, ");

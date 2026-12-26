@@ -1077,7 +1077,9 @@ enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data,
             }
             enum ramfs_error e;
             struct ramfs_node *file = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
-            if (file != NULL && !may_grow(file, size)) {
+            /* What it grows by: a write past its end fills the gap too. */
+            const size_t end = (size_t)offset + size;
+            if (file != NULL && !may_grow(file, end > file->size ? end - file->size : 0)) {
                 return unlock(VFS_FULL);
             }
             if (file != NULL) {
