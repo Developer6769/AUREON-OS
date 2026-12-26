@@ -68,42 +68,6 @@ jobs:
       - name: Shutdown and reboot tests in QEMU
         run: make test-power
 
-      - name: Network on virtio-net in QEMU
-        run: make test-virtio
-
-      - name: An NVMe disk, and a disk with errors, in QEMU
-        run: make test-nvme test-diskerror
-
-      - name: Devices behind an IOMMU (Intel VT-d) in QEMU
-        run: make test-iommu
-
-      - name: USB keyboard and mouse, without PS/2, in QEMU
-        run: make test-usb
-
-      - name: A hardware failure (NMI) while a program runs, in QEMU
-        run: make test-nmi
-
-      - name: User accounts and file permissions in QEMU
-        run: make test-users test-users-refused
-
-      - name: Files and accounts on an ext2 disk in QEMU
-        run: make test-ext2
-
-      - name: Install on a disk, then boot it alone
-        run: make test-install
-
-      - name: Interrupts on the PICs and the PIT, the fallbacks
-        run: make test-fallback
-
-      - name: Four CPUs in QEMU (start-up, stress, TLB shootdown)
-        run: make test-smp
-
-      - name: Two and eight CPUs in QEMU
-        run: make test-smp2 test-smp8
-
-      - name: Fault-injection tests in QEMU
-        run: make test-faults
-
       - name: Upload boot artifacts
         if: always()
         uses: actions/upload-artifact@v7
@@ -115,10 +79,42 @@ jobs:
             build/boot_test_*.log
           if-no-files-found: warn
 
+  # The other suites, beside the long boot test: one after another they do
+  # not fit into a job's time.
+  more-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: devices
+            suites: test-desk test-virtio test-nvme test-diskerror test-iommu test-usb test-nmi test-fallback
+          - name: users, disks and processors
+            suites: test-users test-users-refused test-ext2 test-install test-smp test-smp2 test-smp8
+          - name: faults
+            suites: test-faults
+    name: more-tests (${{ matrix.name }})
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make clang lld nasm xorriso qemu-system-x86 ovmf python3 mtools e2fsprogs
+
+      - name: Build kernel and ISO
+        run: make
+
+      - name: Test in QEMU
+        run: make --keep-going ${{ matrix.suites }}
+
   # After every push to main that passes, publish the ISO as the "latest"
   # release, so anyone can download it and boot it without building.
   release:
-    needs: build-and-boot
+    needs: [build-and-boot, more-tests]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

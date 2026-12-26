@@ -134,6 +134,7 @@ make test-faults  # boot with each deliberate CPU fault, verify the reports
 make test-virtio  # the network on a virtio-net card
 make test-nvme    # the disk on an NVMe controller
 make test-iommu   # every device behind an Intel IOMMU
+make test-desk    # windows in user space
 make test-usb     # a USB keyboard and mouse, no PS/2
 make test-nmi     # a hardware failure while a program runs
 make test-users   # accounts: log in, reboot, log in again

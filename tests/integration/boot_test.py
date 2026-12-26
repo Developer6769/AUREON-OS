@@ -238,7 +238,7 @@ FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "usb", "users",
-                 "users-again", "users-refused", "nmi", "ext2", "ext2-marked")
+                 "users-again", "users-refused", "nmi", "ext2", "ext2-marked", "desk")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -1297,80 +1297,6 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}neofetch"), r".* root@aureon", r".* OS       AUREON OS 0\.1\.0-dev x86_64",
         r".* Shell    aureon, [0-9]+ commands, [0-9]+ programs",
         r".* Memory   [0-9]+ MiB / [0-9]+ MiB"]),
-    # Windows in user space: shells in terminals, the system's state; the
-    # console is back when desk leaves, and when Ctrl+C ends it.
-    (keys_for("sandbox desk") + ("ret",), [
-        lit(f"{PROMPT}sandbox desk"), lit("desk: the screen: not allowed")]),
-    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),)
-     + keys_for("echo from the window > /tmp/w") + ("ret", "ctrl-s",
-      DesktopCheck("System | Ctrl+N next, Ctrl+W close"), "ctrl-t",
-      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-n",
-      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close")) + keys_for("exit")
-     + ("ret", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-w", "ctrl-w",
-        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
-        lit("desk: 2 terminals were open")]),
-    (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
-    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
-    # Its files window: a program opened from it, a file read, one deleted.
-    (keys_for("mkdir /tmp/dk") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/dk")]),
-    (keys_for("echo old > /tmp/dk/b.txt") + ("ret",), [lit(f"{PROMPT}echo old > /tmp/dk/b.txt")]),
-    (keys_for("cp /bin/hello /tmp/dk/a") + ("ret",), [lit(f"{PROMPT}cp /bin/hello /tmp/dk/a")]),
-    (keys_for("cd /tmp/dk") + ("ret",), [lit(f"{PROMPT}cd /tmp/dk")]),
-    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    (("ctrl-k",) + keys_for("(2+3)*4") + ("ret",
-      DesktopCheck("Calculator | Ctrl+N next, Ctrl+W close"), "ctrl-f",
-      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"), "ret",
-      DesktopCheck("a 2 ended - any key closes it | Ctrl+N next, Ctrl+W close"), "x",
-      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"),
-      "down", "ret", "backspace", "delete", "y", "ctrl-q"), [
-        lit("desk: 2 terminals were open")]),
-    (keys_for("ls") + ("ret",), [lit(f"{PROMPT}ls"), r"\s*a\b.*"]),
-    (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
-    # Two programs draw in windows of their own, in memory each shares with
-    # desk: keys and the mouse go to the one in front, and closing it leaves
-    # the other. The pointer goes to the corner first: where it was is unknown.
-    (keys_for("paint") + ("ret",), [
-        lit(f"{PROMPT}paint"), r"paint: needs a window: .*"]),
-    (keys_for("memtest shared") + ("ret",), [
-        lit(f"{PROMPT}memtest shared"),
-        *[r"\[process\] memtest: page fault at rip=0x[0-9a-f]{16}, address 0x0{15}8; "
-          r"process ended"] * 8,
-        lit("memtest: shared memory: seen by both, kept for the last, then freed")]),
-    (keys_for("desk /bin/paint") + ("ret",), [lit(f"{PROMPT}desk /bin/paint")]),
-    ((DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(60, 100, 0xf4f4f0), "2", "f",
-      PixelCheck(60, 100, 0xe04040), "ctrl-t",
-      DesktopCheck("paint 2 | Ctrl+N next, Ctrl+W close"), "3", "f",
-      PixelCheck(400, 300, 0x40a040), PixelCheck(60, 100, 0xe04040), "5")
-     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 3
-     + ("mouse_button 1", "mouse_move 60 0", "mouse_button 0", PixelCheck(330, 300, 0x3070e0),
-        PixelCheck(330, 320, 0x40a040), "ctrl-w",
-        DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(330, 300, 0xe04040), "q",
-        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
-         lit("desk: 2 terminals were open")]),
-    # Started in a terminal, its picture covers the terminal until it ends, and
-    # the shell goes on. A program that writes nonsense to its window, prints a
-    # lot and hangs does not stop desk: another terminal works beside it.
-    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),) + keys_for("paint") + ("ret",
-      PixelCheck(60, 100, 0xf4f4f0), "4", "f", PixelCheck(60, 100, 0xe0b020), "q",
-      PixelCheck(730, 440, 0x10131c)) + keys_for("echo after paint > /tmp/w1") + ("ret",)
-     + keys_for("fault window") + ("ret", DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),
-      "a 100", "mouse_move 5 5", "ctrl-t", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"))
-     + keys_for("echo beside it > /tmp/w2") + ("ret", "ctrl-n",
-      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-w",
-      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-q"), [
-         lit("desk: 2 terminals were open")]),
-    (keys_for("cat /tmp/w1 /tmp/w2") + ("ret",), [
-        lit(f"{PROMPT}cat /tmp/w1 /tmp/w2"), lit("after paint"), lit("beside it")]),
-    # Only the program in front has the screen and the keys, with what it
-    # started; the screen is back when it ends, whoever had it.
-    (keys_for("desk &") + ("ret",), [
-        lit(f"{PROMPT}desk &"), r"\[[0-9]+\] desk started in the background",
-        rf"({re.escape(PROMPT)})?desk: the screen: not allowed"]),
-    (("ret",) + keys_for("sh -c desk") + ("ret",), [lit(f"{PROMPT}sh -c desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
     # The desktop: icons, chosen with the keyboard and the mouse.
     (keys_for("echo x > /zz.txt") + ("ret",), [lit(f"{PROMPT}echo x > /zz.txt")]),
     (keys_for("fault quote") + ("ret",), [
@@ -1921,6 +1847,85 @@ VIRTIO_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 
 SHUTDOWN_STEP = (keys_for("shutdown") + ("ret",), [
     lit(f"{PROMPT}shutdown"), lit("[power] powering off")])
+# Windows in user space (desk), on a machine of their own: with them the
+# normal session would not end in time.
+DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    # Windows in user space: shells in terminals, the system's state; the
+    # console is back when desk leaves, and when Ctrl+C ends it.
+    (keys_for("sandbox desk") + ("ret",), [
+        lit(f"{PROMPT}sandbox desk"), lit("desk: the screen: not allowed")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),)
+     + keys_for("echo from the window > /tmp/w") + ("ret", "ctrl-s",
+      DesktopCheck("System | Ctrl+N next, Ctrl+W close"), "ctrl-t",
+      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-n",
+      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close")) + keys_for("exit")
+     + ("ret", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-w", "ctrl-w",
+        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
+        lit("desk: 2 terminals were open")]),
+    (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
+    # Its files window: a program opened from it, a file read, one deleted.
+    (keys_for("mkdir /tmp/dk") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/dk")]),
+    (keys_for("echo old > /tmp/dk/b.txt") + ("ret",), [lit(f"{PROMPT}echo old > /tmp/dk/b.txt")]),
+    (keys_for("cp /bin/hello /tmp/dk/a") + ("ret",), [lit(f"{PROMPT}cp /bin/hello /tmp/dk/a")]),
+    (keys_for("cd /tmp/dk") + ("ret",), [lit(f"{PROMPT}cd /tmp/dk")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    (("ctrl-k",) + keys_for("(2+3)*4") + ("ret",
+      DesktopCheck("Calculator | Ctrl+N next, Ctrl+W close"), "ctrl-f",
+      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"), "ret",
+      DesktopCheck("a 2 ended - any key closes it | Ctrl+N next, Ctrl+W close"), "x",
+      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"),
+      "down", "ret", "backspace", "delete", "y", "ctrl-q"), [
+        lit("desk: 2 terminals were open")]),
+    (keys_for("ls") + ("ret",), [lit(f"{PROMPT}ls"), r"\s*a\b.*"]),
+    (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
+    # Two programs draw in windows of their own, in memory each shares with
+    # desk: keys and the mouse go to the one in front, and closing it leaves
+    # the other. The pointer goes to the corner first: where it was is unknown.
+    (keys_for("paint") + ("ret",), [
+        lit(f"{PROMPT}paint"), r"paint: needs a window: .*"]),
+    (keys_for("memtest shared") + ("ret",), [
+        lit(f"{PROMPT}memtest shared"),
+        *[r"\[process\] memtest: page fault at rip=0x[0-9a-f]{16}, address 0x0{15}8; "
+          r"process ended"] * 8,
+        lit("memtest: shared memory: seen by both, kept for the last, then freed")]),
+    (keys_for("desk /bin/paint") + ("ret",), [lit(f"{PROMPT}desk /bin/paint")]),
+    ((DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(60, 100, 0xf4f4f0), "2", "f",
+      PixelCheck(60, 100, 0xe04040), "ctrl-t",
+      DesktopCheck("paint 2 | Ctrl+N next, Ctrl+W close"), "3", "f",
+      PixelCheck(400, 300, 0x40a040), PixelCheck(60, 100, 0xe04040), "5")
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 3
+     + ("mouse_button 1", "mouse_move 60 0", "mouse_button 0", PixelCheck(330, 300, 0x3070e0),
+        PixelCheck(330, 320, 0x40a040), "ctrl-w",
+        DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(330, 300, 0xe04040), "q",
+        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
+         lit("desk: 2 terminals were open")]),
+    # Started in a terminal, its picture covers the terminal until it ends, and
+    # the shell goes on. A program that writes nonsense to its window, prints a
+    # lot and hangs does not stop desk: another terminal works beside it.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),) + keys_for("paint") + ("ret",
+      PixelCheck(60, 100, 0xf4f4f0), "4", "f", PixelCheck(60, 100, 0xe0b020), "q",
+      PixelCheck(730, 440, 0x10131c)) + keys_for("echo after paint > /tmp/w1") + ("ret",)
+     + keys_for("fault window") + ("ret", DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),
+      "a 100", "mouse_move 5 5", "ctrl-t", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"))
+     + keys_for("echo beside it > /tmp/w2") + ("ret", "ctrl-n",
+      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-w",
+      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-q"), [
+         lit("desk: 2 terminals were open")]),
+    (keys_for("cat /tmp/w1 /tmp/w2") + ("ret",), [
+        lit(f"{PROMPT}cat /tmp/w1 /tmp/w2"), lit("after paint"), lit("beside it")]),
+    # Only the program in front has the screen and the keys, with what it
+    # started; the screen is back when it ends, whoever had it.
+    (keys_for("desk &") + ("ret",), [
+        lit(f"{PROMPT}desk &"), r"\[[0-9]+\] desk started in the background",
+        rf"({re.escape(PROMPT)})?desk: the screen: not allowed"]),
+    (("ret",) + keys_for("sh -c desk") + ("ret",), [lit(f"{PROMPT}sh -c desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
+    SHUTDOWN_STEP,
+]
 INSTALL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("format disk") + ("ret",), [
         lit(f"{PROMPT}format disk"), lit("formatting the disk as FAT32..."),
@@ -2257,7 +2262,8 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
             "iommu": IOMMU_SESSION, "iommu-nvme": NVME_SESSION, "usb": USB_SESSION,
             "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
             "users-again": USERS_AGAIN_SESSION, "nmi": NMI_SESSION, "ext2": EXT2_SESSION,
-            "ext2-marked": EXT2_MARKED_SESSION}.get(case, SHELL_SESSION)
+            "ext2-marked": EXT2_MARKED_SESSION,
+            "desk": DESK_SESSION}.get(case, SHELL_SESSION)
 
 
 def cpus_for(case: str) -> int:

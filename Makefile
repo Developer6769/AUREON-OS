@@ -321,7 +321,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-desk test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -469,6 +469,10 @@ test: $(ISO_IMAGE)
 	rm -f $(TEST_DISK)
 	truncate -s 64M $(TEST_DISK)
 	$(BOOT_TEST) --case normal --iso $(ISO_IMAGE) --disk $(TEST_DISK)
+
+# Windows in user space: desk, and programs that draw in it.
+test-desk: $(ISO_IMAGE)
+	$(BOOT_TEST) --case desk --iso $(ISO_IMAGE)
 
 # The network on a virtio-net card in place of the e1000e.
 test-virtio: $(ISO_IMAGE)
