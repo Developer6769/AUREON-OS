@@ -58,7 +58,7 @@
 #define TEXT_MAX    4096
 #define TITLE_H     34 /* a window's title bar */
 #define FILES_MAX   192
-#define NAME_MAX    64
+#define NAME_MAX    256 /* all of any name: a cut one would be another file */
 #define PATH_MAX    256
 #define TRANSPARENT 0xffffffffu
 
@@ -2009,17 +2009,17 @@ static void add_entry(void *context, const char *name, bool directory, uint64_t 
     e->size = size;
 }
 
-static void entry_path(const struct entry *e, char out[PATH_MAX])
+/* The full path of `e`; false (and said so) if it is too long. */
+static bool entry_path(const struct entry *e, char out[PATH_MAX])
 {
-    size_t n = strlen(files_path);
-    memcpy(out, files_path, n);
-    if (n > 1 && n + 1 < PATH_MAX) {
-        out[n++] = '/';
+    const size_t n = append(out, PATH_MAX, append(out, PATH_MAX, 0, files_path),
+                            strlen(files_path) > 1 ? "/" : "");
+    if (n + strlen(e->name) >= PATH_MAX) {
+        set_status("The path is too long: ", e->name);
+        return false;
     }
-    for (size_t i = 0; e->name[i] != '\0' && n + 1 < PATH_MAX; i++) {
-        out[n++] = e->name[i];
-    }
-    out[n] = '\0';
+    append(out, PATH_MAX, n, e->name);
+    return true;
 }
 
 static void files_status(void)
@@ -2121,12 +2121,13 @@ static void wait_key_or_click(char *key)
     wait_finish(&input_wait);
 }
 
-static void run_command(const char *command, bool wait)
+/* Run `what` (host->run, host->edit) on the text console. */
+static void on_console(void (*what)(const char *), const char *argument, bool wait)
 {
     fb_console_set_hidden(false);
     shown_valid = false; /* the console draws over the desktop */
     console_clear();
-    host->run(command);
+    what(argument);
     if (wait) {
         console_write("\n(press any key to go back to the desktop)");
         char key;
@@ -2340,7 +2341,7 @@ static bool open_icon(void)
     console_write("[desktop] running ");
     console_write(icon->command);
     console_putc('\n');
-    run_command(icon->command, icon->wait);
+    on_console(host->run, icon->command, icon->wait);
     return true;
 }
 
@@ -2504,7 +2505,9 @@ static void confirm(char key)
         set_status("Tasks  -  ", ended ? "asked to end" : "it is gone already");
     } else if (what == DELETE_FILE && entry_count != 0) {
         char path[PATH_MAX];
-        entry_path(&entries[entry_selected], path);
+        if (!entry_path(&entries[entry_selected], path)) {
+            return;
+        }
         const size_t at = entry_selected;
         const enum vfs_error error = vfs_remove(path, "/");
         open_folder(files_path);
@@ -2554,30 +2557,19 @@ static void files_key(char key)
     } else if ((key == '\n' || key == '\r') && entry_count != 0) {
         const struct entry *e = &entries[entry_selected];
         char path[PATH_MAX];
-        entry_path(e, path);
+        if (!entry_path(e, path)) {
+            return;
+        }
         if (e->directory) {
             open_folder(path);
             return;
         }
         /* A program runs; any other file opens in the editor. */
-        char command[PATH_MAX + 8];
         const bool program = strcmp(files_path, "/bin") == 0;
-        size_t n = 0;
-        const char *prefix = program ? "" : "edit \"";
-        for (const char *p = prefix; *p != '\0'; p++) {
-            command[n++] = *p;
-        }
-        for (const char *p = program ? e->name : path; *p != '\0' && n + 2 < sizeof command; p++) {
-            command[n++] = *p;
-        }
-        if (!program) {
-            command[n++] = '"';
-        }
-        command[n] = '\0';
-        console_write("[desktop] running ");
-        console_write(command);
+        console_write(program ? "[desktop] running " : "[desktop] editing ");
+        console_write(program ? e->name : path);
         console_putc('\n');
-        run_command(command, program);
+        on_console(program ? host->run : host->edit, program ? e->name : path, program);
         open_folder(files_path); /* it may have changed */
         return;
     }

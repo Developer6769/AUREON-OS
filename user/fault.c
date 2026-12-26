@@ -274,6 +274,10 @@ int main(int argc, char **argv)
     if (what[0] == 'i') {
         return bad_images();
     }
+    if (what[0] == 'q') {
+        /* A name that would be two commands on a command line. */
+        return write_file("/zz\" | echo injected \"", "x", 1) == 1 ? 0 : 1;
+    }
     if (what[0] == 'o') {
         const int bad = write_at_rules("/disk/at", "write_at on the disk: the same\n");
         remove("/disk/at");

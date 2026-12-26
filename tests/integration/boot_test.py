@@ -1282,6 +1282,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         r".* Memory   [0-9]+ MiB / [0-9]+ MiB"]),
     # The desktop: icons, chosen with the keyboard and the mouse.
     (keys_for("echo x > /zz.txt") + ("ret",), [lit(f"{PROMPT}echo x > /zz.txt")]),
+    (keys_for("fault quote") + ("ret",), [
+        lit(f"{PROMPT}fault quote"), lit("fault: about to break the rules (quote)")]),
     (keys_for("sleep 1000 &") + ("ret",), [
         lit(f"{PROMPT}sleep 1000 &"), r"\[[0-9]+\] sleep started in the background"]),
     (keys_for("desktop") + ("ret",), [
@@ -1307,6 +1309,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (("end", "delete", "n", "delete",
       DesktopCheck("Delete zz.txt?  -  Y: yes  any other key: no"), "y"),
      [lit("[desktop] Files: /")]),
+    # A file whose name holds a command opens in the editor, and runs nothing.
+    (("end", "ret"), [lit('[desktop] editing /zz" | echo injected "')]),
+    (("ctrl-q", "delete", "y"), [lit("[desktop] Files: /")]),
     (("esc", "down", "down", "ret"), [lit("[desktop] System")]),
     ((DesktopCheck("System  -  Esc: close"), "esc", "down", "ret"), [lit("[desktop] Network")]),
     # The Network window: P pings the gateway, R renews the address.

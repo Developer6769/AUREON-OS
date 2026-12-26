@@ -4269,12 +4269,17 @@ static void desktop_run_command(const char *command)
     execute(line);
 }
 
+static void desktop_edit(const char *path)
+{
+    edit_file(path, wait_for_char);
+}
+
 /* desktop: the graphical desktop (kernel/desktop.c). */
 static void command_desktop(size_t argc, char **argv)
 {
     (void)argc;
     static const struct desktop_host host = {desktop_poll_key, desktop_clock, desktop_run_command,
-                                             idle_ticks_for_input};
+                                             desktop_edit, idle_ticks_for_input};
     if (!desktop_run(&host)) {
         console_write(argv[0]);
         console_write(": needs the framebuffer and 8 MiB of memory\n");

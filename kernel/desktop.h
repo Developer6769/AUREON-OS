@@ -21,6 +21,9 @@ struct desktop_host {
     void (*clock)(char *text, size_t size);
     /* Run a shell command line on the text console. */
     void (*run)(const char *command);
+    /* Edit the file at a full path. Not by a command line: a file's name may
+     * hold quotes and pipes, and be another user's choice. */
+    void (*edit)(const char *path);
     /* With nothing typed, how many timer ticks to sleep at most before
      * polling again (a key, a byte on the serial port or the mouse wakes
      * it sooner: kernel/waitq.h). */
