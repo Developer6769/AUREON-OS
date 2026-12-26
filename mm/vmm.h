@@ -128,6 +128,10 @@ uint64_t vmm_space_create(void);
  * mapped, not in the user half). */
 uint64_t vmm_space_map_new(uint64_t root, uint64_t virtual_address, uint64_t flags);
 
+/* Map the page at `physical` there, writable and not executable, which stays
+ * the caller's: vmm_space_destroy() does not free it. False on failure. */
+bool vmm_space_map_shared(uint64_t root, uint64_t virtual_address, uint64_t physical);
+
 /* Translate a user-half address of `root`, as vmm_translate() does. */
 bool vmm_space_translate(uint64_t root, uint64_t virtual_address, uint64_t *physical_address,
                          uint64_t *flags);
@@ -136,8 +140,8 @@ bool vmm_space_translate(uint64_t root, uint64_t virtual_address, uint64_t *phys
  * is the loaded one, the kernel's is loaded first. */
 void vmm_space_destroy(uint64_t root);
 
-/* Unmap a page of `root`'s user half and free it; false if none was
- * mapped there. Its page table stays, for the space's lifetime. */
+/* Unmap a page of `root`'s user half, and free it unless it is a shared one;
+ * false if none was mapped there. Its page table stays, for the space's lifetime. */
 bool vmm_space_unmap_free(uint64_t root, uint64_t virtual_address);
 
 /* Load address space `root` (0: the kernel's) into CR3, if not loaded. */

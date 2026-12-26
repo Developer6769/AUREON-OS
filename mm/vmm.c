@@ -325,6 +325,19 @@ uint64_t vmm_space_map_new(uint64_t root, uint64_t virtual_address, uint64_t fla
     return (uint64_t)(uintptr_t)contents;
 }
 
+bool vmm_space_map_shared(uint64_t root, uint64_t virtual_address, uint64_t physical)
+{
+    if (virtual_address >= VMM_USER_END) {
+        return false;
+    }
+    const uint64_t flags = PTE_WRITABLE | PTE_USER | PTE_SHARED | (no_execute ? PTE_NO_EXECUTE : 0);
+    const bool enabled = spin_lock_irqsave(&vmm_lock);
+    const struct page_table_context context = space_context(root);
+    const bool mapped = page_table_map(&context, virtual_address, physical, flags) == PAGE_TABLE_OK;
+    spin_unlock_irqrestore(&vmm_lock, enabled);
+    return mapped;
+}
+
 bool vmm_space_translate(uint64_t root, uint64_t virtual_address, uint64_t *physical_address,
                          uint64_t *flags)
 {
@@ -345,7 +358,7 @@ static void free_level(uint64_t table, unsigned int level, unsigned int entries)
         }
         if (level > 1) {
             free_level(paging_entry_address(e[i]), level - 1, PAGING_ENTRIES_PER_TABLE);
-        } else {
+        } else if ((e[i] & PTE_SHARED) == 0) {
             pmm_free_page(paging_entry_address(e[i]));
         }
     }
@@ -379,7 +392,8 @@ bool vmm_space_unmap_free(uint64_t root, uint64_t virtual_address)
     }
     const bool enabled = spin_lock_irqsave(&vmm_lock);
     const struct page_table_context context = space_context(root);
-    uint64_t physical = 0;
+    uint64_t physical = 0, flags = 0;
+    (void)page_table_translate(&context, virtual_address, NULL, &flags);
     const bool unmapped = page_table_unmap(&context, virtual_address, &physical) == PAGE_TABLE_OK;
     if (unmapped) {
         /* Only CPUs with the space loaded can hold the translation: a CR3
@@ -389,7 +403,9 @@ bool vmm_space_unmap_free(uint64_t root, uint64_t virtual_address)
         } else if ((cpu_read_cr3() & PTE_ADDRESS_MASK) == root) {
             cpu_invlpg(virtual_address);
         }
-        pmm_free_page(physical);
+        if ((flags & PTE_SHARED) == 0) {
+            pmm_free_page(physical);
+        }
     }
     spin_unlock_irqrestore(&vmm_lock, enabled);
     return unmapped;

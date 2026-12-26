@@ -73,6 +73,10 @@
 #define SYS_DRAW   49 /* draw(picture): pixels onto it */
 #define SYS_EVENT  50 /* event(event): wait for a key, the mouse or a pipe */
 #define SYS_READY  51 /* ready(fds): which pipes would not make a read or a byte's write wait */
+/* Memory that programs share (kernel/process.h). */
+#define SYS_SHARE        52 /* share(length): a new shared region's address */
+#define SYS_SHARED       53 /* shared(length): the region this program was started with */
+#define SYS_SPAWN_SHARED 54 /* spawn_shared(path, argv, io): spawn_io, and hand a region over */
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)

@@ -281,9 +281,10 @@ static int64_t user_strings(uint64_t address, char *strings, size_t *used_so_far
 
 /* What spawn_io() is given, in the program's memory. */
 struct spawn_io {
-    uint64_t envp;  /* NULL-ended "NAME=value" strings, or 0: none */
-    int64_t in_fd;  /* the child's standard input: a descriptor of ours, or -1: ours */
-    int64_t out_fd; /* the same for its standard output */
+    uint64_t envp;   /* NULL-ended "NAME=value" strings, or 0: none */
+    int64_t in_fd;   /* the child's standard input: a descriptor of ours, or -1: ours */
+    int64_t out_fd;  /* the same for its standard output */
+    uint64_t shared; /* spawn_shared() only: one of our shared regions, for the child too */
 };
 
 /* The child's standard input or output from descriptor `fd` (-1: the
@@ -305,30 +306,35 @@ static bool child_stdio(int64_t fd, bool output, struct process_file **out)
 }
 
 static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address,
-                     struct process_file *in, struct process_file *out);
+                     struct process_file *in, struct process_file *out, uint64_t shared);
 
-static int64_t sys_spawn_io(uint64_t path_address, uint64_t argv_address, uint64_t io_address)
+/* `sharing`: the structure goes on with the address of a shared region. */
+static int64_t sys_spawn_io(uint64_t path_address, uint64_t argv_address, uint64_t io_address,
+                            bool sharing)
 {
-    struct spawn_io io;
-    if (!user_range(io_address, sizeof io, false) || !copy_from_user(&io, io_address, sizeof io)) {
+    struct spawn_io io = {0};
+    if (!copy_from_user(&io, io_address, sharing ? sizeof io : offsetof(struct spawn_io, shared))) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
     struct process_file *in, *out;
     if (!child_stdio(io.in_fd, false, &in) || !child_stdio(io.out_fd, true, &out)) {
         return SYSCALL_ERROR_BAD_FD;
     }
-    return spawn(path_address, argv_address, io.envp, in, out);
+    if (sharing && !process_is_shared(io.shared)) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    return spawn(path_address, argv_address, io.envp, in, out, io.shared);
 }
 
 /* spawn(path, argv, envp): the child gets the caller's standard input and
  * output. */
 static int64_t sys_spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address)
 {
-    return spawn(path_address, argv_address, envp_address, process_stdin(), process_stdout());
+    return spawn(path_address, argv_address, envp_address, process_stdin(), process_stdout(), 0);
 }
 
 static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp_address,
-                     struct process_file *in, struct process_file *out)
+                     struct process_file *in, struct process_file *out, uint64_t shared)
 {
     if (process_denied(PROCESS_DENY_SPAWN)) {
         return SYSCALL_ERROR_DENIED;
@@ -372,7 +378,7 @@ static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp
             }
             const char *why;
             const uint32_t id = process_spawn(name, data, size, (size_t)result, argv, (size_t)envc,
-                                              envp, in, out, &why);
+                                              envp, in, out, shared, &why);
             kfree(data);
             result = id != 0 ? (int64_t)id : SYSCALL_ERROR_CANNOT_RUN;
         }
@@ -913,6 +919,25 @@ static int64_t sys_mmap(uint64_t length)
     return address != 0 ? (int64_t)address : SYSCALL_ERROR_NO_MEMORY;
 }
 
+static int64_t sys_share(uint64_t length)
+{
+    if (length == 0 || length > PROCESS_SHARED_MAX * PAGING_PAGE_SIZE) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    const uint64_t address = process_share(length);
+    return address != 0 ? (int64_t)address : SYSCALL_ERROR_NO_MEMORY;
+}
+
+static int64_t sys_shared(uint64_t out)
+{
+    uint64_t length;
+    const uint64_t address = process_shared(&length);
+    if (address == 0) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    return copy_to_user(out, &length, sizeof length) ? (int64_t)address : SYSCALL_ERROR_BAD_ADDRESS;
+}
+
 static int64_t sys_munmap(uint64_t address, uint64_t length)
 {
     return process_munmap(address, length) ? 0 : SYSCALL_ERROR_ARGUMENTS;
@@ -1389,7 +1414,7 @@ void syscall_dispatch(struct interrupt_frame *frame)
         result = sys_write_at(frame->rdi, frame->rsi, frame->rdx);
         break;
     case SYS_SPAWN_IO:
-        result = sys_spawn_io(frame->rdi, frame->rsi, frame->rdx);
+        result = sys_spawn_io(frame->rdi, frame->rsi, frame->rdx, false);
         break;
     case SYS_PIPE:
         result = sys_pipe(frame->rdi);
@@ -1450,6 +1475,15 @@ void syscall_dispatch(struct interrupt_frame *frame)
         break;
     case SYS_EVENT:
         result = sys_event(frame->rdi);
+        break;
+    case SYS_SHARE:
+        result = sys_share(frame->rdi);
+        break;
+    case SYS_SHARED:
+        result = sys_shared(frame->rdi);
+        break;
+    case SYS_SPAWN_SHARED:
+        result = sys_spawn_io(frame->rdi, frame->rsi, frame->rdx, true);
         break;
     case SYS_READY:
         result = ready_pipes(frame->rdi);

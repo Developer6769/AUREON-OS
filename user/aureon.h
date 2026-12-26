@@ -11,58 +11,61 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SYS_EXIT        0
-#define SYS_WRITE       1
-#define SYS_READ_KEY    2
-#define SYS_SLEEP       3
-#define SYS_TIME        4
-#define SYS_GETPID      5
-#define SYS_YIELD       6
-#define SYS_READ_FILE   7
-#define SYS_WRITE_FILE  8
-#define SYS_APPEND_FILE 9
-#define SYS_LIST        10
-#define SYS_POLL_KEY    11
-#define SYS_CLEAR       12
-#define SYS_MOVE_CURSOR 13
-#define SYS_SCREEN_SIZE 14
-#define SYS_SPAWN       15
-#define SYS_WAIT        16
-#define SYS_OPEN        17
-#define SYS_CLOSE       18
-#define SYS_READ        19
-#define SYS_WRITE_FD    20
-#define SYS_SEEK        21
-#define SYS_CHDIR       22
-#define SYS_GETCWD      23
-#define SYS_STAT        24
-#define SYS_DUP         25
-#define SYS_READDIR     26
-#define SYS_WRITE_AT    27
-#define SYS_SPAWN_IO    28
-#define SYS_PIPE        29
-#define SYS_KILL        30
-#define SYS_READ_IN     31
-#define SYS_REMOVE      32
-#define SYS_MKDIR       33
-#define SYS_MMAP        34
-#define SYS_MUNMAP      35
-#define SYS_CONNECT     36
-#define SYS_LISTEN      37
-#define SYS_ACCEPT      38
-#define SYS_RESTRICT    39
-#define SYS_CHMOD       40
-#define SYS_GETUSER     41
-#define SYS_LOOKUP      42
-#define SYS_UDP_OPEN    43
-#define SYS_UDP_SEND    44
-#define SYS_UDP_RECEIVE 45
-#define SYS_PING        46
-#define SYS_TIMEOUT     47
-#define SYS_SCREEN      48
-#define SYS_DRAW        49
-#define SYS_EVENT       50
-#define SYS_READY       51
+#define SYS_EXIT         0
+#define SYS_WRITE        1
+#define SYS_READ_KEY     2
+#define SYS_SLEEP        3
+#define SYS_TIME         4
+#define SYS_GETPID       5
+#define SYS_YIELD        6
+#define SYS_READ_FILE    7
+#define SYS_WRITE_FILE   8
+#define SYS_APPEND_FILE  9
+#define SYS_LIST         10
+#define SYS_POLL_KEY     11
+#define SYS_CLEAR        12
+#define SYS_MOVE_CURSOR  13
+#define SYS_SCREEN_SIZE  14
+#define SYS_SPAWN        15
+#define SYS_WAIT         16
+#define SYS_OPEN         17
+#define SYS_CLOSE        18
+#define SYS_READ         19
+#define SYS_WRITE_FD     20
+#define SYS_SEEK         21
+#define SYS_CHDIR        22
+#define SYS_GETCWD       23
+#define SYS_STAT         24
+#define SYS_DUP          25
+#define SYS_READDIR      26
+#define SYS_WRITE_AT     27
+#define SYS_SPAWN_IO     28
+#define SYS_PIPE         29
+#define SYS_KILL         30
+#define SYS_READ_IN      31
+#define SYS_REMOVE       32
+#define SYS_MKDIR        33
+#define SYS_MMAP         34
+#define SYS_MUNMAP       35
+#define SYS_CONNECT      36
+#define SYS_LISTEN       37
+#define SYS_ACCEPT       38
+#define SYS_RESTRICT     39
+#define SYS_CHMOD        40
+#define SYS_GETUSER      41
+#define SYS_LOOKUP       42
+#define SYS_UDP_OPEN     43
+#define SYS_UDP_SEND     44
+#define SYS_UDP_RECEIVE  45
+#define SYS_PING         46
+#define SYS_TIMEOUT      47
+#define SYS_SCREEN       48
+#define SYS_DRAW         49
+#define SYS_EVENT        50
+#define SYS_READY        51
+#define SYS_SHARE        52
+#define SYS_SHARED       53
+#define SYS_SPAWN_SHARED 54
 
 /* Rights restrict_rights() gives up. */
 #define DENY_WRITE   1ul /* changing files */
@@ -342,6 +345,17 @@ static inline long spawn_io(const char *path, char *const argv[], const struct s
     return syscall3(SYS_SPAWN_IO, (long)path, (long)argv, (long)io);
 }
 
+struct spawn_share {
+    struct spawn_io io;
+    void *region; /* from share() */
+};
+
+/* As spawn_io; the program also gets the region. */
+static inline long spawn_shared(const char *path, char *const argv[], const struct spawn_share *s)
+{
+    return syscall3(SYS_SPAWN_SHARED, (long)path, (long)argv, (long)s);
+}
+
 /* fds[0] reads what fds[1] writes. */
 static inline long pipe(long fds[2])
 {
@@ -376,6 +390,21 @@ static inline long mkdir(const char *path)
 static inline long mmap(unsigned long length)
 {
     return syscall3(SYS_MMAP, (long)length, 0, 0);
+}
+
+/* `length` bytes of zeroed memory (up to 8 MiB) that spawn_shared can hand to
+ * programs: the address, or a negative error. munmap gives it back; the others
+ * that have it keep it. */
+static inline long share(unsigned long length)
+{
+    return syscall3(SYS_SHARE, (long)length, 0, 0);
+}
+
+/* The region this program was started with, and its length; ERR_ARGUMENTS if
+ * there is none. Whoever else has it can change it at any time. */
+static inline long shared(unsigned long *length)
+{
+    return syscall3(SYS_SHARED, (long)length, 0, 0);
 }
 
 /* A TCP connection to `host` (a name or a dotted address) and `port`:

@@ -46,9 +46,24 @@ static const char read_only[64] = "nothing is written here";
 static long random_number(void)
 {
     static const long edges[] = {
-        0,          1,          -1,         2,          7,          8,         4095,
-        4096,       4097,       0x7fffffff, 0x80000000, 0xffffffff, 1l << 47,  -(1l << 47),
-        1l << 62,   (1l << 47) - 4096,      (long)(1ul << 63), (long)(~0ul >> 1),
+        0,
+        1,
+        -1,
+        2,
+        7,
+        8,
+        4095,
+        4096,
+        4097,
+        0x7fffffff,
+        0x80000000,
+        0xffffffff,
+        1l << 47,
+        -(1l << 47),
+        1l << 62,
+        (1l << 47) - 4096,
+        (long)(1ul << 63),
+        (long)(~0ul >> 1),
     };
     const unsigned long r = next_random();
     switch (r % 4) {
@@ -117,13 +132,15 @@ static int run(void)
     /* READ_KEY, POLL_KEY, READ_IN, WAIT, ACCEPT, SLEEP, EXIT, WRITE, CLEAR, MOVE_CURSOR,
      * RESTRICT are not here; PIPE has its own case below. */
     static const unsigned char calls[] = {
-        SYS_TIME,    SYS_GETPID, SYS_YIELD,   SYS_READ_FILE, SYS_WRITE_FILE, SYS_APPEND_FILE,
-        SYS_LIST,    SYS_SCREEN_SIZE, SYS_SPAWN, SYS_OPEN,     SYS_CLOSE,
-        SYS_READ,    SYS_WRITE_FD, SYS_SEEK,  SYS_CHDIR,     SYS_GETCWD,     SYS_STAT,
-        SYS_DUP,     SYS_READDIR, SYS_WRITE_AT, SYS_SPAWN_IO, SYS_PIPE,      SYS_KILL,
-        SYS_REMOVE,  SYS_MKDIR,  SYS_MMAP,    SYS_MUNMAP,    SYS_CONNECT,    SYS_LISTEN,
-        SYS_CHMOD,   SYS_GETUSER, SYS_LOOKUP, SYS_UDP_OPEN, SYS_UDP_SEND, SYS_UDP_RECEIVE,
-        SYS_PING,    SYS_TIMEOUT, SYS_SCREEN, SYS_DRAW, SYS_EVENT, SYS_READY, 200,
+        SYS_TIME,        SYS_GETPID,  SYS_YIELD,       SYS_READ_FILE,    SYS_WRITE_FILE,
+        SYS_APPEND_FILE, SYS_LIST,    SYS_SCREEN_SIZE, SYS_SPAWN,        SYS_OPEN,
+        SYS_CLOSE,       SYS_READ,    SYS_WRITE_FD,    SYS_SEEK,         SYS_CHDIR,
+        SYS_GETCWD,      SYS_STAT,    SYS_DUP,         SYS_READDIR,      SYS_WRITE_AT,
+        SYS_SPAWN_IO,    SYS_PIPE,    SYS_KILL,        SYS_REMOVE,       SYS_MKDIR,
+        SYS_MMAP,        SYS_MUNMAP,  SYS_CONNECT,     SYS_LISTEN,       SYS_CHMOD,
+        SYS_GETUSER,     SYS_LOOKUP,  SYS_UDP_OPEN,    SYS_UDP_SEND,     SYS_UDP_RECEIVE,
+        SYS_PING,        SYS_TIMEOUT, SYS_SCREEN,      SYS_DRAW,         SYS_EVENT,
+        SYS_READY,       SYS_SHARE,   SYS_SHARED,      SYS_SPAWN_SHARED, 200,
     };
     for (size_t i = 0; i < sizeof area.before; i++) {
         area.before[i] = area.after[i] = GUARD;
@@ -232,8 +249,8 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    static const char *const made[] = {"/tmp/fuzz/d/e", "/tmp/fuzz/d", "/tmp/fuzz/a",
-                                       "/tmp/fuzz/b", "/tmp/fuzz"};
+    static const char *const made[] = {"/tmp/fuzz/d/e", "/tmp/fuzz/d", "/tmp/fuzz/a", "/tmp/fuzz/b",
+                                       "/tmp/fuzz"};
     for (size_t i = 0; i < sizeof made / sizeof made[0]; i++) {
         remove(made[i]); /* what is there of them */
     }

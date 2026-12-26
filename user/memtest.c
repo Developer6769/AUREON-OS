@@ -209,7 +209,7 @@ static int hold(void)
     return idle();
 }
 
-static int share(void)
+static int share_of_memory(void)
 {
     static char *const hold_args[] = {"memtest", "hold", NULL};
     static char *const idle_args[] = {"memtest", "idle", NULL};
@@ -284,6 +284,94 @@ static int share(void)
 
 /* Leave more holes in the kernel's address space than it has room to list:
  * files that each fill one chunk of its heap, and every other one removed. */
+#define SHARED_SIZE (1ul << 20)
+
+/* The program shared_memory() starts. The region's first byte says what to do. */
+static int sharing(void)
+{
+    unsigned long length;
+    const long address = shared(&length);
+    if (address < 0) {
+        return 3; /* it was given none */
+    }
+    volatile char *bytes = (volatile char *)address;
+    if (length != SHARED_SIZE || bytes[SHARED_SIZE / 2] != 7) {
+        return 4;
+    }
+    if (bytes[0] == 'f') {
+        *(volatile char *)8 = 1; /* faults, with the region */
+    }
+    if (bytes[0] == 'l') {
+        sleep_ms(100); /* its only owner by now */
+        return bytes[SHARED_SIZE / 2] == 7 ? 0 : 5;
+    }
+    bytes[SHARED_SIZE - 1] = 9;
+    return munmap((void *)address, length) == 0 && shared(&length) == ERR_ARGUMENTS ? 0 : 6;
+}
+
+static long start_sharing(char *region)
+{
+    char *const args[] = {"memtest", "sharing", NULL};
+    const struct spawn_share s = {{NULL, -1, -1}, region};
+    return spawn_shared("/bin/memtest", args, &s);
+}
+
+/* Shared memory: seen by both, by nobody else, there until the last has gone,
+ * and then freed, however they end. */
+static int shared_memory(void)
+{
+    char *const args[] = {"memtest", "sharing", NULL};
+    char *private = (char *)mmap(SHARED_SIZE);
+    if (share(0) != ERR_ARGUMENTS || share((8ul << 20) + 1) != ERR_ARGUMENTS ||
+        start_sharing(private) != ERR_ARGUMENTS || start_sharing(NULL) != ERR_ARGUMENTS) {
+        return fail("a region that is none was shared");
+    }
+    long before = 0;
+    for (int round = 0; round < 24; round++) {
+        if (round == 3) {
+            before = mem_free(); /* the kernel's heap has grown by now */
+        }
+        char *region = (char *)share(SHARED_SIZE);
+        if ((long)region < 0) {
+            return fail("no shared region");
+        }
+        /* A start that fails with the region in place already: the strings fit,
+         * the pointers to them do not. */
+        static char filler[3050];
+        for (size_t i = 0; i + 1 < sizeof filler; i++) {
+            filler[i] = 'x';
+        }
+        char *const too_long[] = {"memtest", filler, NULL};
+        const struct spawn_share s = {{NULL, -1, -1}, region};
+        if (spawn_shared("/bin/memtest", too_long, &s) != ERR_CANNOT_RUN) {
+            return fail("a program with too long arguments started");
+        }
+        region[0] = "nfl"[round % 3];
+        region[SHARED_SIZE / 2] = 7;
+        const long id = start_sharing(region);
+        if (region[0] == 'l') {
+            munmap(region, SHARED_SIZE);
+            if (wait_program(id) != 0) {
+                return fail("the region went with the program that made it");
+            }
+            continue;
+        }
+        const long status = wait_program(id);
+        if (region[0] == 'n' ? status != 0 || region[SHARED_SIZE - 1] != 9 : status != 139) {
+            return fail("a program did not see the region");
+        }
+        munmap(region, SHARED_SIZE);
+    }
+    if (wait_program(spawn_program("/bin/memtest", args)) != 3) {
+        return fail("a program has a region it was not given");
+    }
+    if (mem_free() + 1024 < before) {
+        return fail("shared memory was not freed");
+    }
+    print("memtest: shared memory: seen by both, kept for the last, then freed\n");
+    return 0;
+}
+
 static int holes(void)
 {
     enum { FILES = 700, CHUNK_FILLED = 65488 };
@@ -417,6 +505,12 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "fill") == 0) {
         return disk_fill();
     }
+    if (argc == 2 && strcmp(argv[1], "shared") == 0) {
+        return shared_memory();
+    }
+    if (argc == 2 && strcmp(argv[1], "sharing") == 0) {
+        return sharing();
+    }
     if (argc == 2 && strcmp(argv[1], "holes") == 0) {
         return holes();
     }
@@ -430,7 +524,7 @@ int main(int argc, char **argv)
         return idle();
     }
     if (argc == 2 && strcmp(argv[1], "share") == 0) {
-        return share();
+        return share_of_memory();
     }
     if (argc == 2 && strcmp(argv[1], "where") == 0) {
         return where();

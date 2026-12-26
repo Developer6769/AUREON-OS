@@ -39,6 +39,7 @@
 #define PROCESS_REGION_SPAN       (64ull << 20)
 #define PROCESS_RESIDENT_MAX      8192  /* pages: its image, stack and regions */
 #define PROCESS_USER_RESIDENT_MAX 16384 /* pages of all programs of one user, not root */
+#define PROCESS_SHARED_MAX        2048  /* pages of one shared region */
 
 struct process_file;
 
@@ -49,11 +50,13 @@ struct process_file;
  * argc in RDI, argv in RSI, and envp right after argv's NULL. All strings
  * and pointers share PROCESS_ARGS_MAX bytes.
  * Its standard input and output are copies of `in` and `out` (NULL: the
- * console). Returns the thread id; on failure 0, with the reason in *error.
+ * console). It also gets the running program's shared region at `shared`, if
+ * that is not 0 (process_share()). Returns the thread id; on failure 0, with
+ * the reason in *error.
  */
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
                        char *const argv[], size_t envc, char *const envp[], struct process_file *in,
-                       struct process_file *out, const char **error);
+                       struct process_file *out, uint64_t shared, const char **error);
 
 /* Exit statuses: exit()'s value, or one of these. */
 #define PROCESS_STATUS_FAULT     139 /* ended by a CPU exception */
@@ -190,7 +193,24 @@ int64_t process_file_new(void);
  * of zeroed memory for the running program: its address, or 0. */
 uint64_t process_mmap(uint64_t length);
 
-/* Give back a whole region from process_mmap(): its pages are freed.
+/*
+ * Shared memory: a region whose pages are there from the start (zeroed, at most
+ * PROCESS_SHARED_MAX) and which the program can hand to programs it starts.
+ * It has no name: nobody else can get at it. Each program that has it is
+ * charged for all of it; it is freed when the last one gives it back or ends.
+ */
+/* A new region of `length` bytes: its address, or 0. */
+uint64_t process_share(uint64_t length);
+
+/* Whether the running program has a shared region that starts at `address`. */
+bool process_is_shared(uint64_t address);
+
+/* The region the running program was started with, and its length in bytes; 0
+ * if there was none, or it was given back. */
+uint64_t process_shared(uint64_t *length);
+
+/* Give back a whole region from process_mmap() or process_share(): its pages
+ * are freed.
  * False if [address, address + length) is not one region. */
 bool process_munmap(uint64_t address, uint64_t length);
 

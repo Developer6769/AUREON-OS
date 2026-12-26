@@ -19,6 +19,7 @@
 #include "lib/path.h"
 #include "lib/string.h"
 #include "mm/kheap.h"
+#include "mm/pmm.h"
 #include "mm/vmm.h"
 
 #include <stdbool.h>
@@ -155,6 +156,24 @@ static uint64_t build_stack(uint64_t space, uint64_t top, size_t argc, char *con
     return at;
 }
 
+/* The pages of a shared region. `references`: programs that have it. */
+struct shared_memory {
+    volatile uint32_t references;
+    uint32_t pages;
+    uint64_t page[]; /* physical addresses */
+};
+
+static void release_shared(struct shared_memory *m)
+{
+    if (__atomic_sub_fetch(&m->references, 1, __ATOMIC_ACQ_REL) != 0) {
+        return;
+    }
+    for (uint32_t i = 0; i < m->pages; i++) {
+        pmm_free_page(m->page[i]);
+    }
+    kfree(m);
+}
+
 /* One per program, from its spawn until its exit status is collected.
  * Changed only under process_lock (taken before the scheduler's). */
 static struct process {
@@ -166,12 +185,14 @@ static struct process {
     uint32_t denied, children_denied; /* PROCESS_DENY_*: only ever added to */
     uint64_t exit_order;              /* to give up the oldest unwaited exit first */
     char cwd[PATH_MAX_LENGTH + 1];
-    struct process_file *files[PROCESS_FILES]; /* NULL: not open */
-    struct process_file *std_in, *std_out;     /* NULL: the console */
-    uint64_t region_pages[PROCESS_REGIONS];    /* a region's length; 0: free */
-    uint64_t resident;                         /* pages present: regions, image and stack */
-    uint64_t loading;                          /* those of a child it is starting */
-    uint64_t mmap_base;                        /* region 0's address (ASLR) */
+    struct process_file *files[PROCESS_FILES];     /* NULL: not open */
+    struct process_file *std_in, *std_out;         /* NULL: the console */
+    uint64_t region_pages[PROCESS_REGIONS];        /* a region's length; 0: free */
+    struct shared_memory *shared[PROCESS_REGIONS]; /* NULL: not a shared region */
+    bool given;                                    /* region 0 is the spawner's */
+    uint64_t resident;                             /* pages present: regions, image and stack */
+    uint64_t loading;                              /* those of a child it is starting */
+    uint64_t mmap_base;                            /* region 0's address (ASLR) */
 } processes[PROCESS_MAX];
 static uint64_t exits_so_far;
 
@@ -276,6 +297,8 @@ static void close_all(struct process *p, bool sockets)
     p->std_out = NULL;
 }
 
+static void give_back(struct process *p, size_t slot);
+
 void process_record_exit(uint32_t id, int status)
 {
     /* First close what it has open: only its own thread touches its
@@ -284,6 +307,11 @@ void process_record_exit(uint32_t id, int status)
     if (mine != NULL && !mine->exited) {
         close_all(mine, true);
         screen_give(id);
+        for (size_t slot = 0; slot < PROCESS_REGIONS; slot++) {
+            if (mine->shared[slot] != NULL) {
+                give_back(mine, slot);
+            }
+        }
     }
     const bool enabled = spin_lock_irqsave(&process_lock);
     struct process *p = find(id);
@@ -421,7 +449,7 @@ static bool reserve_image(uint64_t pages)
 
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
                        char *const argv[], size_t envc, char *const envp[], struct process_file *in,
-                       struct process_file *out, const char **error)
+                       struct process_file *out, uint64_t shared, const char **error)
 {
     if (argc > PROCESS_ARGC_MAX || envc > PROCESS_ENVC_MAX) {
         /* The program is told argc: never a count larger than argv. */
@@ -434,12 +462,14 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
         *error = elf_result_name(result);
         return 0;
     }
-    const uint64_t pages = image_pages(&image);
+    struct process *spawner = find(sched_current_id());
+    struct shared_memory *const memory =
+        shared != 0 ? spawner->shared[(shared - spawner->mmap_base) / PROCESS_REGION_SPAN] : NULL;
+    const uint64_t pages = image_pages(&image) + (memory != NULL ? memory->pages : 0);
     if (!reserve_image(pages)) {
         *error = "the program needs more memory than it may have";
         return 0;
     }
-    struct process *spawner = find(sched_current_id());
     *error = "out of memory";
     const uint64_t space = vmm_space_create();
     if (space == 0) {
@@ -453,6 +483,10 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
     const uint64_t base = image.movable ? PROCESS_IMAGE_BASE + random_page_offset(28) : 0;
     for (size_t i = 0; ok && i < image.segment_count; i++) {
         ok = load_segment(space, data, &image.segments[i], base);
+    }
+    const uint64_t mmap_base = PROCESS_MMAP_BASE + random_page_offset(24);
+    for (uint32_t i = 0; ok && memory != NULL && i < memory->pages; i++) {
+        ok = vmm_space_map_shared(space, mmap_base + i * PAGING_PAGE_SIZE, memory->page[i]);
     }
     if (ok) {
         start->entry = base + image.entry;
@@ -494,10 +528,17 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 p->std_out = out != NULL ? process_file_hold(out) : NULL;
                 for (size_t r = 0; r < PROCESS_REGIONS; r++) {
                     p->region_pages[r] = 0;
+                    p->shared[r] = NULL;
+                }
+                p->given = memory != NULL;
+                if (memory != NULL) {
+                    __atomic_fetch_add(&memory->references, 1, __ATOMIC_RELAXED);
+                    p->region_pages[0] = memory->pages;
+                    p->shared[0] = memory;
                 }
                 p->resident = pages;
                 p->loading = 0;
-                p->mmap_base = PROCESS_MMAP_BASE + random_page_offset(24);
+                p->mmap_base = mmap_base;
                 p->id = id;
                 p->uid = sched_current_uid();
                 p->parent = sched_current_id();
@@ -580,52 +621,139 @@ static uint64_t region_start(const struct process *p, size_t slot)
     return p->mmap_base + slot * PROCESS_REGION_SPAN;
 }
 
+/* A free region, or PROCESS_REGIONS. */
+static size_t free_region(const struct process *p)
+{
+    size_t slot = 0;
+    while (slot < PROCESS_REGIONS && p->region_pages[slot] != 0) {
+        slot++;
+    }
+    return slot;
+}
+
 uint64_t process_mmap(uint64_t length)
 {
     struct process *p = find(sched_current_id());
     if (p == NULL || length == 0 || length > PROCESS_REGION_SPAN) {
         return 0;
     }
-    for (size_t slot = 0; slot < PROCESS_REGIONS; slot++) {
-        if (p->region_pages[slot] == 0) {
-            p->region_pages[slot] = (length + PAGE_SIZE - 1) / PAGE_SIZE;
-            return region_start(p, slot);
+    const size_t slot = free_region(p);
+    if (slot == PROCESS_REGIONS) {
+        return 0;
+    }
+    p->region_pages[slot] = (length + PAGE_SIZE - 1) / PAGE_SIZE;
+    return region_start(p, slot);
+}
+
+/* Unmap region `slot` of the running program `p`, and free what is its alone. */
+static void give_back(struct process *p, size_t slot)
+{
+    const uint64_t space = sched_current_space();
+    for (uint64_t i = 0; i < p->region_pages[slot]; i++) {
+        if (vmm_space_unmap_free(space, region_start(p, slot) + i * PAGE_SIZE)) {
+            p->resident--;
         }
     }
-    return 0;
+    p->region_pages[slot] = 0;
+    if (p->shared[slot] != NULL) {
+        release_shared(p->shared[slot]); /* mapped here no more */
+        p->shared[slot] = NULL;
+        p->given = p->given && slot != 0;
+    }
+}
+
+static bool count_pages(struct process *p, uint64_t pages);
+
+uint64_t process_share(uint64_t length)
+{
+    struct process *p = find(sched_current_id());
+    if (p == NULL || length == 0 || length > PROCESS_SHARED_MAX * PAGE_SIZE) {
+        return 0;
+    }
+    const uint32_t pages = (uint32_t)((length + PAGE_SIZE - 1) / PAGE_SIZE);
+    const size_t slot = free_region(p);
+    struct shared_memory *m =
+        slot < PROCESS_REGIONS ? kmalloc(sizeof *m + pages * sizeof m->page[0]) : NULL;
+    if (m == NULL) {
+        return 0;
+    }
+    if (!count_pages(p, pages)) {
+        kfree(m);
+        return 0;
+    }
+    m->references = 1;
+    m->pages = 0;
+    bool ok = true;
+    while (ok && m->pages < pages) {
+        const uint64_t page = pmm_alloc_page();
+        ok = page != PMM_NO_PAGE;
+        if (ok) {
+            memset(pmm_physical_to_virtual(page), 0, PAGE_SIZE);
+            ok = vmm_space_map_shared(sched_current_space(),
+                                      region_start(p, slot) + m->pages * PAGE_SIZE, page);
+            m->page[m->pages++] = page; /* freed with the others, mapped or not */
+        }
+    }
+    p->shared[slot] = m;
+    p->region_pages[slot] = m->pages;
+    if (!ok) {
+        const uint64_t before = p->resident;
+        give_back(p, slot);
+        p->resident = before - pages; /* those that were never mapped too */
+        return 0;
+    }
+    return region_start(p, slot);
+}
+
+/* The slot of the region that starts at `address`, or PROCESS_REGIONS. */
+static size_t region_at(const struct process *p, uint64_t address)
+{
+    if (p == NULL || address < p->mmap_base ||
+        (address - p->mmap_base) % PROCESS_REGION_SPAN != 0 ||
+        address >= region_start(p, PROCESS_REGIONS)) {
+        return PROCESS_REGIONS;
+    }
+    return (address - p->mmap_base) / PROCESS_REGION_SPAN;
+}
+
+bool process_is_shared(uint64_t address)
+{
+    const struct process *p = find(sched_current_id());
+    const size_t slot = region_at(p, address);
+    return slot < PROCESS_REGIONS && p->shared[slot] != NULL;
+}
+
+uint64_t process_shared(uint64_t *length)
+{
+    const struct process *p = find(sched_current_id());
+    if (p == NULL || !p->given) {
+        return 0;
+    }
+    *length = p->region_pages[0] * PAGE_SIZE;
+    return region_start(p, 0);
 }
 
 bool process_munmap(uint64_t address, uint64_t length)
 {
     struct process *p = find(sched_current_id());
-    if (p == NULL || address < p->mmap_base ||
-        (address - p->mmap_base) % PROCESS_REGION_SPAN != 0) {
-        return false;
-    }
-    const uint64_t slot = (address - p->mmap_base) / PROCESS_REGION_SPAN;
-    if (slot >= PROCESS_REGIONS || p->region_pages[slot] == 0 ||
+    const size_t slot = region_at(p, address);
+    if (slot == PROCESS_REGIONS || p->region_pages[slot] == 0 ||
         (length + PAGE_SIZE - 1) / PAGE_SIZE != p->region_pages[slot]) {
         return false;
     }
-    const uint64_t space = sched_current_space();
-    for (uint64_t i = 0; i < p->region_pages[slot]; i++) {
-        if (vmm_space_unmap_free(space, address + i * PAGE_SIZE)) {
-            p->resident--;
-        }
-    }
-    p->region_pages[slot] = 0;
+    give_back(p, slot);
     return true;
 }
 
-/* Count one more page as the program's, unless that is over its limit or
+/* Count `pages` more as the program's, unless that is over its limit or
  * its user's. Under the lock, so that two programs cannot both take a user's
  * last page. */
-static bool count_page(struct process *p)
+static bool count_pages(struct process *p, uint64_t pages)
 {
     const bool enabled = spin_lock_irqsave(&process_lock);
-    const bool ok = p->resident < PROCESS_RESIDENT_MAX && user_has_room(p->uid, 1);
+    const bool ok = p->resident + pages <= PROCESS_RESIDENT_MAX && user_has_room(p->uid, pages);
     if (ok) {
-        p->resident++;
+        p->resident += pages;
     }
     spin_unlock_irqrestore(&process_lock, enabled);
     return ok;
@@ -642,7 +770,7 @@ bool process_demand_page(uint64_t address)
     if (page >= region_start(p, slot) + p->region_pages[slot] * PAGE_SIZE) {
         return false; /* past the region's end, or a free slot */
     }
-    if (!count_page(p)) {
+    if (!count_pages(p, 1)) {
         return false;
     }
     if (vmm_space_map_new(sched_current_space(), page, PTE_WRITABLE | PTE_NO_EXECUTE) == 0) {

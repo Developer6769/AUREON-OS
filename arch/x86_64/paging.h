@@ -31,6 +31,7 @@
 #define PTE_DIRTY         (1ull << 6)  /* set by the CPU on a write (pages only) */
 #define PTE_HUGE          (1ull << 7)  /* in a PDPT/PD entry: 1 GiB / 2 MiB page */
 #define PTE_GLOBAL        (1ull << 8)  /* kept in the TLB across CR3 switches */
+#define PTE_SHARED        (1ull << 9)  /* the CPU ignores it: not freed with the address space */
 #define PTE_NO_EXECUTE    (1ull << 63) /* instruction fetches fault (needs EFER.NXE) */
 
 /* Bits 51-12: the physical address of the next table or of the page. */
