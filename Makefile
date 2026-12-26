@@ -320,7 +320,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-iommu test-usb test-users test-users-refused test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -488,6 +488,10 @@ test-iommu: $(ISO_IMAGE)
 # A keyboard and a mouse on USB only: no PS/2 controller.
 test-usb: $(ISO_IMAGE)
 	$(BOOT_TEST) --case usb --iso $(ISO_IMAGE)
+
+# A hardware failure (NMI) while a program runs.
+test-nmi: $(ISO_IMAGE)
+	$(BOOT_TEST) --case nmi --iso $(ISO_IMAGE)
 
 # User accounts on a blank disk, then the login that disk brings.
 test-users: $(ISO_IMAGE)

@@ -98,7 +98,9 @@ Each program runs in ring 3, in its own address space, with one thread:
   limits what a program may change, not what it may read; a program started
   without `sandbox` has every right.
 - **Faults:** a CPU exception in ring 3 ends the program with status 139
-  and a line on the console; the kernel carries on.
+  and a line on the console; the kernel carries on. An NMI, a double fault
+  or a machine check is not the program's doing: it stops the kernel,
+  whatever was running (`make test-nmi`).
 - **Ending:** Ctrl+C (status 130) and `kill` (status 137) end a program at
   its next return to user mode.
 

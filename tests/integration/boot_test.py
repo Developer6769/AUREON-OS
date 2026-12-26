@@ -238,7 +238,7 @@ FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "usb", "users",
-                 "users-again", "users-refused")
+                 "users-again", "users-refused", "nmi")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -1587,7 +1587,7 @@ def type_keys(monitor: Path, keys: tuple[str, ...]) -> None:
         read_until_prompt(connection)  # the greeting
         for key in keys:
             # A monitor command of its own (the mouse, a device), or a key.
-            command = key if key.startswith(("mouse_", "device_")) else f"sendkey {key}"
+            command = key if key.startswith(("mouse_", "device_", "nmi")) else f"sendkey {key}"
             connection.sendall(f"{command}\n".encode("ascii"))
             read_until_prompt(connection)
             time.sleep(KEY_INTERVAL_SECONDS)
@@ -1979,6 +1979,16 @@ USERS_SETUP: list[tuple[tuple[str, ...], list[str]]] = [
     (type_line("ls -l /disk"), [
         lit(f"{PROMPT}ls -l /disk"), r"drwx------  root +0  etc/"]),
 ]
+# The machine reports a failure while a program runs: the kernel stops, and
+# does not end the program for it and go on.
+NMI_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("fault loop") + ("ret",), [
+        lit(f"{PROMPT}fault loop"), lit("fault: about to break the rules (loop)")]),
+    (("nmi",), [lit("[exception] NMI Non-Maskable Interrupt (vector 0x02)"),
+                r"\[exception\] rip=.* cs=0x0000000000000023 .*",  # in the program
+                lit("[panic] KERNEL PANIC: unhandled CPU exception"),
+                lit("[panic] system halted")]),
+]
 USERS_REFUSED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     *USERS_SETUP,
     (type_line("login alice"), [lit(f"{PROMPT}login alice")]),
@@ -2074,7 +2084,7 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
             "smp": SMP_SESSION, "diskerror": DISKERROR_SESSION, "nvme": NVME_SESSION,
             "iommu": IOMMU_SESSION, "iommu-nvme": NVME_SESSION, "usb": USB_SESSION,
             "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
-            "users-again": USERS_AGAIN_SESSION}.get(case, SHELL_SESSION)
+            "users-again": USERS_AGAIN_SESSION, "nmi": NMI_SESSION}.get(case, SHELL_SESSION)
 
 
 def cpus_for(case: str) -> int:
@@ -2435,7 +2445,8 @@ def run(args: argparse.Namespace) -> int:
                 failure = f"kernel reported an unexpected fatal error: {line!r}"
                 break
 
-        if failure is None and (args.case in POWER_CASES or args.case in SESSION_CASES):
+        if failure is None and args.case != "nmi" and (args.case in POWER_CASES or
+                                                       args.case in SESSION_CASES):
             try:
                 status = process.wait(timeout=POWER_EXIT_SECONDS)
                 if status != 0:

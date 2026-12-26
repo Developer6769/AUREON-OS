@@ -159,7 +159,11 @@ void interrupt_dispatch(struct interrupt_frame *frame)
         (frame->error_code & 1) == 0 && process_demand_page(cpu_read_cr2())) {
         return;
     }
-    if ((frame->cs & 3) == 3) {
+    /* These say that the machine or the kernel failed, whatever was running. */
+    const bool program_at_fault = frame->vector != EXCEPTION_VECTOR_NMI &&
+                                  frame->vector != EXCEPTION_VECTOR_DOUBLE_FAULT &&
+                                  frame->vector != EXCEPTION_VECTOR_MACHINE_CHECK;
+    if ((frame->cs & 3) == 3 && program_at_fault) {
         /* A user program's fault ends the program, not the kernel. */
         process_fault(frame->vector, frame->rip,
                       frame->vector == EXCEPTION_VECTOR_PAGE_FAULT ? cpu_read_cr2() : 0);

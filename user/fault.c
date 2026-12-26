@@ -4,7 +4,8 @@
  * writes over its own code. With "pointers" it hands the kernel bad
  * pointers instead, each of which the system call must refuse; with
  * "files", breaks each rule of open files once; with "images", starts
- * program files made to do harm; with "many", runs 40 programs at once.
+ * program files made to do harm; with "loop", never enters the kernel
+ * again; with "many", runs 40 programs at once.
  */
 #include "aureon.h"
 
@@ -266,6 +267,11 @@ int main(int argc, char **argv)
     }
     if (what[0] == 'i') {
         return bad_images();
+    }
+    if (what[0] == 'l') {
+        for (;;) {
+            __asm__ volatile("" ::: "memory");
+        }
     }
     if (what[0] == 'k') {
         volatile const unsigned long *kernel = (const unsigned long *)0xffffffff80000000ul;

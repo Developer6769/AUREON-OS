@@ -2,6 +2,7 @@
  * arch/x86_64/idt.c - The Interrupt Descriptor Table. See idt.h.
  */
 #include "arch/x86_64/idt.h"
+#include "arch/x86_64/exceptions.h"
 #include "kernel/panic.h"
 
 #include "arch/x86_64/cpu.h"
@@ -10,11 +11,6 @@
 #include "arch/x86_64/tss.h"
 
 #include <stdint.h>
-
-/* Exception vectors that run on a dedicated IST stack (see tss.h). */
-#define VECTOR_NMI           2
-#define VECTOR_DOUBLE_FAULT  8
-#define VECTOR_MACHINE_CHECK 18
 
 /* Addresses of the per-vector entry stubs, defined in isr_stubs.asm. */
 extern const uint64_t isr_stub_table[IDT_STUB_COUNT], isr_stub_table_end[];
@@ -26,14 +22,15 @@ _Static_assert(sizeof(struct idt_gate_descriptor) == 16, "an IDT gate is 16 byte
 /* Entries left zero are non-present gates. */
 static struct idt_gate_descriptor idt[IDT_VECTOR_COUNT] __attribute__((aligned(16)));
 
+/* Exception vectors that run on a dedicated IST stack (see tss.h). */
 static uint8_t ist_for_vector(unsigned int vector)
 {
     switch (vector) {
-    case VECTOR_NMI:
+    case EXCEPTION_VECTOR_NMI:
         return TSS_IST_NMI;
-    case VECTOR_DOUBLE_FAULT:
+    case EXCEPTION_VECTOR_DOUBLE_FAULT:
         return TSS_IST_DOUBLE_FAULT;
-    case VECTOR_MACHINE_CHECK:
+    case EXCEPTION_VECTOR_MACHINE_CHECK:
         return TSS_IST_MACHINE_CHECK;
     default:
         return IDT_GATE_IST_NONE;

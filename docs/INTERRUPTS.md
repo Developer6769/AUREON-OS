@@ -159,6 +159,9 @@ a separate, known-good stack, and the handler can report what happened.
 | 2 | Non-maskable interrupt (`NMI`) | Can arrive at any instruction, even halfway through a stack switch |
 | 3 | Machine check (`#MC`) | Hardware error; the interrupted state cannot be trusted |
 
+These three stop the kernel even if they came while a program ran: they
+report a failure of the machine or the kernel, not of the program.
+
 Each stack is 16 KiB. `tss_init()` runs before any memory allocator exists,
 so it starts with stacks statically allocated in `.bss`. Once the kernel
 has its own page tables, they are replaced by mapped stacks with guard
