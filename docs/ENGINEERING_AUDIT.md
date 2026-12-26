@@ -345,12 +345,24 @@ the MSS limit.
 
 ### Found, not fixed
 
-- Kernel address space split into 256 free pieces makes the next free of a
-  mapping panic (`va_range_free()` has no room for the piece).
 - A RAM file's room doubles as it grows, and is counted only from the next
   write on: a user's files can pass their 16 MiB by less than 1 MiB.
-- Every write at an offset to a FAT file writes the whole file again.
-- Fault reports of several CPUs at once are mixed on the console.
+- With more than 256 holes in the kernel's address space, the addresses (not
+  the memory) of further ones are lost, out of 64 GiB.
 - The disk has no quota (known, see [SECURITY.md](SECURITY.md)).
 
-Next: a write at an offset in `lib/fat.c`, then the address space pieces.
+### Fixed afterwards
+
+- **High:** creating and removing files could panic the kernel. With 256
+  holes in its address space there was no room to list one more, which was
+  taken for a corrupt range. The audit first called this a minor limit; the
+  new `memtest holes` (700 files, every other one removed) panicked at once.
+- A write at an offset to a FAT file wrote the whole file again, and a power
+  loss in between could leave it empty. `fat_write_at()` writes in place; cut
+  short, only the bytes being written may be old or new. On a full disk what
+  the file held stays (`test_fat`: 900 random writes against a model, a power
+  loss at every write; `fault on-disk`).
+- A program's fault report is one console write, so those of several CPUs no
+  longer mix.
+
+Next: a quota for the disk; the files not read in full.
