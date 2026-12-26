@@ -7,6 +7,7 @@
 #include "kernel/block.h"
 #include "kernel/console.h"
 #include "kernel/devfs.h"
+#include "kernel/process.h"
 #include "kernel/procfs.h"
 #include "kernel/programs.h"
 #include "kernel/sched.h"
@@ -520,6 +521,14 @@ static bool allows(const struct owner *owner, uint32_t uid, unsigned int want)
     return (bits & want) == want;
 }
 
+/* The user whose permissions count: for a root program that gave up root's
+ * files, one that owns nothing. */
+static uint32_t permission_uid(void)
+{
+    const uint32_t uid = sched_current_uid();
+    return uid == 0 && process_denied(PROCESS_DENY_ROOT) ? UINT32_MAX : uid;
+}
+
 /* What permit() is asked for, besides VFS_READ and the others. */
 #define ADD_ENTRY    8u
 #define REMOVE_ENTRY 16u
@@ -532,7 +541,7 @@ static bool allows(const struct owner *owner, uint32_t uid, unsigned int want)
  */
 static enum vfs_error permit(const char *path, unsigned int want)
 {
-    const uint32_t uid = sched_current_uid();
+    const uint32_t uid = permission_uid();
     if (uid == 0) {
         return VFS_OK;
     }
@@ -612,7 +621,7 @@ enum vfs_error vfs_chmod(const char *path, uint16_t mode)
     if (error != VFS_OK) {
         return unlock(error);
     }
-    const uint32_t uid = sched_current_uid();
+    const uint32_t uid = permission_uid();
     if (uid != 0 && uid != node->uid) {
         return unlock(VFS_DENIED);
     }

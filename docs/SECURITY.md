@@ -91,8 +91,8 @@ Each program runs in ring 3, in its own address space, with one thread:
   `0x800000000000`; that is not an address, and `iretq` would fault in the
   kernel instead of in the program.
 - **Giving up rights** (`SYS_RESTRICT`): a program can drop, for itself or
-  for the programs it starts, the right to change files, to use the network
-  or to start programs. Nothing gives a right back, and children inherit
+  for the programs it starts, the right to change files, to use the network,
+  to start programs or, as root, to use files that not every user may. Nothing gives a right back, and children inherit
   what is missing. Descriptors already open stay usable. `sandbox program`
   runs one without any of the three (`-w`, `-n`, `-s` leave it one). It
   limits what a program may change, not what it may read; a program started
@@ -212,7 +212,9 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 - Pings to the broadcast address are not answered.
 - `httpd` serves only files inside the directory it was given. It runs in
   user mode as the user who started it, and once it listens it can no
-  longer change files, start programs or open connections.
+  longer change files, start programs or open connections. Run by root it
+  also gives up root's files (`DENY_ROOT`): what not every user may read,
+  `/disk/etc/accounts` for one, is refused.
 
 ## Known weaknesses
 

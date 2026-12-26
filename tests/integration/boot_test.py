@@ -435,6 +435,7 @@ def fetch_from_httpd() -> None:
         get("/big-came-back-wrong")
         return
     print(f"httpd: 200000 bytes to the host in {time.monotonic() - started:.2f} s", flush=True)
+    get("/private")
     get("/nope")
     get("/%1b[2J")
     with socket.create_connection(("127.0.0.1", HTTPD_HOST_PORT), timeout=20) as silent:
@@ -1429,19 +1430,23 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("sort -x /tmp/fruit") + ("ret",), [
         lit(f"{PROMPT}sort -x /tmp/fruit"), lit("sort: unknown option -x")]),
     (keys_for("ls |") + ("ret",), [lit(f"{PROMPT}ls |"), lit("error: | needs a command on each side")]),
-    # The web server: the host fetches four pages (see fetch_from_httpd),
-    # then Ctrl+C stops it.
+    # The web server: the host fetches pages (see fetch_from_httpd), then
+    # Ctrl+C stops it. Root runs it, but it serves only what all may read.
+    (keys_for("write /private x") + ("ret",), [lit(f"{PROMPT}write /private x")]),
+    (keys_for("chmod 700 /private") + ("ret",), [lit(f"{PROMPT}chmod 700 /private")]),
     (keys_for("httpd / 8080") + ("ret",), [
         lit(f"{PROMPT}httpd / 8080"), lit("httpd: serving / on port 8080 (Ctrl+C stops)"),
         lit(f"httpd: 200 GET /readme.txt ({len(chr(10).join(README)) + 1} bytes)"),
         r"httpd: 200 GET / \([0-9]+ bytes\)",
         lit("httpd: 200 GET /disk/big.bin (200000 bytes)"),
+        lit("httpd: 403 GET /private (0 bytes)"),
         lit("httpd: 404 GET /nope (0 bytes)"),
         # A path cannot steer the terminal, and a client that says nothing
         # does not keep the server.
         lit("httpd: 404 GET /?[2J (0 bytes)"),
         lit("httpd: 400 - - (0 bytes)")]),
     (("ctrl-c",), [lit("^C")]),
+    (keys_for("rm /private") + ("ret",), [lit(f"{PROMPT}rm /private")]),
     # User programs with the file and screen system calls.
     (keys_for("tree /disk") + ("ret",), [
         lit(f"{PROMPT}tree /disk"), lit("/disk"), lit("  readme.txt"), lit("  My Projects/"),

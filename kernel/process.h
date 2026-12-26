@@ -157,7 +157,8 @@ struct process_file *process_stdout(void);
 #define PROCESS_DENY_WRITE   1u /* change files: open to write, write, remove, mkdir */
 #define PROCESS_DENY_NETWORK 2u /* connect, listen, udp_open, lookup */
 #define PROCESS_DENY_SPAWN   4u /* start programs */
-#define PROCESS_DENY_ALL     7u
+#define PROCESS_DENY_ROOT    8u /* root's files and its way past permissions: as any user */
+#define PROCESS_DENY_ALL     15u
 
 /* Take rights from the running program and from its later children. */
 void process_restrict(uint32_t own, uint32_t children);

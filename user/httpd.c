@@ -5,8 +5,9 @@
  *
  * GET and HEAD, one connection at a time; a directory shows its index.html,
  * or a list of what is in it. Requests come from anyone who can reach the
- * port, so the program gives up changing files, starting programs and new
- * connections before it reads the first one.
+ * port, so the program gives up changing files, starting programs, new
+ * connections and, run by root, files that not every user may read, before it
+ * reads the first one.
  */
 #include "aureon.h"
 #include "lib/http.h"
@@ -290,11 +291,17 @@ int main(int argc, char **argv)
         print_error("httpd", "cannot listen", listener);
         return 1;
     }
-    const unsigned long all = DENY_WRITE | DENY_NETWORK | DENY_SPAWN;
+    const unsigned long all = DENY_WRITE | DENY_NETWORK | DENY_SPAWN | DENY_ROOT;
     if (restrict_rights(all, all) != 0) {
         print("httpd: could not give up its rights\n");
         return 1;
     }
+    const long served = open(root, OPEN_DIRECTORY);
+    if (served < 0) {
+        print_error("httpd", root, served);
+        return 1;
+    }
+    close(served);
     print("httpd: serving ");
     print(root);
     print(" on port ");

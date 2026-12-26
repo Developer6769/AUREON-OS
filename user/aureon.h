@@ -62,6 +62,7 @@
 #define DENY_WRITE   1ul /* changing files */
 #define DENY_NETWORK 2ul
 #define DENY_SPAWN   4ul /* starting programs */
+#define DENY_ROOT    8ul /* run by root: files that not every user may use */
 
 /* Errors (negative results). File errors are -100 minus the kernel's
  * enum vfs_error. */
