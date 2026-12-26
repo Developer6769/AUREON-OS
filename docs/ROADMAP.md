@@ -124,7 +124,7 @@ Dependencies are in brackets.
 ### P3: advanced
 
 IPv6, TLS, USB hubs and storage (keyboards and mice are done,
-[USB.md](USB.md)), audio, groups and disk quotas, real-hardware
+[USB.md](USB.md)), audio, groups, real-hardware
 testing on a named set of machines.
 
 ## How the order was chosen

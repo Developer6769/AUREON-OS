@@ -219,7 +219,8 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
 
 ## Known weaknesses
 
-- **The disk has no quota,** so one user can fill it. Kernel memory behind
+- **The disk's quota is a half of it for each user** (root has none), so
+  two users can still fill it between them. Kernel memory behind
   pipes, sockets and open files is limited per program only.
 - **No groups;** the group's permission bits are kept and shown, and allow
   nobody anything. The execute bit of files is not checked: a program that

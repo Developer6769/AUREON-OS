@@ -349,7 +349,6 @@ the MSS limit.
   write on: a user's files can pass their 16 MiB by less than 1 MiB.
 - With more than 256 holes in the kernel's address space, the addresses (not
   the memory) of further ones are lost, out of 64 GiB.
-- The disk has no quota (known, see [SECURITY.md](SECURITY.md)).
 
 ### Fixed afterwards
 
@@ -364,5 +363,20 @@ the MSS limit.
   loss at every write; `fault on-disk`).
 - A program's fault report is one console write, so those of several CPUs no
   longer mix.
+- **High:** opening a file in the desktop put its name in a command line. Any
+  user could make a file in `/tmp` named `x" | command "`, and whoever opened
+  it there, root included, ran the command. The path now goes straight to
+  the editor (`fault quote` and a desktop step of `make test`; the old code
+  ran the command).
+- **Medium:** the desktop cut file names to 63 characters, so Delete or Enter
+  could act on another file, the one with the shorter name. Names are kept
+  whole, and a path that is too long is refused.
+- **Low:** a firmware table with `DerefOf (RefOf (Zero))` made the AML
+  interpreter read address 0, a panic at boot (`test_aml`).
+- A user's home may take at most half of the disk (`fat_tree_clusters()`,
+  `disk_may_grow()`; `memtest disk`). Before, one user could fill it. Someone
+  who has more than that already keeps it, but can add nothing.
 
-Next: a quota for the disk; the files not read in full.
+The AML interpreter, the console and the desktop's file, text and window
+handling are now read as well; most of the kernel shell and the desktop's
+drawing are not.
