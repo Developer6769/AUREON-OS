@@ -518,20 +518,29 @@ __attribute__((noreturn)) void process_end_requested(void)
 
 __attribute__((noreturn)) void process_fault(uint64_t vector, uint64_t rip, uint64_t address)
 {
-    char hex[FORMAT_HEX_U64_BUFFER_SIZE];
-    console_write("[process] ");
-    console_write(sched_current_name());
-    console_write(": ");
-    console_write(fault_name(vector));
-    format_hex_u64(hex, sizeof hex, rip, 16);
-    console_write(" at rip=");
-    console_write(hex);
-    if (vector == 14) {
-        format_hex_u64(hex, sizeof hex, address, 16);
-        console_write(", address ");
-        console_write(hex);
+    char at[FORMAT_HEX_U64_BUFFER_SIZE], touched[FORMAT_HEX_U64_BUFFER_SIZE];
+    format_hex_u64(at, sizeof at, rip, 16);
+    format_hex_u64(touched, sizeof touched, address, 16);
+    const bool page = vector == 14;
+    const char *const parts[] = {"[process] ",
+                                 sched_current_name(),
+                                 ": ",
+                                 fault_name(vector),
+                                 " at rip=",
+                                 at,
+                                 page ? ", address " : "",
+                                 page ? touched : "",
+                                 "; process ended\n"};
+    /* One write: programs on several CPUs may fault at once. */
+    char line[192];
+    size_t used = 0;
+    for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        for (const char *c = parts[i]; *c != '\0' && used + 1 < sizeof line; c++) {
+            line[used++] = *c;
+        }
     }
-    console_write("; process ended\n");
+    line[used] = '\0';
+    console_write(line);
     process_record_exit(sched_current_id(), PROCESS_STATUS_FAULT);
     sched_exit();
 }
