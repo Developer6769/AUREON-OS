@@ -1022,6 +1022,84 @@ static void test_crash_safety(const char *what, int type)
     disk_sectors = DISK_SECTORS;
 }
 
+/* Damaged volumes: a few random bytes of the boot sector, the FATs and the
+ * directories changed, then everything the kernel does with a disk. Any
+ * result will do, but it must come, with no access outside the memory given
+ * (the sanitizers) or past the end of the disk. */
+static bool outside;
+
+static bool strict_read(void *context, uint64_t lba, uint32_t count, void *buffer)
+{
+    outside |= lba >= disk_sectors || count > disk_sectors - lba;
+    return !outside && disk_read(context, lba, count, buffer);
+}
+
+static bool strict_write(void *context, uint64_t lba, uint32_t count, const void *buffer)
+{
+    outside |= lba >= disk_sectors || count > disk_sectors - lba;
+    return !outside && disk_write(context, lba, count, buffer);
+}
+
+static void add_length(void *context, const char *name, bool directory, uint32_t size)
+{
+    (void)directory;
+    (void)size;
+    *(size_t *)context += strlen(name);
+}
+
+static void test_damaged(int type, int rounds)
+{
+    struct fat_device d = device();
+    if (type == 32) {
+        memset(disk, 0, (size_t)DISK_SECTORS * FAT_SECTOR_SIZE);
+        CHECK_EQ(fat_format(&d, "DAMAGED"), FAT_OK);
+    } else {
+        make_small_fat(type);
+    }
+    d = (struct fat_device){NULL, strict_read, strict_write, disk_sectors, disk_flush};
+    struct fat_fs fs;
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    crash_setup(&fs);
+    undo_count = flushed_count = 0;
+    int mounted = 0;
+    static uint8_t buffer[70000];
+    for (int round = 0; round < rounds; round++) {
+        CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+        /* Sectors worth damaging: the boot sector, either FAT's first, the
+         * root and the first clusters. */
+        const uint64_t places[] = {0, fs.reserved_sectors, fs.reserved_sectors + fs.fat_sectors,
+                                   fs.root_start, fs.data_start + (uint64_t)(rand() % 40)};
+        for (int n = 1 + rand() % 4; n > 0; n--) {
+            uint8_t sector[FAT_SECTOR_SIZE];
+            const uint64_t lba = places[(size_t)rand() % (sizeof places / sizeof places[0])];
+            disk_read(NULL, lba, 1, sector);
+            const size_t at = (size_t)rand() % (lba == 0 ? 90 : FAT_SECTOR_SIZE);
+            sector[at] = (uint8_t)(rand() % 3 == 0 ? 0xff : rand());
+            disk_write(NULL, lba, 1, sector);
+        }
+        if (fat_mount(&fs, &d) == FAT_OK) {
+            mounted++;
+            struct fat_check report;
+            uint32_t got;
+            void *memory = malloc(fat_check_memory(&fs));
+            (void)fat_check(&fs, memory, false, &report, NULL, NULL);
+            size_t names = 0;
+            (void)fat_list(&fs, "/", add_length, &names);
+            (void)fat_list(&fs, "d", add_length, &names);
+            (void)fat_read(&fs, "old.bin", 100, buffer, sizeof buffer, &got);
+            for (enum crash_op op = OP_APPEND; op <= OP_GROW_DIRECTORY; op++) {
+                (void)run_op(&fs, op);
+            }
+            (void)fat_check(&fs, memory, true, &report, NULL, NULL);
+            free(memory);
+        }
+        undo_writes();
+    }
+    CHECK_EQ(outside, false);
+    CHECK_EQ(mounted > rounds / 2, true);
+    disk_sectors = DISK_SECTORS;
+}
+
 int main(void)
 {
     disk = calloc(DISK_SECTORS, FAT_SECTOR_SIZE);
@@ -1041,6 +1119,9 @@ int main(void)
         test_crash_safety("FAT32", 32);
         test_crash_safety("FAT16", 16);
         test_crash_safety("FAT12", 12);
+        test_damaged(12, 2000);
+        test_damaged(16, 2000);
+        test_damaged(32, 100); /* slower: each check reads a 1 MiB FAT */
     }
     free(disk);
     UNIT_TEST_MAIN_END("fat");
