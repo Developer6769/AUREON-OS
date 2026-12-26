@@ -87,6 +87,14 @@ Each program runs in ring 3, in its own address space, with one thread:
   32 MiB present per program, its image and stack included, so one program
   cannot take all memory. A program file that needs more does not start
   (`fault images`).
+- **Shared memory** (`share`, `spawn_shared`) goes only from a program to one it
+  starts: a region has no name or number that another could ask for. It is
+  never executable, and is freed when the last program that has it ends. What
+  the kernel reads from a program it reads once, into its own memory, since
+  another program may now change it meanwhile.
+- **Windows** (`user/window.h`): `desk` shares one region with each program it
+  starts, takes only pixels and a counter from it, and checks the counter; it
+  never waits for a program. A window's title is `desk`'s, not the program's.
 - **The last page of the lower half** (`0x7ffffffff000`) is never mapped. A
   system call in its last two bytes would have to return to
   `0x800000000000`; that is not an address, and `iretq` would fault in the

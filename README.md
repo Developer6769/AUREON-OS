@@ -189,7 +189,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
   threads. Waiting (for a program, a pipe, a key) sleeps on wait queues
   until woken, without polling.
 - The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 52 system calls (`spawn` with
+  the programs in `user/` run in user mode, with 55 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
   sockets, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell

@@ -13,8 +13,8 @@ is done unless it says so.
 | Area | There, and tested in QEMU | Missing for a desktop |
 |---|---|---|
 | Kernel | Preemptive SMP scheduler with per-CPU queues, W^X, SMEP/SMAP, ASLR, demand paging, VT-d | `fork` or threads in programs, swapping, NUMA (no use for it yet) |
-| Programs | ELF programs in ring 3, pipes, sockets, `restrict`, accounts, quotas | IPC beyond pipes, shared memory, services, libraries |
-| Desktop | `desk` in ring 3 (terminals, files, calculator); a larger one in ring 0 | Windows for other programs, a toolkit, several resolutions |
+| Programs | ELF programs in ring 3, pipes, sockets, `restrict`, accounts, quotas | IPC beyond pipes and memory shared with a child, services, libraries |
+| Desktop | `desk` in ring 3 (terminals, files, calculator, windows for programs it starts); a larger one in ring 0 | Windows of any size, a toolkit, several resolutions |
 | Files | RAM, FAT, ext2 with writes | A journal, making and checking ext2 here, USB disks |
 | Network | IPv4, TCP, UDP, DNS, DHCP, HTTP | IPv6, TLS, a firewall, Wi-Fi |
 | Hardware | AHCI, NVMe, xHCI keyboards and mice, e1000(e), virtio-net | GPU, audio, sleep, **any test on a real machine** |
@@ -168,6 +168,7 @@ The last line is the largest risk: every claim here is about QEMU with OVMF.
 
 ## Next
 
-0.3x can start beside 0.2x where they do not touch: first shared memory
-between programs, then a window for a second program in `desk`. Everything a
-desktop needs after that depends on those two.
+0.3x has begun beside 0.2x: programs share memory with those they start, and
+`desk` shows windows of programs (`paint`). Next: windows of other sizes, and
+for programs started in a terminal; then the kernel desktop's windows, one
+after another, as programs.

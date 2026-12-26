@@ -295,6 +295,9 @@ overflow ran one page further (`rsp=0xffffe00000020000`) and
   for large machines.
 - **Page tables are never freed.** Unmapping clears the entry but leaves
   an empty table in place (a program's go with its address space).
+- **Shared regions** carry `PTE_SHARED` (bit 9) in each page: destroying or
+  unmapping an address space leaves those pages alone, and the region's
+  reference count frees them (`kernel/process.c`).
 - **`mmap` is anonymous and whole-region only.** No files, no partial
   `munmap`, no protections other than read/write and no-execute, no
   copy-on-write (there is no `fork`).
