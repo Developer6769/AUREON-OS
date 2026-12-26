@@ -31,6 +31,7 @@ PROGRAM udp
 PROGRAM ping
 PROGRAM nc
 PROGRAM desk
+PROGRAM paint
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy

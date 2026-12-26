@@ -48,6 +48,7 @@ DECLARE(udp);
 DECLARE(ping);
 DECLARE(nc);
 DECLARE(desk);
+DECLARE(paint);
 
 #define PROGRAM(name)                                                                              \
     {                                                                                              \
@@ -62,7 +63,7 @@ const struct program programs[] = {
     PROGRAM(mkdir),    PROGRAM(grep),  PROGRAM(wc),       PROGRAM(ps),      PROGRAM(top),
     PROGRAM(memtest),  PROGRAM(fetch), PROGRAM(filetest), PROGRAM(fputest), PROGRAM(waitbench),
     PROGRAM(sandbox),  PROGRAM(chmod), PROGRAM(whoami),   PROGRAM(fuzz),    PROGRAM(httpd),
-    PROGRAM(udp),      PROGRAM(ping),  PROGRAM(nc),       PROGRAM(desk),
+    PROGRAM(udp),      PROGRAM(ping),  PROGRAM(nc),       PROGRAM(desk),    PROGRAM(paint),
 };
 
 const size_t program_count = sizeof programs / sizeof programs[0];

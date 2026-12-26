@@ -350,7 +350,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # kernel saves at every thread switch (user/fputest.c).
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
-                 filetest fputest waitbench chmod whoami fuzz httpd udp ping nc desk
+                 filetest fputest waitbench chmod whoami fuzz httpd udp ping nc desk paint
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -378,7 +378,8 @@ $(USER_DIR)/font.o: drivers/video/font.c drivers/video/font.h Makefile
 	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
 
 $(USER_DIR)/desk.o: USER_CFLAGS += -I.
-$(USER_DIR)/desk.o: drivers/video/font.h lib/expr.h lib/key_codes.h lib/path.h
+$(USER_DIR)/paint.o: user/window.h
+$(USER_DIR)/desk.o: user/window.h drivers/video/font.h lib/expr.h lib/key_codes.h lib/path.h
 $(USER_DIR)/desk.elf: $(USER_DIR)/font.o $(USER_DIR)/lib/expr.o $(USER_DIR)/lib/path.o
 
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld Makefile

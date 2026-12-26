@@ -295,6 +295,15 @@ class DesktopCheck:
     status: str
 
 
+@dataclasses.dataclass(frozen=True)
+class PixelCheck:
+    """Among a session step's keys: the screen's pixel at (x, y) has this
+    color, 0xRRGGBB."""
+    x: int
+    y: int
+    color: int
+
+
 # The desktop's bars (kernel/desktop.c): 34 pixels high, text from x = 12,
 # 8 pixels below the top of the bar.
 DESKTOP_BAR_HEIGHT = 34
@@ -1319,6 +1328,27 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("desk: 2 terminals were open")]),
     (keys_for("ls") + ("ret",), [lit(f"{PROMPT}ls"), r"\s*a\b.*"]),
     (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
+    # Two programs draw in windows of their own, in memory each shares with
+    # desk: keys and the mouse go to the one in front, and closing it leaves
+    # the other. The pointer goes to the corner first: where it was is unknown.
+    (keys_for("paint") + ("ret",), [
+        lit(f"{PROMPT}paint"), r"paint: needs a window: .*"]),
+    (keys_for("memtest shared") + ("ret",), [
+        lit(f"{PROMPT}memtest shared"),
+        *[r"\[process\] memtest: page fault at rip=0x[0-9a-f]{16}, address 0x0{15}8; "
+          r"process ended"] * 8,
+        lit("memtest: shared memory: seen by both, kept for the last, then freed")]),
+    (keys_for("desk /bin/paint") + ("ret",), [lit(f"{PROMPT}desk /bin/paint")]),
+    ((DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(60, 100, 0xf4f4f0), "2", "f",
+      PixelCheck(60, 100, 0xe04040), "ctrl-t",
+      DesktopCheck("paint 2 | Ctrl+N next, Ctrl+W close"), "3", "f",
+      PixelCheck(400, 300, 0x40a040), PixelCheck(60, 100, 0xe04040), "5")
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 3
+     + ("mouse_button 1", "mouse_move 60 0", "mouse_button 0", PixelCheck(330, 300, 0x3070e0),
+        PixelCheck(330, 320, 0x40a040), "ctrl-w",
+        DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(330, 300, 0xe04040), "q",
+        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
+         lit("desk: 2 terminals were open")]),
     # Only the program in front has the screen and the keys, with what it
     # started; the screen is back when it ends, whoever had it.
     (keys_for("desk &") + ("ret",), [
@@ -1682,6 +1712,14 @@ def check_desktop(monitor: Path, captured: list[str], status: str) -> str | None
                                    height - DESKTOP_BAR_HEIGHT + DESKTOP_TEXT_TOP, len(status),
                                    REPO_ROOT / "drivers" / "video" / "font.c")
     return None if shown == status else f"the status bar reads {shown!r}, expected {status!r}"
+
+
+def check_pixel(monitor: Path, check: PixelCheck) -> str | None:
+    dump = monitor.parent / "pixel.ppm"
+    monitor_command(monitor, f"screendump {dump}")
+    red, green, blue = screen_text.read_ppm(dump).color(check.x, check.y)
+    shown = red << 16 | green << 8 | blue
+    return None if shown == check.color else f"{check}: it is {shown:#08x}"
 
 
 FB_SIZE = re.compile(r"\[fb\] ([0-9]+)x([0-9]+), ")
@@ -2535,12 +2573,14 @@ def run(args: argparse.Namespace) -> int:
                     break
                 keys = keys[1:]
             while keys and failure is None:
-                n = next((i for i, key in enumerate(keys) if isinstance(key, DesktopCheck)),
+                n = next((i for i, key in enumerate(keys) if isinstance(key, (DesktopCheck, PixelCheck))),
                          len(keys))
                 type_keys(args.monitor, keys[:n])
                 if n < len(keys):
                     time.sleep(2)  # for the drawing to finish
-                    failure = check_desktop(args.monitor, captured, keys[n].status)
+                    failure = (check_pixel(args.monitor, keys[n])
+                               if isinstance(keys[n], PixelCheck)
+                               else check_desktop(args.monitor, captured, keys[n].status))
                 keys = keys[n + 1:]
             if failure is not None:
                 failure = f"desktop check: {failure}"

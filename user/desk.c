@@ -19,16 +19,19 @@
 #include "lib/expr.h"
 #include "lib/key_codes.h"
 #include "lib/path.h"
+#include "window.h"
 
-#define CELL_W        12 /* as the console's: the font twice its size */
-#define CELL_H        18
-#define COLUMNS       62
-#define ROWS          22
-#define BAR_H         34
-#define TITLE_H       28
-#define EDGE          2
-#define WINDOW_W      (COLUMNS * CELL_W + 2 * EDGE)
-#define WINDOW_H      (ROWS * CELL_H + TITLE_H + EDGE)
+#define CELL_W   12 /* as the console's: the font twice its size */
+#define CELL_H   18
+#define COLUMNS  62
+#define ROWS     22
+#define BAR_H    34
+#define TITLE_H  28
+#define EDGE     2
+#define WINDOW_W (COLUMNS * CELL_W + 2 * EDGE)
+#define WINDOW_H (ROWS * CELL_H + TITLE_H + EDGE)
+_Static_assert(WINDOW_WIDTH == COLUMNS * CELL_W && WINDOW_HEIGHT == ROWS * CELL_H,
+               "a program's picture fills its window");
 #define TERMINALS_MAX 3 /* each takes 2 of the 8 descriptors, and 2 more to start */
 #define WINDOWS_MAX   (TERMINALS_MAX + 3) /* and one of each other kind */
 #define POINTER_W     12
@@ -53,8 +56,12 @@ struct window {
     int x, y;
     long id, to, from; /* a terminal's program, and the ends of its pipes */
     int number;
-    int hold;  /* a program, not a shell: its window stays when it ends, */
-    int ended; /* until a key */
+    int hold;                     /* a program, not a shell: its window stays when it ends, */
+    int ended;                    /* until a key */
+    struct window_memory *memory; /* shared with the program, which writes what it
+                                   * likes to it, at any time; NULL: none */
+    int picture;                  /* it draws there, and has no text */
+    unsigned int inputs;          /* put there so far */
     char name[32];
     int column, row;
     unsigned int color;
@@ -245,6 +252,17 @@ static void draw_window(const struct window *w, int front)
     title_of(w, title, sizeof title);
     draw_text(w->x + 10, w->y + 5, title, COLOR_WHITE);
     fill(w->x + WINDOW_W - 22, w->y + 8, 12, 12, 0xff6b6bu);
+    if (w->picture) {
+        const int left = w->x + EDGE, top = w->y + TITLE_H;
+        const struct rectangle r =
+            common((struct rectangle){left, top, WINDOW_WIDTH, WINDOW_HEIGHT}, clip);
+        for (int y = r.y; y < r.y + r.h; y++) {
+            for (int x = r.x; x < r.x + r.w; x++) {
+                frame[(long)y * width + x] = w->memory->pixels[y - top][x - left];
+            }
+        }
+        return;
+    }
     for (int row = 0; row < ROWS; row++) {
         for (int column = 0; column < COLUMNS; column++) {
             draw_char(w->x + EDGE + column * CELL_W, w->y + TITLE_H + row * CELL_H,
@@ -452,6 +470,9 @@ static struct window *new_window(enum kind kind)
     w->open = 1;
     w->kind = kind;
     w->hold = w->ended = 0;
+    w->memory = NULL;
+    w->picture = 0;
+    w->inputs = 0;
     w->number = 0;
     w->color = COLOR_TEXT;
     w->escape = 0;
@@ -480,21 +501,29 @@ static void open_terminal(const char *path)
         return;
     }
     char *const args[] = {(char *)path, NULL};
-    const struct spawn_io io = {environ, in[0], out[1]};
-    const long id = spawn_io(path, args, &io);
+    /* A window to draw in, for all but the shell. Without memory for it the
+     * program still runs, with its text. */
+    const int is_shell = strcmp(path, "/bin/sh") == 0;
+    const long memory = is_shell ? -1 : share(sizeof(struct window_memory));
+    const struct spawn_share s = {{environ, in[0], out[1]}, (void *)memory};
+    const long id = memory < 0 ? spawn_io(path, args, &s.io) : spawn_shared(path, args, &s);
     close(in[0]); /* the child has these: its end is then the pipes' */
     close(out[1]);
     struct window *w = id < 0 ? NULL : new_window(TERMINAL);
     if (w == NULL) {
         close(in[1]);
         close(out[0]);
+        if (memory >= 0) {
+            munmap((void *)memory, sizeof(struct window_memory));
+        }
         return;
     }
+    w->memory = memory < 0 ? NULL : (struct window_memory *)memory;
     w->id = id;
     w->to = in[1];
     w->from = out[0];
     w->number = ++terminals_made;
-    w->hold = strcmp(path, "/bin/sh") != 0;
+    w->hold = !is_shell;
     const char *name = path;
     for (const char *c = path; *c != '\0'; c++) {
         name = *c == '/' ? c + 1 : name;
@@ -502,12 +531,30 @@ static void open_terminal(const char *path)
     copy_string(w->name, name, sizeof w->name);
 }
 
-static void end_program(const struct window *w)
+static void end_program(struct window *w)
 {
     kill(w->id); /* if it has not ended by itself */
     close(w->to);
     close(w->from);
     wait_program(w->id);
+    if (w->memory != NULL) {
+        munmap(w->memory, sizeof *w->memory);
+        w->memory = NULL;
+        w->picture = 0;
+    }
+}
+
+/* Tell the program in picture `w`; lost if it is far behind with its input. */
+static void send_input(struct window *w, struct window_input input)
+{
+    if (w->inputs - __atomic_load_n(&w->memory->tail, __ATOMIC_ACQUIRE) >= WINDOW_INPUTS) {
+        return;
+    }
+    w->memory->inputs[w->inputs++ % WINDOW_INPUTS] = input;
+    __atomic_store_n(&w->memory->head, w->inputs, __ATOMIC_RELEASE);
+    if (ready(1ul << w->to) > 0) { /* else it has bytes enough to wake it */
+        write_fd(w->to, "*", 1);
+    }
 }
 
 static void close_window(int i)
@@ -900,6 +947,8 @@ static int handle_key(int key)
         files_key(w, key);
     } else if (w != NULL && w->kind == CALCULATOR) {
         calculator_key(w, key);
+    } else if (w != NULL && w->picture) {
+        send_input(w, (struct window_input){.key = key});
     } else if (w != NULL && w->kind == TERMINAL && ready(1ul << w->to) > 0) {
         const char c = (char)key; /* dropped if the program reads nothing */
         write_fd(w->to, &c, 1);
@@ -946,6 +995,37 @@ static int handle_click(int x, int y)
     return 1;
 }
 
+/* The mouse, for the program whose picture is in front and under it. */
+static void send_mouse(const struct event *e)
+{
+    static struct window_input last; /* what it was told */
+    static const struct window *over;
+    struct window *w = front();
+    const int x = w == NULL ? 0 : pointer_x - w->x - EDGE;
+    const int y = w == NULL ? 0 : pointer_y - w->y - TITLE_H;
+    const int inside = w != NULL && w->picture && dragged == NULL && x >= 0 && x < WINDOW_WIDTH &&
+                       y >= 0 && y < WINDOW_HEIGHT;
+    if (!inside) {
+        if (w != NULL && w == over && w->picture) { /* it left: no button is held there */
+            last.buttons = 0;
+            send_input(w, last);
+        }
+        over = NULL;
+        return;
+    }
+    struct window_input now = {.key = -1, .x = x, .y = y, .buttons = (int)e->buttons};
+    if (e->clicks > 0 && (now.buttons & 1) == 0) { /* down and up since the last look */
+        now.buttons |= 1;
+        send_input(w, now);
+        now.buttons &= ~1;
+        send_input(w, now);
+    } else if (w != over || now.x != last.x || now.y != last.y || now.buttons != last.buttons) {
+        send_input(w, now);
+    }
+    last = now;
+    over = w;
+}
+
 /* What the programs wrote. One that ended takes its window along. */
 static void read_programs(void)
 {
@@ -957,7 +1037,7 @@ static void read_programs(void)
         }
         const long got = read(w->from, text, sizeof text);
         if (got <= 0) {
-            if (w->hold) {
+            if (w->hold && !w->picture) {
                 end_program(w);
                 w->ended = 1;
                 window_changed(w);
@@ -967,7 +1047,12 @@ static void read_programs(void)
             }
             continue;
         }
-        put_text(w, text, (size_t)got);
+        if (w->memory != NULL && __atomic_load_n(&w->memory->opened, __ATOMIC_ACQUIRE) != 0) {
+            w->picture = 1;
+        }
+        if (!w->picture) { /* else it only says that it drew */
+            put_text(w, text, (size_t)got);
+        }
         window_changed(w);
     }
 }
@@ -1031,6 +1116,9 @@ int main(int argc, char **argv)
             dragged->x = least(most(pointer_x - grab_x, 60 - WINDOW_W), width - 60);
             dragged->y = least(most(pointer_y - grab_y, 0), height - BAR_H - TITLE_H);
             window_changed(dragged);
+        }
+        if (going) {
+            send_mouse(&e);
         }
         if (e.key >= 0 && going) {
             going = handle_key((int)e.key);
