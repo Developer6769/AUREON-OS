@@ -860,6 +860,43 @@ static void test_write_at(int type)
     disk_sectors = DISK_SECTORS;
 }
 
+/* The clusters of a tree: with everything below the root in it, what
+ * fat_check() counts; on a looped directory, an end. */
+static void test_tree(void)
+{
+    memset(disk, 0, (size_t)DISK_SECTORS * FAT_SECTOR_SIZE);
+    struct fat_device d = device();
+    CHECK_EQ(fat_format(&d, "TREE"), FAT_OK);
+    struct fat_fs fs;
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    static uint32_t queue[FAT_TREE_QUEUE];
+    static uint8_t data[20000];
+    uint32_t clusters;
+    CHECK_EQ(fat_mkdir(&fs, "a"), FAT_OK);
+    CHECK_EQ(fat_tree_clusters(&fs, "a", queue, &clusters), FAT_OK);
+    CHECK_EQ(clusters, 1);
+    CHECK_EQ(fat_mkdir(&fs, "a/b"), FAT_OK);
+    CHECK_EQ(fat_write(&fs, "a/b/deep", data, sizeof data, false), FAT_OK);
+    CHECK_EQ(fat_write(&fs, "a/one", data, 1, false), FAT_OK);
+    CHECK_EQ(fat_write(&fs, "a/none", data, 0, false), FAT_OK);
+    for (int i = 0; i < 60; i++) { /* more than a cluster of entries */
+        char name[24];
+        snprintf(name, sizeof name, "a/b/sub-%d", i);
+        CHECK_EQ(fat_mkdir(&fs, name), FAT_OK);
+    }
+    CHECK_EQ(fat_tree_clusters(&fs, "a", queue, &clusters), FAT_OK);
+    void *memory = malloc(fat_check_memory(&fs));
+    struct fat_check report;
+    CHECK_EQ(fat_check(&fs, memory, false, &report, NULL, NULL), FAT_OK);
+    free(memory);
+    CHECK_EQ(clusters, report.used_clusters - 1); /* all but the root's */
+    CHECK_EQ(fat_tree_clusters(&fs, "a/one", queue, &clusters), FAT_NOT_DIRECTORY);
+    CHECK_EQ(fat_tree_clusters(&fs, "nobody", queue, &clusters), FAT_NOT_FOUND);
+    set_fat(&fs, fs.root_cluster, fs.root_cluster);
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    CHECK_EQ(fat_tree_clusters(&fs, "/", queue, &clusters) != FAT_OK, true);
+}
+
 /* ---- Crash safety --------------------------------------------------------
  *
  * Each operation is run again and again on the same image, with the disk
@@ -1177,6 +1214,8 @@ static void test_damaged(int type, int rounds)
             (void)fat_list(&fs, "/", add_length, &names);
             (void)fat_list(&fs, "d", add_length, &names);
             (void)fat_read(&fs, "old.bin", 100, buffer, sizeof buffer, &got);
+            static uint32_t queue[FAT_TREE_QUEUE];
+            (void)fat_tree_clusters(&fs, "/", queue, &got);
             for (enum crash_op op = OP_APPEND; op <= OP_GROW_DIRECTORY; op++) {
                 (void)run_op(&fs, op);
             }
@@ -1206,6 +1245,7 @@ int main(void)
         test_corrupt_start_cluster();
         test_check_incomplete();
         test_directory_loop();
+        test_tree();
         test_write_at(32);
         test_write_at(16);
         test_write_at(12);

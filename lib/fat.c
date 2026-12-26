@@ -1746,6 +1746,70 @@ enum fat_result fat_free_clusters(struct fat_fs *fs, uint32_t *free_clusters)
     return FAT_OK;
 }
 
+struct tree {
+    struct fat_fs *fs;
+    uint32_t *queue;
+    size_t queued, done;
+    uint32_t clusters;
+    enum fat_result result;
+};
+
+/* Count the chain at `cluster`. */
+static enum fat_result count_chain(struct tree *t, uint32_t cluster)
+{
+    while (cluster != 0) {
+        /* Also ends a chain that loops, and a directory below itself. */
+        if (!valid_cluster(t->fs, cluster) || ++t->clusters > t->fs->cluster_count) {
+            return FAT_CORRUPT;
+        }
+        const enum fat_result r = next_cluster(t->fs, cluster, &cluster);
+        if (r != FAT_OK) {
+            return r;
+        }
+    }
+    return FAT_OK;
+}
+
+static bool count_entry(struct found *found, void *context)
+{
+    struct tree *t = context;
+    t->result = count_chain(t, found->cluster);
+    if (t->result == FAT_OK && (found->attributes & ATTR_DIRECTORY) != 0 && found->cluster != 0) {
+        if (t->queued - t->done == FAT_TREE_QUEUE) {
+            t->result = FAT_FULL;
+        } else {
+            t->queue[t->queued++ % FAT_TREE_QUEUE] = found->cluster;
+        }
+    }
+    return t->result != FAT_OK;
+}
+
+enum fat_result fat_tree_clusters(struct fat_fs *fs, const char *path, uint32_t *queue,
+                                  uint32_t *clusters)
+{
+    *clusters = 0;
+    struct target top;
+    enum fat_result r = walk(fs, path, text_length(path), &top);
+    if (r != FAT_OK) {
+        return r;
+    }
+    if (!top.root && (top.entry.attributes & ATTR_DIRECTORY) == 0) {
+        return FAT_NOT_DIRECTORY;
+    }
+    struct tree t = {fs, queue, 0, 0, 0, FAT_OK};
+    queue[t.queued++] = directory_cluster(fs, &top);
+    if (queue[0] != FAT_FIXED_ROOT) {
+        r = count_chain(&t, queue[0]);
+    }
+    while (r == FAT_OK && t.done < t.queued) {
+        bool stopped;
+        r = scan(fs, queue[t.done++ % FAT_TREE_QUEUE], count_entry, &t, &stopped);
+        r = r == FAT_OK ? t.result : r;
+    }
+    *clusters = t.clusters;
+    return r;
+}
+
 /* ---- Checking ------------------------------------------------------------ */
 
 #define CHECK_QUEUE 1024 /* directories waiting to be read */

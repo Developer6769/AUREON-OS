@@ -36,6 +36,13 @@ static bool disk_is_ext2;
  * file or directory counts as besides its bytes. */
 #define USER_MEMORY_FILES_MAX (16u << 20)
 #define USER_NODE_BYTES       1024u
+/* What one user's home on the disk may take, root's excepted: a half. At most
+ * `disk_used` clusters are in use by `disk_used_uid`: each write adds what it
+ * may take, a removal takes nothing off, and the home is counted afresh when
+ * the limit is reached. 0: nobody's is known. */
+#define USER_DISK_SHARE 2u
+static uint32_t disk_used_uid;
+static uint64_t disk_used;
 static struct mutex tree_mutex = MUTEX_INIT("vfs");
 
 /* ---- Taking turns -------------------------------------------------------- */
@@ -285,6 +292,7 @@ enum vfs_error vfs_mount_disk(void)
     lock();
     disk_mounted = false;
     const enum fat_result r = fat_mount(&disk_fs, &device);
+    disk_used_uid = 0;
     disk_is_ext2 = false;
     if (r == FAT_NOT_FAT) {
         const struct ext2_device ext2 = {device.context, disk_read, device.sectors};
@@ -984,6 +992,47 @@ static bool may_grow(const struct ramfs_node *file, size_t bytes)
     return used <= USER_MEMORY_FILES_MAX && bytes <= USER_MEMORY_FILES_MAX - used;
 }
 
+/* May the running user write to `path` on the FAT disk, a file that then has
+ * `size` bytes, or `added` to what it has? `spare`: clusters besides, for the
+ * directory it is in. The tree is locked. */
+static bool disk_may_grow(const char *path, uint64_t size, uint64_t added, uint32_t spare)
+{
+    const uint32_t uid = sched_current_uid();
+    if (uid == 0) {
+        disk_used_uid = 0; /* root may write in anyone's home */
+        return true;
+    }
+    const uint64_t cluster = fat_cluster_bytes(&disk_fs);
+    struct fat_stat st = {false, 0};
+    const bool exists = fat_stat(&disk_fs, path, &st) == FAT_OK;
+    const uint64_t end = size > st.size + added ? size : st.size + added;
+    const uint64_t grows =
+        (end + cluster - 1) / cluster - (st.size + cluster - 1) / cluster + (exists ? 0 : spare);
+    if (grows == 0) {
+        return true;
+    }
+    const uint64_t most = disk_fs.cluster_count / USER_DISK_SHARE;
+    if (disk_used_uid != uid || disk_used + grows > most) {
+        char home[ACCOUNT_NAME_MAX + 8] = "/home/";
+        users_name(uid, home + 6);
+        uint32_t *queue = kmalloc(FAT_TREE_QUEUE * sizeof *queue);
+        uint32_t used;
+        const bool counted =
+            queue != NULL && fat_tree_clusters(&disk_fs, home, queue, &used) == FAT_OK;
+        kfree(queue);
+        if (!counted) {
+            return false; /* a damaged home, or too many directories */
+        }
+        disk_used_uid = uid;
+        disk_used = used;
+    }
+    if (disk_used + grows > most) {
+        return false;
+    }
+    disk_used += grows;
+    return true;
+}
+
 enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append)
 {
     if (!memory_ready) {
@@ -1012,6 +1061,9 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
         if (size > 0xffffffffu) {
             return unlock(VFS_TOO_BIG);
         }
+        if (!disk_may_grow(disk_path, append ? 0 : size, append ? size : 0, 1)) {
+            return unlock(VFS_FULL);
+        }
         return unlock(from_fat(fat_write(&disk_fs, disk_path, data, (uint32_t)size, append)));
     }
     struct ramfs_node *file;
@@ -1037,6 +1089,9 @@ static enum vfs_error disk_write_at(const char *path, uint32_t offset, const voi
     }
     if (disk_is_ext2) {
         return VFS_READ_ONLY;
+    }
+    if (!disk_may_grow(on_disk(path), (uint64_t)offset + size, 0, 0)) {
+        return VFS_FULL;
     }
     return from_fat(fat_write_at(&disk_fs, on_disk(path), offset, data, size));
 }
@@ -1089,6 +1144,9 @@ enum vfs_error vfs_mkdir(const char *path)
         return unlock(VFS_READ_ONLY);
     }
     if (disk_path != NULL) {
+        if (!disk_may_grow(disk_path, 0, 0, 2)) {
+            return unlock(VFS_FULL);
+        }
         return unlock(from_fat(fat_mkdir(&disk_fs, disk_path)));
     }
     if (!may_grow(NULL, USER_NODE_BYTES)) {

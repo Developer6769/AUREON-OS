@@ -309,6 +309,28 @@ static int holes(void)
     return 0;
 }
 
+/* A user's half of the disk (the test's has 62 MiB): one file of 16 MiB in
+ * the working directory fits and a second does not, until the first goes. */
+static int disk_share(void)
+{
+    static const char *const names[] = {"share-a", "share-b", "share-b"};
+    long wrote[3];
+    for (int i = 0; i < 3; i++) {
+        if (i == 2) {
+            remove(names[0]);
+        }
+        const long fd = open(names[i], OPEN_WRITE);
+        seek(fd, i == 2 ? 1ul << 20 : (16ul << 20) - 1);
+        wrote[i] = write_at(fd, "x", 1);
+        close(fd);
+    }
+    remove(names[1]);
+    print(wrote[0] == 1 && wrote[1] < 0 && wrote[2] == 1
+              ? "memtest: the disk is shared: a second file of 16 MiB was refused\n"
+              : "memtest: the disk is NOT shared\n");
+    return 0;
+}
+
 /* UDP ports: programs hold at most 8, each once, never the DHCP client's,
  * and closing gives a port back. */
 static int udp_ports(void)
@@ -370,6 +392,9 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "exhaust") == 0) {
         return exhaust();
+    }
+    if (argc == 2 && strcmp(argv[1], "disk") == 0) {
+        return disk_share();
     }
     if (argc == 2 && strcmp(argv[1], "holes") == 0) {
         return holes();

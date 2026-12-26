@@ -2053,6 +2053,9 @@ USERS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         r"\[process\] memtest: page fault .*",
         lit("memtest: 15 of 26 files with a gap of 1 MiB written"),
         r"memtest: 2 of 3 programs held 30 MiB, 15 of 24 started, 1[45] of 26 files .*"]),
+    (type_line("memtest disk"), [
+        lit(f"{ALICE}memtest disk"),
+        lit("memtest: the disk is shared: a second file of 16 MiB was refused")]),
     (type_line("memtest"), [lit(f"{ALICE}memtest"), r"memtest: 20 rounds of 8 MiB .*"]),
     # A kernel job, and a program whose parent is gone.
     (type_line("primes 999999999 &"), [r"\[[0-9]+\] primes started in the background"]),

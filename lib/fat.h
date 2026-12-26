@@ -134,6 +134,14 @@ enum fat_result fat_remove(struct fat_fs *fs, const char *path);
 enum fat_result fat_free_clusters(struct fat_fs *fs, uint32_t *free_clusters);
 uint32_t fat_cluster_bytes(const struct fat_fs *fs);
 
+/* The clusters that directory `path` and all below it take, directories
+ * included. `queue` is room for FAT_TREE_QUEUE cluster numbers; FAT_FULL if
+ * more directories than that wait to be read, FAT_CORRUPT if the chains add
+ * up to more than the disk. */
+#define FAT_TREE_QUEUE 1024
+enum fat_result fat_tree_clusters(struct fat_fs *fs, const char *path, uint32_t *queue,
+                                  uint32_t *clusters);
+
 /* A short description of a result, such as "no such file or directory". */
 const char *fat_result_name(enum fat_result result);
 
