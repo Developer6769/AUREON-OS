@@ -118,6 +118,12 @@ enum fat_result fat_read(struct fat_fs *fs, const char *path, uint32_t offset, v
 enum fat_result fat_write(struct fat_fs *fs, const char *path, const void *data, uint32_t size,
                           bool append);
 
+/* Write `size` bytes at `offset` of file `path`, which must exist, in place:
+ * cut short, its old bytes there may be partly the new ones. A gap past its
+ * end is filled with zeros. */
+enum fat_result fat_write_at(struct fat_fs *fs, const char *path, uint32_t offset, const void *data,
+                             uint32_t size);
+
 /* Make a directory; its parent must exist. */
 enum fat_result fat_mkdir(struct fat_fs *fs, const char *path);
 

@@ -794,6 +794,72 @@ static void test_corrupt_start_cluster(void)
     free(before);
 }
 
+/* Random writes at offsets against a copy in memory, gaps included, beside a
+ * second file whose clusters lie between; then on a full disk, where what the
+ * file held must stay. */
+static void test_write_at(int type)
+{
+    if (type == 32) {
+        memset(disk, 0, (size_t)DISK_SECTORS * FAT_SECTOR_SIZE);
+        struct fat_device d = device();
+        CHECK_EQ(fat_format(&d, "WRITEAT"), FAT_OK);
+    } else {
+        make_small_fat(type);
+    }
+    struct fat_device d = device();
+    struct fat_fs fs;
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    enum { MODEL = 60000 };
+    static uint8_t model[MODEL], data[9000];
+    memset(model, 0, sizeof model);
+    uint32_t size = 0;
+    CHECK_EQ(fat_write_at(&fs, "f", 0, "x", 1), FAT_NOT_FOUND);
+    CHECK_EQ(fat_write(&fs, "f", "", 0, false), FAT_OK);
+    for (int round = 0; round < 300; round++) {
+        /* Mostly near the end so far, at times on a sector's or a cluster's
+         * bounds. */
+        uint32_t offset = (uint32_t)rand() % (size + 3000);
+        uint32_t n = (uint32_t)rand() % (round % 4 == 0 ? sizeof data : 700);
+        if (round % 5 == 0) {
+            offset &= ~511u;
+            n &= ~511u;
+        }
+        offset = offset < MODEL ? offset : MODEL;
+        n = n < MODEL - offset ? n : MODEL - offset;
+        fill_pattern(data, n, (unsigned int)round);
+        CHECK_EQ(fat_write_at(&fs, "f", offset, data, n), FAT_OK);
+        memcpy(model + offset, data, n);
+        size = offset + n > size ? offset + n : size;
+        if (round % 10 == 0) {
+            CHECK_EQ(fat_write(&fs, "between", data, n < 600 ? n : 600, true), FAT_OK);
+            CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+            CHECK_EQ(file_is(&fs, "f", model, size), true);
+        }
+    }
+    CHECK_EQ(file_is(&fs, "f", model, size), true);
+    struct fat_check report;
+    void *memory = malloc(fat_check_memory(&fs));
+    CHECK_EQ(fat_check(&fs, memory, false, &report, NULL, NULL), FAT_OK);
+    CHECK_EQ(report.lost_clusters + report.cross_links + report.bad_chains, 0);
+    CHECK_EQ(report.size_mismatches, 0);
+    free(memory);
+    /* One byte in place costs a few sectors, not the whole file. */
+    writes_done = 0;
+    CHECK_EQ(fat_write_at(&fs, "f", 100, "y", 1), FAT_OK);
+    model[100] = 'y';
+    CHECK_EQ(writes_done < 10, true);
+    if (type == 12) {
+        CHECK_EQ(fat_write_at(&fs, "f", 2000, model, 1), FAT_OK);
+        model[2000] = model[0];
+        CHECK_EQ(fat_write_at(&fs, "f", 2880 * 512 + 10, "z", 1), FAT_FULL);
+        static uint8_t now[MODEL];
+        uint32_t got;
+        CHECK_EQ(fat_read(&fs, "f", 0, now, size, &got), FAT_OK);
+        CHECK_EQ(got == size && memcmp(now, model, size) == 0, true);
+    }
+    disk_sectors = DISK_SECTORS;
+}
+
 /* ---- Crash safety --------------------------------------------------------
  *
  * Each operation is run again and again on the same image, with the disk
@@ -806,10 +872,12 @@ static void test_corrupt_start_cluster(void)
  */
 
 static uint8_t old_data[1300], new_data[1700], appended[900];
+#define WRITE_AT 600u
 static int filler_files; /* d/f0.txt ... made by crash_setup() */
 
 enum crash_op {
     OP_APPEND,
+    OP_WRITE_AT, /* over the end of old.bin, and past it */
     OP_REWRITE,
     OP_REWRITE_BELOW, /* a file whose data lies below its directory */
     OP_CREATE,
@@ -818,7 +886,7 @@ enum crash_op {
     OP_GROW_DIRECTORY
 };
 static const char *const crash_op_names[] = {
-    "append", "rewrite",         "rewrite below its directory", "create", "mkdir",
+    "append", "write at an offset", "rewrite", "rewrite below its directory", "create", "mkdir",
     "remove", "grow a directory"};
 
 static enum fat_result run_op(struct fat_fs *fs, enum crash_op op)
@@ -826,6 +894,8 @@ static enum fat_result run_op(struct fat_fs *fs, enum crash_op op)
     switch (op) {
     case OP_APPEND:
         return fat_write(fs, "old.bin", appended, sizeof appended, true);
+    case OP_WRITE_AT:
+        return fat_write_at(fs, "old.bin", WRITE_AT, appended, sizeof appended);
     case OP_REWRITE:
         return fat_write(fs, "old.bin", new_data, sizeof new_data, false);
     case OP_REWRITE_BELOW:
@@ -854,6 +924,24 @@ static bool holds(struct fat_fs *fs, const char *path, const void *data, uint32_
     return r == FAT_OK && file_is(fs, path, data, size);
 }
 
+/* old.bin after a write at an offset, cut short or not: each byte it had is
+ * the old or the new one, and each past them the new one. */
+static bool written_at(struct fat_fs *fs)
+{
+    static uint8_t now[WRITE_AT + sizeof appended];
+    uint32_t got;
+    if (fat_read(fs, "old.bin", 0, now, sizeof now, &got) != FAT_OK || got < sizeof old_data) {
+        return false;
+    }
+    for (uint32_t i = 0; i < got; i++) {
+        const bool is_new = i >= WRITE_AT && now[i] == appended[i - WRITE_AT];
+        if (!is_new && (i >= sizeof old_data || now[i] != old_data[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* What a fresh mount must find after `op`, cut short or not. */
 static bool sound_after(struct fat_fs *fs, enum crash_op op)
 {
@@ -876,6 +964,8 @@ static bool sound_after(struct fat_fs *fs, enum crash_op op)
     case OP_APPEND:
         return holds(fs, "old.bin", old_data, sizeof old_data) ||
                holds(fs, "old.bin", both, sizeof both);
+    case OP_WRITE_AT:
+        return written_at(fs);
     case OP_REWRITE:
         return holds(fs, "old.bin", old_data, sizeof old_data) || holds(fs, "old.bin", "", 0) ||
                holds(fs, "old.bin", new_data, sizeof new_data);
@@ -1116,6 +1206,9 @@ int main(void)
         test_corrupt_start_cluster();
         test_check_incomplete();
         test_directory_loop();
+        test_write_at(32);
+        test_write_at(16);
+        test_write_at(12);
         test_crash_safety("FAT32", 32);
         test_crash_safety("FAT16", 16);
         test_crash_safety("FAT12", 12);

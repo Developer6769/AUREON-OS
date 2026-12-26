@@ -1431,6 +1431,29 @@ enum fat_result fat_read(struct fat_fs *fs, const char *path, uint32_t offset, v
 }
 
 /* Add `size` bytes at the end of the file in `entry`, allocating clusters. */
+/* The cluster `index` places down the chain of `entry`, a file that has
+ * that many. The entry comes from the disk: a start that is no cluster would
+ * send data outside the volume's clusters. */
+static enum fat_result cluster_at(struct fat_fs *fs, const struct found *entry, uint32_t index,
+                                  uint32_t *cluster)
+{
+    *cluster = entry->cluster;
+    if (!valid_cluster(fs, *cluster)) {
+        return FAT_CORRUPT;
+    }
+    for (; index > 0; index--) {
+        const enum fat_result r = next_cluster(fs, *cluster, cluster);
+        if (r != FAT_OK) {
+            return r;
+        }
+        if (*cluster == 0) {
+            return FAT_CORRUPT; /* the chain is shorter than the file */
+        }
+    }
+    return FAT_OK;
+}
+
+/* Add `size` bytes at the end of a file; `data` NULL: zeros. */
 static enum fat_result append_data(struct fat_fs *fs, struct found *entry, const uint8_t *data,
                                    uint32_t size)
 {
@@ -1439,23 +1462,17 @@ static enum fat_result append_data(struct fat_fs *fs, struct found *entry, const
     }
     const uint32_t cluster_bytes = fat_cluster_bytes(fs);
     uint32_t cluster = entry->cluster;
-    /* The entry comes from the disk: a start that is no cluster would
-     * send the data outside the volume's clusters. */
     if (cluster != 0 && !valid_cluster(fs, cluster)) {
         return FAT_CORRUPT;
     }
     /* The cluster that holds the file's last byte. Not simply the last of
      * the chain: an append that was cut short leaves clusters after it. */
     enum fat_result r = FAT_OK;
-    for (uint32_t skip = entry->size == 0 ? 0 : (entry->size - 1) / cluster_bytes; skip > 0;
-         skip--) {
-        r = cluster == 0 ? FAT_CORRUPT : next_cluster(fs, cluster, &cluster);
+    if (entry->size > 0) {
+        r = cluster_at(fs, entry, (entry->size - 1) / cluster_bytes, &cluster);
         if (r != FAT_OK) {
             return r;
         }
-    }
-    if (cluster == 0 && entry->size != 0) {
-        return FAT_CORRUPT; /* the chain is shorter than the file */
     }
     uint32_t written = 0;
     while (written < size) {
@@ -1488,7 +1505,11 @@ static enum fat_result append_data(struct fat_fs *fs, struct found *entry, const
         if (r != FAT_OK) {
             break;
         }
-        copy(fs->cache + in_sector, data + written, n);
+        if (data != NULL) {
+            copy(fs->cache + in_sector, data + written, n);
+        } else {
+            fill(fs->cache + in_sector, 0, n);
+        }
         r = store(fs);
         if (r != FAT_OK) {
             break;
@@ -1555,6 +1576,57 @@ static enum fat_result write_file(struct fat_fs *fs, const char *path, const voi
         return r;
     }
     return size == 0 ? FAT_OK : append_data(fs, &entry, data, size);
+}
+
+/* See fat_write_at(). What lies past the end goes first: on a full disk,
+ * nothing the file held has changed. */
+static enum fat_result write_file_at(struct fat_fs *fs, const char *path, uint32_t offset,
+                                     const uint8_t *data, uint32_t size)
+{
+    struct target t;
+    enum fat_result r = find_file(fs, path, &t);
+    if (r != FAT_OK) {
+        return r;
+    }
+    if (size > 0xffffffffu - offset) {
+        return FAT_FULL;
+    }
+    const uint32_t old_size = t.entry.size;
+    uint32_t inside = offset < old_size ? old_size - offset : 0; /* bytes over old ones */
+    inside = inside < size ? inside : size;
+    if (offset > old_size) {
+        r = append_data(fs, &t.entry, NULL, offset - old_size);
+    }
+    if (r == FAT_OK && inside < size) {
+        r = append_data(fs, &t.entry, data + inside, size - inside);
+    }
+    if (r != FAT_OK || inside == 0) {
+        return r;
+    }
+    const uint32_t cluster_bytes = fat_cluster_bytes(fs);
+    uint32_t cluster;
+    r = cluster_at(fs, &t.entry, offset / cluster_bytes, &cluster);
+    for (uint32_t done = 0; r == FAT_OK && done < inside;) {
+        const uint32_t in_cluster = (offset + done) % cluster_bytes;
+        const uint32_t in_sector = in_cluster % FAT_SECTOR_SIZE;
+        uint32_t n = FAT_SECTOR_SIZE - in_sector;
+        n = n < inside - done ? n : inside - done;
+        r = get_sector(fs, cluster_lba(fs, cluster) + in_cluster / FAT_SECTOR_SIZE,
+                       n == FAT_SECTOR_SIZE);
+        if (r != FAT_OK) {
+            break;
+        }
+        copy(fs->cache + in_sector, data + done, n);
+        r = store(fs);
+        done += n;
+        if (r == FAT_OK && done < inside && (offset + done) % cluster_bytes == 0) {
+            r = next_cluster(fs, cluster, &cluster);
+            if (r == FAT_OK && cluster == 0) {
+                r = FAT_CORRUPT;
+            }
+        }
+    }
+    return r;
 }
 
 static enum fat_result make_directory(struct fat_fs *fs, const char *path)
@@ -1912,6 +1984,13 @@ enum fat_result fat_write(struct fat_fs *fs, const char *path, const void *data,
 {
     const enum fat_result r = begin_change(fs);
     return end_change(fs, r != FAT_OK ? r : write_file(fs, path, data, size, append));
+}
+
+enum fat_result fat_write_at(struct fat_fs *fs, const char *path, uint32_t offset, const void *data,
+                             uint32_t size)
+{
+    const enum fat_result r = begin_change(fs);
+    return end_change(fs, r != FAT_OK ? r : write_file_at(fs, path, offset, data, size));
 }
 
 enum fat_result fat_mkdir(struct fat_fs *fs, const char *path)

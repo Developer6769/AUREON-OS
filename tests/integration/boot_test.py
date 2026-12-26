@@ -994,6 +994,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("formatting the disk as FAT32..."),
         r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free']),
     # Formatting wrote through the controller's interrupts.
+    (keys_for("fault on-disk") + ("ret",), [
+        lit(f"{PROMPT}fault on-disk"), lit("fault: about to break the rules (on-disk)"),
+        lit("write_at on the disk: the same")]),
     (keys_for("disk") + ("ret",), [
         lit(f"{PROMPT}disk"),
         lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB'),

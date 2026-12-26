@@ -4,8 +4,9 @@
  * writes over its own code. With "pointers" it hands the kernel bad
  * pointers instead, each of which the system call must refuse; with
  * "files", breaks each rule of open files once; with "images", starts
- * program files made to do harm; with "loop", never enters the kernel
- * again; with "many", runs 40 programs at once.
+ * program files made to do harm; with "on-disk", writes at offsets of
+ * a file on the disk; with "loop", never enters the kernel again; with
+ * "many", runs 40 programs at once.
  */
 #include "aureon.h"
 
@@ -55,6 +56,23 @@ static int expect_error(const char *what, long result, long expected)
     print(what);
     print(result == expected ? ": refused\n" : ": WRONG\n");
     return result == expected ? 0 : 1;
+}
+
+/* write_at in a new file: "abcdef", then "XY" at 2 and "Z" at 8 (past a
+ * 2-byte hole). Prints `right` if it holds that. */
+static int write_at_rules(const char *path, const char *right)
+{
+    const long w = open(path, OPEN_WRITE);
+    write_fd(w, "abcdef", 6);
+    const long placed =
+        seek(w, 2) == 2 && write_at(w, "XY", 2) == 2 && seek(w, 8) == 8 && write_at(w, "Z", 1) == 1;
+    close(w);
+    char at[16] = {0};
+    const long size = read_file(path, at, sizeof at);
+    const int written = placed && size == 9 && at[0] == 'a' && at[2] == 'X' && at[3] == 'Y' &&
+                        at[5] == 'f' && at[6] == 0 && at[7] == 0 && at[8] == 'Z';
+    print(written ? right : "write_at: WRONG\n");
+    return written ? 0 : 1;
 }
 
 /* The rules of open files, each broken once. */
@@ -132,19 +150,7 @@ static int bad_files(void)
     close(again);
     wrong +=
         expect_error("open a file as a directory", open("/bin/hello", OPEN_DIRECTORY), ERR_NOT_DIR);
-    /* write_at: "abcdef", then "XY" at 2 and "Z" at 8 (past a 2-byte hole). */
-    const long w = open("/tmp/at", OPEN_WRITE);
-    write_fd(w, "abcdef", 6);
-    const long placed =
-        seek(w, 2) == 2 && write_at(w, "XY", 2) == 2 && seek(w, 8) == 8 && write_at(w, "Z", 1) == 1;
-    close(w);
-    char at[16] = {0};
-    const long size = read_file("/tmp/at", at, sizeof at);
-    const int written = placed && size == 9 && at[0] == 'a' && at[2] == 'X' && at[3] == 'Y' &&
-                        at[5] == 'f' && at[6] == 0 && at[7] == 0 && at[8] == 'Z';
-    print(written ? "write_at: over the middle, and past the end with zeros\n"
-                  : "write_at: WRONG\n");
-    wrong += written ? 0 : 1;
+    wrong += write_at_rules("/tmp/at", "write_at: over the middle, and past the end with zeros\n");
     const long r = open("/tmp/at", OPEN_READ);
     wrong += expect_error("write_at a file opened to read", write_at(r, "q", 1), ERR_BAD_FD);
     close(r);
@@ -267,6 +273,11 @@ int main(int argc, char **argv)
     }
     if (what[0] == 'i') {
         return bad_images();
+    }
+    if (what[0] == 'o') {
+        const int bad = write_at_rules("/disk/at", "write_at on the disk: the same\n");
+        remove("/disk/at");
+        return bad;
     }
     if (what[0] == 'l') {
         for (;;) {
