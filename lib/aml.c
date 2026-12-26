@@ -1754,7 +1754,7 @@ static bool eval_term(struct ctx *c, struct aml_value *out)
     }
     case 0x71: { /* RefOf */
         struct target t;
-        if (!parse_target(c, &t, NULL)) {
+        if (!parse_target(c, &t, NULL) || t.kind == T_NONE) {
             return false;
         }
         target_reference(&t, out);

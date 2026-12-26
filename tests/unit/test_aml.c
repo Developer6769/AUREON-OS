@@ -291,6 +291,20 @@ static bool count_batteries(struct aml_node *device, void *context)
     return true;
 }
 
+/* Name (X, DerefOf (RefOf (Zero))): a reference to no object is refused, not
+ * followed to address 0. */
+static bool null_reference_refused(void)
+{
+    static const uint8_t body[] = {0x08, 'X', '_', '_', '_', 0x83, 0x71, 0x00};
+    size_t length;
+    uint8_t *table = make_table(body, sizeof body, &length);
+    aml_init(&fuzz_host);
+    const bool loaded = aml_load_table(table, length);
+    free(table);
+    tracked_free_all();
+    return !loaded;
+}
+
 int main(void)
 {
     aml_init(&host);
@@ -347,6 +361,7 @@ int main(void)
     CHECK_EQ(run_nested(40), true);
     CHECK_EQ(run_nested(62), true);
     CHECK_EQ(run_endless(), true);
+    CHECK_EQ(null_reference_refused(), true);
     for (unsigned int i = 0; i < 3000; i++) {
         fuzz_once(dsdt, sizeof dsdt);
         fuzz_once(battery_ssdt, sizeof battery_ssdt);
