@@ -111,8 +111,12 @@ uint64_t vmm_map_mmio(uint64_t physical_address, unsigned int pages);
 /*
  * User address spaces. Each has its own PML4: the lower half (below
  * VMM_USER_END) holds its user pages, the upper half is the kernel's, shared.
+ *
+ * The lower half's last page is never mapped: after a system call in its last
+ * two bytes the kernel would return to 0x800000000000, which is not canonical,
+ * and iretq then faults in the kernel, not in the program.
  */
-#define VMM_USER_END 0x0000800000000000ull
+#define VMM_USER_END 0x00007ffffffff000ull
 
 /* A new address space with an empty user half: its PML4's physical
  * address, or 0 if there is no memory. */

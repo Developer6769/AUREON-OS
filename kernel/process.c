@@ -168,7 +168,8 @@ static struct process {
     struct process_file *files[PROCESS_FILES]; /* NULL: not open */
     struct process_file *std_in, *std_out;     /* NULL: the console */
     uint64_t region_pages[PROCESS_REGIONS];    /* a region's length; 0: free */
-    uint64_t resident;                         /* pages present in them */
+    uint64_t resident;                         /* pages present: regions, image and stack */
+    uint64_t loading;                          /* those of a child it is starting */
     uint64_t mmap_base;                        /* region 0's address (ASLR) */
 } processes[PROCESS_MAX];
 static uint64_t exits_so_far;
@@ -353,6 +354,45 @@ static uint64_t random_page_offset(unsigned int bits)
     return (random_u64() & ((1ull << bits) - 1)) * PAGING_PAGE_SIZE;
 }
 
+/* Room for `pages` more in programs of user `uid`? Under process_lock. */
+static bool user_has_room(uint32_t uid, uint64_t pages)
+{
+    uint64_t used = 0;
+    for (size_t i = 0; uid != 0 && i < PROCESS_MAX; i++) {
+        const struct process *p = &processes[i];
+        if (p->id != 0 && !p->exited && p->uid == uid) {
+            used += p->resident + p->loading;
+        }
+    }
+    return used + pages <= PROCESS_USER_RESIDENT_MAX;
+}
+
+/* The pages a program starts with: its segments' and its stack. */
+static uint64_t image_pages(const struct elf_image *image)
+{
+    uint64_t pages = PROCESS_STACK_PAGES;
+    for (size_t i = 0; i < image->segment_count; i++) {
+        const struct elf_segment *s = &image->segments[i];
+        pages += (s->address % PAGING_PAGE_SIZE + s->memory_size + PAGING_PAGE_SIZE - 1) /
+                 PAGING_PAGE_SIZE;
+    }
+    return pages;
+}
+
+/* Set aside `pages` of the running user's share for a program about to be
+ * loaded, until the spawner's `loading` is 0 again. */
+static bool reserve_image(uint64_t pages)
+{
+    const bool enabled = spin_lock_irqsave(&process_lock);
+    struct process *spawner = find(sched_current_id()); /* NULL: the kernel's shell */
+    const bool ok = pages <= PROCESS_RESIDENT_MAX && user_has_room(sched_current_uid(), pages);
+    if (ok && spawner != NULL) {
+        spawner->loading = pages;
+    }
+    spin_unlock_irqrestore(&process_lock, enabled);
+    return ok;
+}
+
 uint32_t process_spawn(const char *name, const void *data, size_t size, size_t argc,
                        char *const argv[], size_t envc, char *const envp[], struct process_file *in,
                        struct process_file *out, const char **error)
@@ -368,9 +408,18 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
         *error = elf_result_name(result);
         return 0;
     }
+    const uint64_t pages = image_pages(&image);
+    if (!reserve_image(pages)) {
+        *error = "the program needs more memory than it may have";
+        return 0;
+    }
+    struct process *spawner = find(sched_current_id());
     *error = "out of memory";
     const uint64_t space = vmm_space_create();
     if (space == 0) {
+        if (spawner != NULL) {
+            spawner->loading = 0;
+        }
         return 0;
     }
     struct start *start = kmalloc(sizeof *start);
@@ -420,7 +469,8 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 for (size_t r = 0; r < PROCESS_REGIONS; r++) {
                     p->region_pages[r] = 0;
                 }
-                p->resident = 0;
+                p->resident = pages;
+                p->loading = 0;
                 p->mmap_base = PROCESS_MMAP_BASE + random_page_offset(24);
                 p->id = id;
                 p->uid = sched_current_uid();
@@ -429,7 +479,12 @@ uint32_t process_spawn(const char *name, const void *data, size_t size, size_t a
                 p->denied = p->children_denied = denied;
             }
         }
+        if (spawner != NULL) {
+            spawner->loading = 0; /* counted as the child's from here on */
+        }
         spin_unlock_irqrestore(&process_lock, enabled);
+    } else if (spawner != NULL) {
+        spawner->loading = 0;
     }
     if (id == 0) {
         kfree(start);
@@ -533,14 +588,7 @@ bool process_munmap(uint64_t address, uint64_t length)
 static bool count_page(struct process *p)
 {
     const bool enabled = spin_lock_irqsave(&process_lock);
-    uint64_t theirs = 0;
-    for (size_t i = 0; p->uid != 0 && i < PROCESS_MAX; i++) {
-        const struct process *other = &processes[i];
-        if (other->id != 0 && !other->exited && other->uid == p->uid) {
-            theirs += other->resident;
-        }
-    }
-    const bool ok = p->resident < PROCESS_RESIDENT_MAX && theirs < PROCESS_USER_RESIDENT_MAX;
+    const bool ok = p->resident < PROCESS_RESIDENT_MAX && user_has_room(p->uid, 1);
     if (ok) {
         p->resident++;
     }

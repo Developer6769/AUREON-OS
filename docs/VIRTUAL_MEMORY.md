@@ -245,8 +245,8 @@ regions is a not-present page fault from ring 3; the fault handler asks
 `process_demand_page()`, which maps a zeroed page and returns to the
 instruction. A system call about to touch such a page (`user_range()` in
 `kernel/usercopy.c`) maps it the same way first, so the kernel itself never
-faults on program memory. A program has at most 32 MiB of these pages
-present (`PROCESS_RESIDENT_MAX`); past that, or with no free page left,
+faults on program memory. A program has at most 32 MiB of pages present
+(`PROCESS_RESIDENT_MAX`), those of its image and stack included; past that, or with no free page left,
 the fault is not satisfied and the program ends with status 139, never the
 kernel.
 

@@ -78,12 +78,18 @@ Each program runs in ring 3, in its own address space, with one thread:
   relocates the pointers in their data. An executable linked at a fixed
   address (`ET_EXEC`) still runs, where it asks to.
 - **A user's share** (root excepted): 16 threads (programs and shell jobs),
-  64 MiB in the `mmap` regions of all their programs, 16 MiB of files and
+  64 MiB in all their programs (image, stack and `mmap` regions), 16 MiB of files and
   directories kept in memory (`/tmp`, `/home`). Past it a program does not
   start, a page fault ends the program, or a write says "no space left"
   (`memtest share`, `make test-users`).
 - **Memory from `mmap`:** zeroed, writable and non-executable; at most
-  32 MiB present per program, so one program cannot take all memory.
+  32 MiB present per program, its image and stack included, so one program
+  cannot take all memory. A program file that needs more does not start
+  (`fault images`).
+- **The last page of the lower half** (`0x7ffffffff000`) is never mapped. A
+  system call in its last two bytes would have to return to
+  `0x800000000000`; that is not an address, and `iretq` would fault in the
+  kernel instead of in the program.
 - **Giving up rights** (`SYS_RESTRICT`): a program can drop, for itself or
   for the programs it starts, the right to change files, to use the network
   or to start programs. Nothing gives a right back, and children inherit

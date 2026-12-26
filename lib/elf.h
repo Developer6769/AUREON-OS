@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define ELF_LOWEST_ADDRESS 0x1000ull
-#define ELF_USER_END       0x0000800000000000ull /* end of the lower half */
+#define ELF_USER_END       0x00007ffffffff000ull /* as VMM_USER_END, and for its reason */
 #define ELF_MAX_SEGMENTS   16
 #define ELF_MOVABLE_END    0x100000000ull /* where a movable image ends at most */
 

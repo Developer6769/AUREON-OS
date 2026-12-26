@@ -887,6 +887,15 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("fault: every bad pointer was refused"),
     ]),
     (keys_for("echo status $?") + ("ret",), [lit(f"{PROMPT}echo status $?"), lit("status 0")]),
+    # So are program files made to crash the kernel or to take its memory.
+    (keys_for("fault images") + ("ret",), [
+        lit(f"{PROMPT}fault images"),
+        lit("fault: about to break the rules (images)"),
+        lit("a made program: ran"),
+        lit("a program at the end of the address space: refused"),
+        lit("a program of 40 MiB: refused"),
+        lit("fault: every bad program was refused"),
+    ]),
     # A program keeps the directory it started in: the shell's cd after
     # it starts does not move its relative paths.
     (keys_for("echo here > /tmp/mark") + ("ret",), [lit(f"{PROMPT}echo here > /tmp/mark")]),

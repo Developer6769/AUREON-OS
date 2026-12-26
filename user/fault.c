@@ -3,8 +3,8 @@
  * to address 0, or with "kernel", reads kernel memory, or with "code",
  * writes over its own code. With "pointers" it hands the kernel bad
  * pointers instead, each of which the system call must refuse; with
- * "files", breaks each rule of open files once; with "many", runs 40
- * programs at once.
+ * "files", breaks each rule of open files once; with "images", starts
+ * program files made to do harm; with "many", runs 40 programs at once.
  */
 #include "aureon.h"
 
@@ -150,6 +150,65 @@ static int bad_files(void)
     print(wrong == 0 ? "fault: every file rule held\n" : "fault: a file rule was broken\n");
     return wrong == 0 ? 0 : 1;
 }
+
+/* Write /tmp/image: a program of one segment of `memory` bytes that ends at
+ * `end`, whose last 12 bytes make system call `number`. Start it, and give
+ * what that returned, or the exit status if it ran. */
+static long run_image(unsigned long end, unsigned long memory, unsigned char number)
+{
+    static struct {
+        unsigned char ident[16];
+        unsigned short type, machine;
+        unsigned int version;
+        unsigned long entry, program_headers, section_headers;
+        unsigned int flags;
+        unsigned short size, header_size, header_count, unused[3];
+        unsigned int segment_type, segment_flags;
+        unsigned long offset, address, physical, file_size, memory_size, align;
+        unsigned char code[12];
+    } image = {
+        .ident = {0x7f, 'E', 'L', 'F', 2, 1, 1},
+        .type = 2, /* loaded where it says */
+        .machine = 62,
+        .version = 1,
+        .program_headers = 64,
+        .size = 64,
+        .header_size = 56,
+        .header_count = 1,
+        .segment_type = 1,
+        .segment_flags = 5, /* read, execute */
+        .offset = 120,
+        .file_size = 12,
+        .code = {0xb8, 0, 0, 0, 0, 0xbf, 9, 0, 0, 0, 0xcd, 0x80}, /* mov eax; mov edi, 9; int */
+    };
+    char *const argv[] = {"image", NULL};
+    image.entry = image.address = end - memory;
+    image.memory_size = memory;
+    image.code[1] = number;
+    const long written = write_file("/tmp/image", &image, sizeof image);
+    const long id = written < 0 ? written : spawn_program("/tmp/image", argv);
+    remove("/tmp/image");
+    return id > 0 ? wait_program(id) : id;
+}
+
+/* Program files made to harm the kernel, or to take all its memory. */
+static int bad_images(void)
+{
+    int wrong = 0;
+    const long ran = run_image(0x400000 + 12, 12, SYS_EXIT);
+    print(ran == 9 ? "a made program: ran\n" : "a made program: WRONG\n");
+    wrong += ran == 9 ? 0 : 1;
+    /* Its system call would return to 0x800000000000, which is no address:
+     * the CPU then faults in the kernel, not in the program. */
+    wrong += expect_error("a program at the end of the address space",
+                          run_image(1ul << 47, 12, SYS_GETPID), ERR_CANNOT_RUN);
+    wrong += expect_error("a program of 40 MiB", run_image(0x400000 + (40ul << 20), 40ul << 20, 0),
+                          ERR_CANNOT_RUN);
+    print(wrong == 0 ? "fault: every bad program was refused\n"
+                     : "fault: a bad program was started\n");
+    return wrong == 0 ? 0 : 1;
+}
+
 /* 40 children asleep at once, more than the 16 threads the whole system
  * once had room for; each must start, and end with its own status. */
 #define MANY 40
@@ -204,6 +263,9 @@ int main(int argc, char **argv)
     }
     if (what[0] == 'f') {
         return bad_files();
+    }
+    if (what[0] == 'i') {
+        return bad_images();
     }
     if (what[0] == 'k') {
         volatile const unsigned long *kernel = (const unsigned long *)0xffffffff80000000ul;

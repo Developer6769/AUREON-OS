@@ -118,6 +118,9 @@ int main(void)
     segment(0, 1, ELF_PF_X, 0x200, 0x7ffffffff000ull, 0x100, 0x2000);
     CHECK_EQ(parse(sizeof file, &image), ELF_BAD_SEGMENT);
     build();
+    segment(0, 1, ELF_PF_X, 0x200, 0x7ffffffff000ull, 0x100, 0x100); /* the last page */
+    CHECK_EQ(parse(sizeof file, &image), ELF_BAD_SEGMENT);
+    build();
     segment(0, 1, ELF_PF_X, 0x200, 0x0, 0x100, 0x100);
     CHECK_EQ(parse(sizeof file, &image), ELF_BAD_SEGMENT);
     build();

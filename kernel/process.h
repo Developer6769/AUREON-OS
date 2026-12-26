@@ -37,7 +37,7 @@
 #define PROCESS_IMAGE_BASE        0x0000200000000000ull
 #define PROCESS_MMAP_BASE         0x0000100000000000ull
 #define PROCESS_REGION_SPAN       (64ull << 20)
-#define PROCESS_RESIDENT_MAX      8192  /* pages */
+#define PROCESS_RESIDENT_MAX      8192  /* pages: its image, stack and regions */
 #define PROCESS_USER_RESIDENT_MAX 16384 /* pages of all programs of one user, not root */
 
 struct process_file;
