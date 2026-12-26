@@ -140,7 +140,7 @@ struct fat_check {
     uint32_t cross_links;     /* clusters two chains (or a loop) share */
     uint32_t bad_chains;      /* chains that leave the disk or run into a free cluster */
     uint32_t size_mismatches; /* files whose size and chain length disagree */
-    bool incomplete;          /* more directories than could be followed */
+    bool incomplete;          /* a directory was not read: lost clusters not looked for */
 };
 
 /* Called for each problem fat_check() finds: what, and the entry's name

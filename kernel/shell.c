@@ -1487,7 +1487,7 @@ static void command_checkfs(size_t argc, char **argv)
         }
     }
     if (r.incomplete) {
-        console_write("(too many directories: not all were checked)\n");
+        console_write("(not every directory could be read: lost clusters were not looked for)\n");
     }
     if (r.lost_clusters != 0 && !fix) {
         console_write("checkfs -f frees the lost clusters\n");

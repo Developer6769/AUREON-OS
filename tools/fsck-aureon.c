@@ -62,6 +62,7 @@ int main(int argc, char **argv)
     printf("fsck-aureon: %u lost clusters%s, %u cross-linked, %u broken chains, "
            "%u files of the wrong size%s\n",
            c.lost_clusters, fix && c.lost_clusters != 0 ? " (freed)" : "", c.cross_links,
-           c.bad_chains, c.size_mismatches, c.incomplete ? "; not all directories checked" : "");
+           c.bad_chains, c.size_mismatches,
+           c.incomplete ? "; not every directory could be read" : "");
     return 1;
 }

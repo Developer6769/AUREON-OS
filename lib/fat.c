@@ -486,8 +486,11 @@ struct found {
 /* A position in a directory's chain. */
 struct cursor {
     uint32_t cluster;
-    uint32_t index; /* entry within the cluster */
+    uint32_t index;  /* entry within the cluster */
+    uint32_t passed; /* entries in the clusters before it */
 };
+
+#define DIRECTORY_ENTRIES_MAX 65536u /* a directory's most, by the FAT specification */
 
 /* Entries in a directory's cluster, or in a FAT12/16 root. */
 static uint32_t entries_per_cluster(const struct fat_fs *fs, uint32_t cluster)
@@ -526,6 +529,10 @@ static enum fat_result advance(struct fat_fs *fs, struct cursor *c, bool *end)
     if (next == 0) {
         *end = true;
         return FAT_OK;
+    }
+    c->passed += c->index;
+    if (c->passed >= DIRECTORY_ENTRIES_MAX) {
+        return FAT_CORRUPT; /* too long: its chain leads back into itself */
     }
     c->cluster = next;
     c->index = 0;
@@ -572,7 +579,7 @@ typedef bool (*visit_fn)(struct found *found, void *context);
 static enum fat_result scan(struct fat_fs *fs, uint32_t cluster, visit_fn visit, void *context,
                             bool *stopped)
 {
-    struct cursor c = {cluster, 0};
+    struct cursor c = {cluster, 0, 0};
     struct found found;
     char long_name[LFN_MAX_ENTRIES * LFN_CHARS + 1];
     int expected = 0; /* the sequence number the next long-name entry needs */
@@ -965,7 +972,7 @@ static enum fat_result make_short_name(struct fat_fs *fs, uint32_t directory, co
 static enum fat_result find_free_slots(struct fat_fs *fs, uint32_t directory, size_t count,
                                        struct slot *slots)
 {
-    struct cursor c = {directory, 0};
+    struct cursor c = {directory, 0, 0};
     size_t run = 0;
     for (;;) {
         const struct slot slot = cursor_slot(fs, &c);
@@ -992,12 +999,16 @@ static enum fat_result find_free_slots(struct fat_fs *fs, uint32_t directory, si
             if (current == FAT_FIXED_ROOT) {
                 return FAT_FULL; /* a FAT12/16 root cannot grow */
             }
+            c.passed += c.index;
+            if (c.passed >= DIRECTORY_ENTRIES_MAX) {
+                return FAT_FULL;
+            }
             uint32_t added;
             r = alloc_cluster(fs, current, true, &added);
             if (r != FAT_OK) {
                 return r;
             }
-            c = (struct cursor){added, 0};
+            c = (struct cursor){added, 0, c.passed};
         }
     }
 }
@@ -1433,25 +1444,30 @@ static enum fat_result append_data(struct fat_fs *fs, struct found *entry, const
     if (cluster != 0 && !valid_cluster(fs, cluster)) {
         return FAT_CORRUPT;
     }
-    /* The last cluster of the chain. */
-    for (uint32_t steps = 0; cluster != 0; steps++) {
-        uint32_t next;
-        const enum fat_result r = next_cluster(fs, cluster, &next);
+    /* The cluster that holds the file's last byte. Not simply the last of
+     * the chain: an append that was cut short leaves clusters after it. */
+    enum fat_result r = FAT_OK;
+    for (uint32_t skip = entry->size == 0 ? 0 : (entry->size - 1) / cluster_bytes; skip > 0;
+         skip--) {
+        r = cluster == 0 ? FAT_CORRUPT : next_cluster(fs, cluster, &cluster);
         if (r != FAT_OK) {
             return r;
         }
-        if (next == 0 || steps > fs->cluster_count) {
-            break;
-        }
-        cluster = next;
     }
-    enum fat_result r = FAT_OK;
+    if (cluster == 0 && entry->size != 0) {
+        return FAT_CORRUPT; /* the chain is shorter than the file */
+    }
     uint32_t written = 0;
     while (written < size) {
         const uint32_t position = entry->size;
         if (cluster == 0 || (position % cluster_bytes == 0 && position > 0)) {
-            uint32_t added;
-            r = alloc_cluster(fs, cluster, false, &added);
+            uint32_t added = 0;
+            if (cluster != 0) {
+                r = next_cluster(fs, cluster, &added);
+            }
+            if (r == FAT_OK && added == 0) {
+                r = alloc_cluster(fs, cluster, false, &added);
+            }
             if (r != FAT_OK) {
                 break;
             }
@@ -1715,6 +1731,7 @@ static uint32_t mark_chain(struct checker *k, uint32_t cluster, const char *name
         length++;
         uint32_t value;
         if (get_entry(fs, cluster, &value) != FAT_OK) {
+            k->report->incomplete = true;
             return 0;
         }
         if (value >= FAT_END) {
@@ -1737,10 +1754,12 @@ static bool check_entry(struct found *found, void *context)
         k->report->directories++;
         if (found->cluster == 0) {
             k->report->bad_chains++;
+            k->report->incomplete = true;
             tell(k, "a directory without clusters", found->name);
             return false;
         }
         if (mark_chain(k, found->cluster, found->name) == 0) {
+            k->report->incomplete = true;
             return false;
         }
         if (k->queued - k->done < CHECK_QUEUE) {
@@ -1787,12 +1806,15 @@ enum fat_result fat_check(struct fat_fs *fs, void *memory, bool fix_lost, struct
         const enum fat_result r = scan(fs, directory, check_entry, &k, &stopped);
         if (r == FAT_CORRUPT) {
             report->bad_chains++;
+            report->incomplete = true;
             tell(&k, "a directory's cluster chain is broken", "");
         } else if (r != FAT_OK) {
             return r;
         }
     }
-    for (uint32_t c = 2; c < fs->cluster_count + 2; c++) {
+    /* Clusters are only known to be lost once every directory was read: until
+     * then they may be those of a file in one that was not. */
+    for (uint32_t c = 2; c < fs->cluster_count + 2 && !report->incomplete; c++) {
         uint32_t value;
         enum fat_result r = get_entry(fs, c, &value);
         if (r != FAT_OK) {

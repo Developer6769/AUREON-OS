@@ -687,6 +687,62 @@ static void test_check(void)
     CHECK_EQ(r.bad_chains + r.cross_links + r.lost_clusters + r.size_mismatches, 0u);
 }
 
+/* More directories than the check can follow: the files in those it never
+ * read are not lost, and fixing must not free their clusters. */
+static void test_check_incomplete(void)
+{
+    memset(disk, 0, (size_t)DISK_SECTORS * FAT_SECTOR_SIZE);
+    struct fat_device d = device();
+    CHECK_EQ(fat_format(&d, "MANY"), FAT_OK);
+    struct fat_fs fs;
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    char name[16];
+    for (int i = 0; i < 1100; i++) {
+        snprintf(name, sizeof name, "D%d", i);
+        CHECK_EQ(fat_mkdir(&fs, name), FAT_OK);
+        snprintf(name, sizeof name, "D%d/F", i);
+        CHECK_EQ(fat_write(&fs, name, "x", 1, false), FAT_OK);
+    }
+    uint32_t free_before, free_after;
+    CHECK_EQ(fat_free_clusters(&fs, &free_before), FAT_OK);
+    CHECK_EQ(check(&fs, true).incomplete, true);
+    CHECK_EQ(fat_free_clusters(&fs, &free_after), FAT_OK);
+    CHECK_EQ(free_after, free_before);
+
+    /* The same for a directory whose own chain is broken. */
+    CHECK_EQ(fat_format(&d, "BROKEN"), FAT_OK);
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    CHECK_EQ(fat_mkdir(&fs, "D"), FAT_OK); /* cluster 3 */
+    CHECK_EQ(fat_write(&fs, "D/F", "x", 1, false), FAT_OK);
+    set_fat(&fs, 3, 0x0ffffff0u); /* past the last cluster */
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    CHECK_EQ(fat_free_clusters(&fs, &free_before), FAT_OK);
+    CHECK_EQ(check(&fs, true).incomplete, true);
+    CHECK_EQ(fat_free_clusters(&fs, &free_after), FAT_OK);
+    CHECK_EQ(free_after, free_before);
+}
+
+/* A full directory whose chain leads back to itself: every walk must end. */
+static void test_directory_loop(void)
+{
+    memset(disk, 0, (size_t)DISK_SECTORS * FAT_SECTOR_SIZE);
+    struct fat_device d = device();
+    CHECK_EQ(fat_format(&d, NULL), FAT_OK);
+    struct fat_fs fs;
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    for (uint32_t i = 0; i < fat_cluster_bytes(&fs) / 32; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "F%u", i);
+        CHECK_EQ(fat_write(&fs, name, "", 0, false), FAT_OK);
+    }
+    set_fat(&fs, fs.root_cluster, fs.root_cluster);
+    CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
+    struct fat_stat st;
+    CHECK_EQ(fat_stat(&fs, "F1", &st), FAT_OK);
+    CHECK_EQ(fat_stat(&fs, "NONE", &st), FAT_CORRUPT);
+    CHECK_EQ(fat_write(&fs, "NONE", "x", 1, false), FAT_CORRUPT);
+}
+
 /* Point a.txt's directory entry at `cluster`, straight on the disk. */
 static void set_start_cluster(const struct fat_fs *fs, uint32_t cluster)
 {
@@ -843,6 +899,22 @@ static bool sound_after(struct fat_fs *fs, enum crash_op op)
     return false;
 }
 
+/* After an append cut short, or not, the next one goes right after what the
+ * file holds, though its chain may already be longer than its size. */
+static bool append_after(struct fat_fs *fs)
+{
+    static uint8_t whole[sizeof old_data + 2 * sizeof appended];
+    struct fat_stat st;
+    if (fat_stat(fs, "old.bin", &st) != FAT_OK || st.size > sizeof whole - sizeof appended) {
+        return false;
+    }
+    memcpy(whole, old_data, sizeof old_data);
+    memcpy(whole + sizeof old_data, appended, sizeof appended);
+    memcpy(whole + st.size, appended, sizeof appended);
+    return fat_write(fs, "old.bin", appended, sizeof appended, true) == FAT_OK &&
+           holds(fs, "old.bin", whole, st.size + (uint32_t)sizeof appended);
+}
+
 /* The files every crash test starts from. "d" is filled so that one more
  * entry needs a new cluster of directory entries. */
 static void crash_setup(struct fat_fs *fs)
@@ -910,7 +982,7 @@ static void test_crash_safety(const char *what, int type)
             writes_left = -1;
             CHECK_EQ(fat_mount(&fs, &d), FAT_OK); /* the cache is lost */
             trials++;
-            const bool sound = sound_after(&fs, op);
+            const bool sound = sound_after(&fs, op) && (op != OP_APPEND || append_after(&fs));
             /* Any write at all marks the volume as in use (not FAT12),
              * until the change is whole: its last writes set the clean
              * bit in each FAT copy, the first copy (the one mount reads)
@@ -933,7 +1005,8 @@ static void test_crash_safety(const char *what, int type)
                 lose_disk_cache();
                 CHECK_EQ(fat_mount(&fs, &d), FAT_OK);
                 trials++;
-                if (!sound_after(&fs, op) && failures++ < 5) {
+                if ((!sound_after(&fs, op) || (op == OP_APPEND && !append_after(&fs))) &&
+                    failures++ < 5) {
                     fprintf(stderr,
                             "%s: %s cut after %zu of %zu writes, disk cache lost: volume "
                             "unsound\n",
@@ -963,6 +1036,8 @@ int main(void)
         test_small_fat(16);
         test_check();
         test_corrupt_start_cluster();
+        test_check_incomplete();
+        test_directory_loop();
         test_crash_safety("FAT32", 32);
         test_crash_safety("FAT16", 16);
         test_crash_safety("FAT12", 12);
