@@ -303,3 +303,54 @@ items A6, A7, A8, A11 and A12 above.
   for at most one tick; `sched_others_ready()` had no other caller and
   is gone. Covered by every network step of `make test` and
   `test-virtio` (virtio-net has no interrupt: the tick wakes it).
+
+## Audit at `9bb1dfa` (2026-12-26)
+
+The kernel, memory, file system, driver and network code read again for
+defects, with the clang static analyzer over the kernel's C code (8 warnings:
+2 are deliberate fault tests, the other 6 looked like false positives on a
+reading) and 4100 damaged FAT volumes under ASan and UBSan. Not read in full:
+the desktop, the console, most of the kernel shell, the second half of the
+AML interpreter and `kmain()`.
+
+### Fixed
+
+| Severity | Defect | Commit |
+|---|---|---|
+| High | `checkfs -f` freed clusters still in use when it could not read a directory | `f5d48f5` |
+| High | An append to a FAT file whose chain is longer than its size went to the wrong cluster; a looped directory was read for ever | `f5d48f5` |
+| High | Any user's program linked into the last page of user space could make the kernel return to an address that is none, a fault in ring 0 (from the processor manuals; QEMU without KVM does not show it) | `9b4fb3b` |
+| High | A program's image was not counted: one file with a large `p_memsz` could take all memory | `9b4fb3b` |
+| High | `httpd` run by root sent any file to anyone, the password hashes included | `6822ee3` |
+| Medium | A kernel panic when memory ran out at a page table | `2ab5b44` |
+| Medium | A write far past a file's end was not counted in the user's quota of memory | `73c253b` |
+| Medium | A killed thread could be ended just after it took a mutex, which then stayed locked | `02de2aa` |
+| Medium | An NMI, double fault or machine check in ring 3 was taken for the program's fault, and the kernel went on | `11a302b` |
+| Low | A long write to the console or a socket went on after its program was killed | `b55ec4b` |
+| Low | A connection's first sequence number was set only after the wait for ARP | `c280aa6` |
+| Low | A peer offering an MSS of 1 got a frame for every byte | `d5a135f` |
+
+Without a test of their own, because the moment cannot be forced from
+outside: `2ab5b44` (the exact branch), `02de2aa`, `b55ec4b`, `c280aa6` and
+the MSS limit.
+
+### Changes a user can notice
+
+- A program's image, stack and `mmap` memory together are limited to
+  32 MiB, and those of a user to 64 MiB; before, only `mmap` counted.
+- Root's `httpd` no longer serves what only root or one user may read. A
+  user can serve their own home.
+- `restrict` knows a fourth right, bit value 8 (`DENY_ROOT`); see
+  [SYSCALL_ABI.md](SYSCALL_ABI.md).
+
+### Found, not fixed
+
+- Kernel address space split into 256 free pieces makes the next free of a
+  mapping panic (`va_range_free()` has no room for the piece).
+- A RAM file's room doubles as it grows, so the memory behind a user's
+  files can be up to twice what the quota counts.
+- Every write at an offset to a FAT file writes the whole file again.
+- Fault reports of several CPUs at once are mixed on the console.
+- The disk has no quota (known, see [SECURITY.md](SECURITY.md)).
+
+Next: a write at an offset in `lib/fat.c`, then the first two above.
