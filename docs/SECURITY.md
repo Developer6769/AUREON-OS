@@ -52,7 +52,8 @@ its authors, and it should not be trusted with anything valuable.
 The allocators are guarded by spinlocks, which hold with several CPUs
 (`make test-smp` allocates from four at once). The other CPUs get the boot
 CPU's CR0 and CR4 (write protection, SMEP, SMAP), its no-execute setting,
-and their own guarded kernel and IST stacks; they run no user code.
+and their own guarded kernel and IST stacks; they run threads and
+programs as it does.
 
 ## Programs
 
@@ -143,8 +144,8 @@ a write. The kernel then copies through `copy_from_user`,
 `copy_to_user` and `copy_string_from_user`; it never hands the file
 system or the console a pointer into the program's memory. Paths are
 copied with a length limit and made canonical before use. A program has
-one thread and no way to unmap memory, so nothing can change its pages
-between the check and the copy.
+one thread, and only a call of its own unmaps its memory, so nothing can
+take its pages away between the check and the copy.
 
 ## Disks
 
@@ -243,7 +244,7 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
   and UBSan (`make unit-test`), malformed inputs included.
 - `make test` boots the system and runs user programs, including one that
   faults on purpose.
-- `make test-faults` boots it 20 more times, each with `selftest=<case>`,
+- `make test-faults` boots it 23 more times, each with `selftest=<case>`,
   and checks that the kernel catches the fault: the cases named above.
   See [TESTING.md](TESTING.md).
 
