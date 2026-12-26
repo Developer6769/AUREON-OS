@@ -62,6 +62,17 @@ int rtc_decode(const struct rtc_registers *registers, struct rtc_date *date)
     return 0;
 }
 
+uint32_t rtc_unix_time(const struct rtc_date *date)
+{
+    const unsigned int years = date->year - 2000;
+    unsigned int days = 10957 + years * 365 + (years + 3) / 4; /* to 2000, then to this year */
+    for (unsigned int month = 1; month < date->month; month++) {
+        days += days_in_month(date->year, month);
+    }
+    days += date->day - 1;
+    return ((days * 24 + date->hour) * 60 + date->minute) * 60 + date->second;
+}
+
 static void two_digits(char *out, unsigned int value)
 {
     out[0] = (char)('0' + value / 10 % 10);

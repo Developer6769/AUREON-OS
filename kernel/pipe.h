@@ -19,6 +19,7 @@
 #define PIPE_STOPPED (-2) /* the caller was asked to end while it waited */
 
 struct pipe;
+struct wait_queue;
 
 /* A new pipe with one reader and one writer, or NULL. */
 struct pipe *pipe_create(void);
@@ -38,6 +39,14 @@ int64_t pipe_write(struct pipe *p, const void *data, size_t size);
 /* A byte without waiting: true and *byte if one waits; else false, with
  * *end telling whether no writer is left. */
 bool pipe_poll(struct pipe *p, uint8_t *byte, bool *end);
+
+/* Whether a read would not wait: bytes, or the end. */
+bool pipe_readable(struct pipe *p);
+/* Whether a byte can be written without waiting (or fail at once). */
+bool pipe_writable(struct pipe *p);
+
+/* To wait for pipe_readable() on several pipes at once: kernel/waitq.h. */
+struct wait_queue *pipe_read_queue(struct pipe *p);
 
 /* Pipes in use, for the self-test and leak checks. */
 size_t pipe_count(void);

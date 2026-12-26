@@ -149,16 +149,29 @@ struct process_file *process_stdin(void);
 struct process_file *process_stdout(void);
 
 /*
+ * The program in front: the one the shell waits for. It and what it started,
+ * as long as every program between them runs, get the keys typed and may
+ * take the screen; what is left of it in the background afterwards, or was
+ * started there, gets neither.
+ */
+#define PROCESS_NOT_YET UINT32_MAX /* about to be started: its id is not known */
+/* Set it (0: none); what was set before. */
+uint32_t process_set_front(uint32_t id);
+/* Whether the running program is in front. May sleep. */
+bool process_in_front(void);
+
+/*
  * Rights a program can be without. It gives them up itself, or its parent
  * did for its children; nothing gives one back, and every program it starts
  * is without them too. What it already has open stays usable, so it can be
  * handed a file or a pipe to write to and nothing else.
  */
-#define PROCESS_DENY_WRITE   1u /* change files: open to write, write, remove, mkdir */
-#define PROCESS_DENY_NETWORK 2u /* connect, listen, udp_open, lookup */
-#define PROCESS_DENY_SPAWN   4u /* start programs */
-#define PROCESS_DENY_ROOT    8u /* root's files and its way past permissions: as any user */
-#define PROCESS_DENY_ALL     15u
+#define PROCESS_DENY_WRITE   1u  /* change files: open to write, write, remove, mkdir */
+#define PROCESS_DENY_NETWORK 2u  /* connect, listen, udp_open, lookup */
+#define PROCESS_DENY_SPAWN   4u  /* start programs */
+#define PROCESS_DENY_ROOT    8u  /* root's files and its way past permissions: as any user */
+#define PROCESS_DENY_SCREEN  16u /* take the screen, and with it the keys and the mouse */
+#define PROCESS_DENY_ALL     31u
 
 /* Take rights from the running program and from its later children. */
 void process_restrict(uint32_t own, uint32_t children);

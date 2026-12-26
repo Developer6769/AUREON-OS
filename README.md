@@ -31,12 +31,12 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | Area | Highlights |
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
-| **Programs** | 36 ELF programs in ring 3, each in its own address space, on 46 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
+| **Programs** | 39 ELF programs in ring 3, each in its own address space, on 52 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
 | **Users** | Accounts with salted, slow-hashed passwords, a login prompt, a private home on the disk, and an owner and permissions on every file, checked in the kernel for commands and programs alike |
-| **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, read-only; `/proc` and `/dev`; installs itself to disk |
+| **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, written in such an order too; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
 | **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calculator, calendar, themes, clock and weather |
-| **Shell** | 87 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
+| **Shell** | 85 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
 | **Tests** | 55 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |
 
 The whole list, with a boot log, is in [Features in detail](docs/FEATURES.md).
@@ -138,6 +138,7 @@ make test-usb     # a USB keyboard and mouse, no PS/2
 make test-nmi     # a hardware failure while a program runs
 make test-users   # accounts: log in, reboot, log in again
 make test-users-refused # what a user may not do
+make test-ext2    # files and accounts on an ext2 disk
 make test-diskerror # a disk that fails a read, a write and a flush
 make test-install # install on a blank disk, then boot that disk alone
 make tools    # build/tools/mkfs-aureon and fsck-aureon, for disk images on the PC
@@ -188,7 +189,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
   threads. Waiting (for a program, a pipe, a key) sleeps on wait queues
   until woken, without polling.
 - The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 46 system calls (`spawn` with
+  the programs in `user/` run in user mode, with 52 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
   sockets, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell
@@ -246,7 +247,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | 0.10 | Init, shell, utilities | **Done** in user space (`/sbin/init`, `/bin/sh`, `ls cat cp mv rm mkdir grep wc echo env ps top fetch`); the kernel shell still boots first |
 | 0.11 | Networking, hardening | Networking **done** (e1000, virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP client and server, HTTP); hardening **in progress** (SMEP, SMAP, W^X programs, checked user copies, crash-ordered FAT writes done; see [docs/ROADMAP.md](docs/ROADMAP.md)) |
 | 0.12 | SMP | **Experimental**: threads and programs on every CPU (four and eight in QEMU, `make test-smp`, `make test-smp8`); a run queue per CPU with work stealing; device interrupts on CPU 0 |
-| 0.13 | Storage and memory | ext2 read-only **done**; `mmap` with demand paging **done**; block layer and NVMe **done**; ext2 writes planned |
+| 0.13 | Storage and memory | ext2 **done**; `mmap` with demand paging **done**; block layer and NVMe **done** |
 | 1.0 | Experimental release | Planned |
 
 ## License

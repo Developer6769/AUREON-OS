@@ -7,7 +7,7 @@
  *   fuzz SEED run   one of those programs
  *
  * Left out: calls that wait for a key, a child, a connection or a pipe, that
- * end the program, that draw on the screen, or that take the program's own
+ * end the program, that write to the console, or that take the program's own
  * rights. The programs may not use the network or start others, and work in
  * /tmp/fuzz with names from there. A name can still come out of what the
  * kernel answered, so this is for a test machine.
@@ -39,6 +39,10 @@ static const char *const names[] = {
     "/tmp/fuzz", "/tmp/fuzz/a", "/tmp/fuzz/b", "/tmp/fuzz/d", "/tmp/fuzz/d/e", "a", "", ".", "d//e",
 };
 
+/* No pointers in it: a table of them is written to at the start, to add
+ * the program's address (crt0.c), and so lies in writable memory. */
+static const char read_only[64] = "nothing is written here";
+
 static long random_number(void)
 {
     static const long edges[] = {
@@ -66,7 +70,7 @@ static long random_pointer(void)
     const unsigned long r = next_random();
     switch (r % 16) {
     case 0:
-        return (long)&names; /* read-only */
+        return (long)read_only;
     case 1:
         return (long)&random_number; /* code */
     case 2:
@@ -118,7 +122,8 @@ static int run(void)
         SYS_READ,    SYS_WRITE_FD, SYS_SEEK,  SYS_CHDIR,     SYS_GETCWD,     SYS_STAT,
         SYS_DUP,     SYS_READDIR, SYS_WRITE_AT, SYS_SPAWN_IO, SYS_PIPE,      SYS_KILL,
         SYS_REMOVE,  SYS_MKDIR,  SYS_MMAP,    SYS_MUNMAP,    SYS_CONNECT,    SYS_LISTEN,
-        SYS_CHMOD,   SYS_GETUSER, SYS_LOOKUP, SYS_UDP_OPEN, SYS_UDP_SEND, SYS_UDP_RECEIVE, 200,
+        SYS_CHMOD,   SYS_GETUSER, SYS_LOOKUP, SYS_UDP_OPEN, SYS_UDP_SEND, SYS_UDP_RECEIVE,
+        SYS_PING,    SYS_TIMEOUT, SYS_SCREEN, SYS_DRAW, SYS_EVENT, SYS_READY, 200,
     };
     for (size_t i = 0; i < sizeof area.before; i++) {
         area.before[i] = area.after[i] = GUARD;
@@ -153,6 +158,10 @@ static int run(void)
             a = next_random() % 4 == 0 ? random_argument() : (long)names[next_random() % 9];
             b = (long)(area.bytes + next_random() % 4096);
             c = (long)(area.bytes + next_random() % 4096);
+            break;
+        case SYS_EVENT: /* it may wait, but not for long */
+            a = (long)(area.bytes + 8 * (next_random() % 512));
+            *(unsigned long *)a = next_random() % 20;
             break;
         case SYS_PIPE: {
             /* An end left open could make a later read wait for ever. */

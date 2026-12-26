@@ -87,7 +87,8 @@ Dependencies are in brackets.
 8. **Wait queues** (audit A10, done): `kernel/waitq.c`, no lost
    wake-ups (a per-thread wake-up flag); `wait`, thread end, pipes,
    keyboard and serial input (COM1 on IRQ 4), the kernel shell's waits and
-   AHCI completion sleep until woken. Left: the desktop's input loop. [6]
+   AHCI completion sleep until woken, and so does the desktop's input
+   loop. [6]
 9. **Block-device layer and driver registry** (audit A4, A5; done,
    [BLOCK_LAYER.md](BLOCK_LAYER.md)): a `struct block_device` registered by
    drivers and mounted by the VFS (`ahci0`, `nvme0`), and PCI drivers
@@ -111,15 +112,18 @@ Dependencies are in brackets.
    Left: device interrupts spread over CPUs. [P1.4, P1.6]
 4. **Sockets** for programs (TCP done: `connect`, `listen`, `accept`;
    `fetch` and `httpd` are an HTTP client and server in user space),
-   and UDP (`udp_open`, `udp_send`, `udp_receive`; the program `udp`). [P1.2]
+   and UDP (`udp_open`, `udp_send`, `udp_receive`; the program `udp`),
+   `ping` and `nc`. [P1.2]
 5. **Memory:** `mmap`/`munmap` for anonymous memory with demand paging
    (done: 16 regions of up to 64 MiB, 32 MiB present per program,
    `memtest`); copy-on-write waits for `fork`. [P1.1]
-6. **Storage:** ext2 read-only is done (`lib/ext2.c`: a disk without FAT
-   that holds ext2 mounts at `/disk`, read-only; fuzzed in `test_ext2`).
-   Left: ext2 writes, a request queue. [P1.5]
-7. **Desktop in user space:** a framebuffer mapping and input events by
-   system call; a window manager process. [P1.2, 2.1]
+6. **Storage:** ext2 is done, writes included (`lib/ext2.c`: a disk without
+   FAT that holds ext2 mounts at `/disk`; `test_ext2`, `make test-ext2`).
+   Left: checking and making ext2 volumes here, a request queue. [P1.5]
+7. **Desktop in user space:** begun: the screen and its input by system
+   call, and `desk`, a program with terminals, files and a calculator in windows. Left: what the
+   kernel desktop has beyond that, windows for other programs, and then
+   the kernel desktop out of the kernel. [P1.2, 2.1]
 
 ### P3: advanced
 

@@ -10,6 +10,7 @@
 #include "drivers/rtc/rtc.h"
 
 #include "arch/x86_64/io.h"
+#include "arch/x86_64/spinlock.h"
 #include "drivers/rtc/rtc_decode.h"
 
 #include <stdint.h>
@@ -28,10 +29,16 @@
 #define REG_STATUS_B      0x0b
 #define STATUS_A_UPDATING 0x80
 
+/* An index is good for the next data access, whichever CPU makes it. */
+static struct spinlock cmos_lock = SPINLOCK_INIT("rtc: lock taken twice on one CPU");
+
 static uint8_t cmos_read(uint8_t reg)
 {
+    const bool enabled = spin_lock_irqsave(&cmos_lock);
     outb(CMOS_INDEX, CMOS_NMI_DISABLE | reg);
-    return inb(CMOS_DATA);
+    const uint8_t value = inb(CMOS_DATA);
+    spin_unlock_irqrestore(&cmos_lock, enabled);
+    return value;
 }
 
 static void read_registers(struct rtc_registers *r)

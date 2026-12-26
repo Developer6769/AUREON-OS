@@ -210,8 +210,7 @@ static unsigned int serve(long fd, const char *root)
     const unsigned long start = time_ms();
     /* Each read ends after TIMEOUT_MS; a client that sends a byte now and
      * then does not get longer either. */
-    while (parsed == HTTP_HEAD_INCOMPLETE && used < sizeof head &&
-           time_ms() - start < TIMEOUT_MS) {
+    while (parsed == HTTP_HEAD_INCOMPLETE && used < sizeof head && time_ms() - start < TIMEOUT_MS) {
         const long got = read(fd, head + used, sizeof head - used);
         if (got <= 0) {
             break;
@@ -291,7 +290,7 @@ int main(int argc, char **argv)
         print_error("httpd", "cannot listen", listener);
         return 1;
     }
-    const unsigned long all = DENY_WRITE | DENY_NETWORK | DENY_SPAWN | DENY_ROOT;
+    const unsigned long all = DENY_WRITE | DENY_NETWORK | DENY_SPAWN | DENY_ROOT | DENY_SCREEN;
     if (restrict_rights(all, all) != 0) {
         print("httpd: could not give up its rights\n");
         return 1;

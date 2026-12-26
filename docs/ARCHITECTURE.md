@@ -62,15 +62,15 @@ tested in QEMU only, never on real hardware.
 | ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
 | Scheduler and threads | `kernel/sched.c` | Implemented on every CPU ([SMP_DESIGN.md](SMP_DESIGN.md), [SMP_MILESTONE_2.md](SMP_MILESTONE_2.md)): 64 threads in one table (identity and lifecycle, under its own lock), a run queue per CPU with its own lock, work stealing by CPUs with nothing to run, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, wait queues (`kernel/waitq.c`: no lost wake-ups; thread end, `wait`, pipes, keyboard and serial input), mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs, statistics in `/proc/sched`. No priorities |
-| Wait queues | `kernel/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), and AHCI completion. Not yet: the desktop's input loop, the network thread |
+| Wait queues | `kernel/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), AHCI completion, and the desktop's input loop. Not yet: the network thread |
 | SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Experimental (four CPUs in QEMU, `make test-smp`): APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
 | Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
-| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 46 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP and UDP sockets; no `fork` or signals |
+| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 52 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP and UDP sockets; no `fork` or signals |
 | ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
 | VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
 | FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; owners follow from the path (FAT keeps none) |
 | Users | `kernel/users.c`, `lib/accounts.c`, checks in `kernel/vfs.c` | Implemented: accounts, login, owners and permission bits; no groups (see SECURITY.md) |
-| ext2 | `lib/ext2.c` | Partial: read-only (files, directories, holes, indirect blocks); mounted at `/disk` when the disk holds no FAT; no writes, links or ext3/4 features |
+| ext2 | `lib/ext2.c` | Reading and writing (files, directories, holes, indirect blocks, owners and bits); mounted at `/disk` when the disk holds no FAT; links are not followed or made; no ext3/4 features |
 | Block devices | `kernel/block.c` | Implemented ([BLOCK_LAYER.md](BLOCK_LAYER.md), step 1): drivers register a named device (sector count, read and write); every request is range-checked there; the VFS mounts the first device at `/disk`. No request queue yet; one disk mounted |
 | Block storage | `drivers/storage/ahci.c`, `nvme.c` | Partial: one AHCI port, completed by MSI (polled without it), restarted after a failed command, which is tried once more; one NVMe namespace, completed by MSI-X (or MSI, or polled); a one-page bounce buffer and one command at a time each; the file system flushes the disk's own cache; no request queue |
 | PCI | `drivers/pci/` | Implemented ([PCI.md](PCI.md)): bus scan by port I/O, a driver table matched by ids or class, MSI and MSI-X; no hot-plug, no ECAM |
@@ -78,7 +78,7 @@ tested in QEMU only, never on real hardware.
 | Network stack | `kernel/net.c`, `kernel/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |
 | Console and shell | `kernel/console.c`, `kernel/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |
 | User-space shell and init | `user/sh.c`, `user/init.c`, `user/*.c` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |
-| Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse; no GUI programs |
+| Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse. A second one is a program, `user/desk.c`, on the screen it takes through `kernel/screen.c`: terminals and the state of the system |
 | Driver framework | | Missing: each driver is found and started by name from `kmain()` |
 | USB | `drivers/usb/` | Partial ([USB.md](USB.md)): keyboards and mice on an xHCI controller's own ports; no hubs, no other devices |
 | IOMMU | `drivers/pci/iommu.c`, `lib/dmar.c` | Implemented for Intel VT-d ([PCI.md](PCI.md#dma-isolation)): a page table per device; no interrupt remapping, no AMD-Vi |
@@ -99,15 +99,15 @@ battery, the network receiver thread, then the shell. See [BOOT_PROCESS.md](BOOT
 
 Today the shell, the desktop, the text editor and every network service
 run in the kernel, as kernel threads. Only the programs in `user/` run in
-ring 3, through 46 system calls; among them a shell (`/bin/sh`, started by
+ring 3, through 52 system calls; among them a shell (`/bin/sh`, started by
 `/sbin/init`) with pipes and redirection, and the basic file utilities. What keeps the rest in the kernel:
 
 | To move to user space | Missing first |
 |---|---|
 | The shell that boots | `/bin/sh` exists; left: line editing and completion in user space (a terminal control call), job control (Ctrl+C reaching a child), and the kernel shell's ~80 built-ins as programs |
 | Utilities | The basic ones are in `/bin`; the kernel shell's own versions are still what it runs first |
-| Network services | `httpd` is a program (`user/httpd.c`) and gives up every right it does not need; so is `udp`; left: `wget` (`fetch` does most of it), `nc`, `ping` |
-| The desktop | Mapping the framebuffer (or a shared buffer) into a process, and mouse and keyboard events by system call |
+| Network services | `httpd` is a program (`user/httpd.c`) and gives up every right it does not need; so is `udp`; `ping` and `nc` are programs too; left: `wget` (`fetch` does most of it), `host` |
+| The desktop | `desk` is a program with windows, a terminal in each (`screen`, `draw`, `event`); left: the kernel desktop's icons and windows (monitor, tasks, network, calendar, ...) as programs; its files and calculator are in `desk`, and a way for programs to have windows of their own |
 
 The order that keeps everything working: the process model and file
 descriptors first, then a user-space shell next to the kernel one (the

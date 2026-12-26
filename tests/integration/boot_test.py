@@ -238,7 +238,7 @@ FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "usb", "users",
-                 "users-again", "users-refused", "nmi")
+                 "users-again", "users-refused", "nmi", "ext2", "ext2-marked")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -546,7 +546,7 @@ COMMANDS = [
     ("run", "file [args ...]", "run a file's lines as commands"),
     ("calc", "expression", "integer arithmetic, as in C"),
     ("disk", "", "the disks, SATA and NVMe"),
-    ("mount", "", "mount the disk's FAT volume at /disk"),
+    ("mount", "", "mount the disk's FAT or ext2 volume at /disk"),
     ("checkfs", "[-f]", "check the disk's filesystem (-f: fix)"),
     ("umount", "", "unmount the disk from /disk"),
     ("mounts", "", "what is mounted where"),
@@ -554,9 +554,7 @@ COMMANDS = [
     ("format", "disk [label]", "erase the disk: new FAT32"),
     ("df", "", "space used and free"),
     ("ifconfig", "", "the network card and addresses"),
-    ("nc", "host port [line ...]", "talk to a TCP server"),
     ("netstat", "", "network counters, connections and the ARP cache"),
-    ("ping", "host [count]", "send ICMP echo requests"),
     ("host", "name [server]", "look a name up in DNS"),
     ("wget", "url [file]", "download a file over HTTP"),
     ("sha256", "file ...", "SHA-256 digests of files"),
@@ -1072,6 +1070,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
      + ("ret",), [
         lit(f'{PROMPT}nc 10.0.2.2 {HTTP_URL.rsplit(":", 1)[1]} "GET /hello.txt HTTP/1.0" ""'),
         r"HTTP/1\.[01] 200 OK", lit("Hello over TCP!"), r"nc: [1-9][0-9]* bytes received"]),
+    (keys_for("nc 10.0.2.2 0") + ("ret",), [
+        lit(f"{PROMPT}nc 10.0.2.2 0"), lit("nc: the port is 1 to 65535")]),
+    (keys_for("sandbox ping 10.0.2.2 1") + ("ret",), [
+        lit(f"{PROMPT}sandbox ping 10.0.2.2 1"), lit("ping: 10.0.2.2: not allowed")]),
     (keys_for(f"host WWW.aureon.test {DNS_SERVER}") + ("ret",), [
         lit(f"{PROMPT}host WWW.aureon.test {DNS_SERVER}"),
         lit("WWW.aureon.test has address 192.0.2.10")]),
@@ -1170,6 +1172,12 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("echo bg > /tmp/sh2 &") + ("ret",), [
         lit(f"{SH_PROMPT}echo bg > /tmp/sh2 &"), r"\[[0-9]+\]"]),
     (keys_for("wait; cat /tmp/sh2") + ("ret",), [lit(f"{SH_PROMPT}wait; cat /tmp/sh2"), lit("bg")]),
+    # Two pings at once: each gets its own replies.
+    (keys_for("ping 10.0.2.2 3 > /tmp/sh2 &") + ("ret",), [
+        lit(f"{SH_PROMPT}ping 10.0.2.2 3 > /tmp/sh2 &"), r"\[[0-9]+\]"]),
+    (keys_for("ping 10.0.2.2 2; wait; grep sent /tmp/sh2") + ("ret",), [
+        lit(f"{SH_PROMPT}ping 10.0.2.2 2; wait; grep sent /tmp/sh2"),
+        lit("2 sent, 2 received"), lit("3 sent, 3 received")]),
     (keys_for("rm /tmp/shd/h /tmp/shd /tmp/sh1 /tmp/sh2; echo removed $?") + ("ret",), [
         lit(f"{SH_PROMPT}rm /tmp/shd/h /tmp/shd /tmp/sh1 /tmp/sh2; echo removed $?"),
         lit("removed 0")]),
@@ -1280,6 +1288,44 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}neofetch"), r".* root@aureon", r".* OS       AUREON OS 0\.1\.0-dev x86_64",
         r".* Shell    aureon, [0-9]+ commands, [0-9]+ programs",
         r".* Memory   [0-9]+ MiB / [0-9]+ MiB"]),
+    # Windows in user space: shells in terminals, the system's state; the
+    # console is back when desk leaves, and when Ctrl+C ends it.
+    (keys_for("sandbox desk") + ("ret",), [
+        lit(f"{PROMPT}sandbox desk"), lit("desk: the screen: not allowed")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),)
+     + keys_for("echo from the window > /tmp/w") + ("ret", "ctrl-s",
+      DesktopCheck("System | Ctrl+N next, Ctrl+W close"), "ctrl-t",
+      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-n",
+      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close")) + keys_for("exit")
+     + ("ret", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-w", "ctrl-w",
+        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
+        lit("desk: 2 terminals were open")]),
+    (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
+    # Its files window: a program opened from it, a file read, one deleted.
+    (keys_for("mkdir /tmp/dk") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/dk")]),
+    (keys_for("echo old > /tmp/dk/b.txt") + ("ret",), [lit(f"{PROMPT}echo old > /tmp/dk/b.txt")]),
+    (keys_for("cp /bin/hello /tmp/dk/a") + ("ret",), [lit(f"{PROMPT}cp /bin/hello /tmp/dk/a")]),
+    (keys_for("cd /tmp/dk") + ("ret",), [lit(f"{PROMPT}cd /tmp/dk")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    (("ctrl-k",) + keys_for("(2+3)*4") + ("ret",
+      DesktopCheck("Calculator | Ctrl+N next, Ctrl+W close"), "ctrl-f",
+      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"), "ret",
+      DesktopCheck("a 2 ended - any key closes it | Ctrl+N next, Ctrl+W close"), "x",
+      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"),
+      "down", "ret", "backspace", "delete", "y", "ctrl-q"), [
+        lit("desk: 2 terminals were open")]),
+    (keys_for("ls") + ("ret",), [lit(f"{PROMPT}ls"), r"\s*a\b.*"]),
+    (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
+    # Only the program in front has the screen and the keys, with what it
+    # started; the screen is back when it ends, whoever had it.
+    (keys_for("desk &") + ("ret",), [
+        lit(f"{PROMPT}desk &"), r"\[[0-9]+\] desk started in the background",
+        rf"({re.escape(PROMPT)})?desk: the screen: not allowed"]),
+    (("ret",) + keys_for("sh -c desk") + ("ret",), [lit(f"{PROMPT}sh -c desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
     # The desktop: icons, chosen with the keyboard and the mouse.
     (keys_for("echo x > /zz.txt") + ("ret",), [lit(f"{PROMPT}echo x > /zz.txt")]),
     (keys_for("fault quote") + ("ret",), [
@@ -1475,6 +1521,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # stops it, then the console is back.
     (keys_for("limoncho") + ("ret",), [lit(f"{PROMPT}limoncho")]),
     (("spc",), [r"limoncho: [1-8] shots?(, stopped by a key| fired)"]),
+    # The kernel's shell (thread 0) gave the screen back: a program gets it.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-q"), [
+        lit("desk: 1 terminal was open")]),
     (keys_for("life gun") + ("ret", "q"), [lit(f"{PROMPT}life gun"), r"life: [0-9]+ generations?"]),
     (keys_for(f"wget {HTTP_URL}/missing") + ("ret",), [
         lit(f"{PROMPT}wget {HTTP_URL}/missing"),
@@ -1483,7 +1533,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("wget ftp://x/y") + ("ret",), [
         lit(f"{PROMPT}wget ftp://x/y"), lit("wget: not an http:// URL: ftp://x/y")]),
     (keys_for("ping bad..name") + ("ret",), [
-        lit(f"{PROMPT}ping bad..name"), lit("ping: bad..name: not a valid name")]),
+        lit(f"{PROMPT}ping bad..name"), lit("ping: bad..name: no such host")]),
     (keys_for("ifconfig") + ("ret",), [
         lit(f"{PROMPT}ifconfig"),
         lit("eth0  MAC 52:54:00:12:34:56, link up"),
@@ -2096,6 +2146,51 @@ USERS_AGAIN_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (type_line("shutdown"), [lit(f"{ALICE}shutdown"), *SHUTDOWN_STEP[1][1:]]),
 ]
 
+# An ext2 disk from mke2fs, written by the shell, by programs and as another
+# user, whose files are kept from each other by the disk's own bits.
+EXT2_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    refused(PROMPT, "cat /disk/hello.txt", "hello ext2"),
+    refused(PROMPT, "install",
+            "install: no FAT disk at /disk (type 'format disk' to make one)"),
+    (type_line("mkdir /disk/d"), [lit(f"{PROMPT}mkdir /disk/d")]),
+    (type_line("cp /bin/sh /disk/d/sh"), [lit(f"{PROMPT}cp /bin/sh /disk/d/sh")]),
+    refused(PROMPT, '/disk/d/sh -c "echo from ext2 > /disk/d/x; cat /disk/d/x"', "from ext2"),
+    (type_line("append /disk/d/x more"), [lit(f"{PROMPT}append /disk/d/x more")]),
+    (type_line("cat /disk/d/x"), [
+        lit(f"{PROMPT}cat /disk/d/x"), lit("from ext2"), lit("more")]),
+    refused(PROMPT, "rm /disk/d", "rm: /disk/d: directory not empty"),
+    (type_line("write /disk/hello.txt changed"), [
+        lit(f"{PROMPT}write /disk/hello.txt changed")]),
+    (type_line("chmod 600 /disk/hello.txt"), [lit(f"{PROMPT}chmod 600 /disk/hello.txt")]),
+    (type_line("passwd") + type_line(ROOT_PASSWORD) * 2, [lit("passwd: new password for root")]),
+    (type_line("adduser alice") + type_line(ALICE_PASSWORD) * 2, [lit("adduser: added alice")]),
+    (type_line("ls -l /disk/etc"), [
+        lit(f"{PROMPT}ls -l /disk/etc"), r"-rw-------  root +[0-9]+  accounts"]),
+    (type_line("login alice"), [lit(f"{PROMPT}login alice")]),
+    refused(ALICE, "pwd", "/disk/home/alice"),
+    refused(ALICE, "cat /disk/etc/accounts", "cat: /disk/etc/accounts: not allowed"),
+    refused(ALICE, "cat /disk/hello.txt", "cat: /disk/hello.txt: not allowed"),
+    refused(ALICE, "rm /disk/hello.txt", "rm: /disk/hello.txt: not allowed"),
+    refused(ALICE, "chmod 666 /disk/hello.txt", "chmod: /disk/hello.txt: not allowed"),
+    refused(ALICE, "write /disk/x y", "write: /disk/x: not allowed"),
+    (type_line("write mine text"), [lit(f"{ALICE}write mine text")]),
+    (type_line("chmod 640 mine"), [lit(f"{ALICE}chmod 640 mine")]),
+    (type_line("ls -l"), [lit(f"{ALICE}ls -l"), r"-rw-r-----  alice +5  mine"]),
+    (type_line("ls -l /disk/home"), [
+        lit(f"{ALICE}ls -l /disk/home"), r"drwx------  alice +[0-9]+  alice/"]),
+    (type_line("shutdown"), [lit(f"{ALICE}shutdown"), *SHUTDOWN_STEP[1][1:]]),
+]
+# The same disk, as after a change cut short: read only, but the accounts on
+# it still count.
+EXT2_MARKED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (type_line("root") + type_line("wrong"), [lit("login: wrong name or password")]),
+    (type_line("root") + type_line(ROOT_PASSWORD) + type_line("cat /disk/home/alice/mine"), [
+        lit(f"{PROMPT}cat /disk/home/alice/mine"), lit("text")]),
+    refused(PROMPT, "write /disk/x y", "write: /disk/x: read-only"),
+    refused(PROMPT, "rm /disk/d/x", "rm: /disk/d/x: read-only"),
+    SHUTDOWN_STEP,
+]
+
 
 def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
     return {"virtio": VIRTIO_SESSION, "install": INSTALL_SESSION,
@@ -2103,7 +2198,8 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
             "smp": SMP_SESSION, "diskerror": DISKERROR_SESSION, "nvme": NVME_SESSION,
             "iommu": IOMMU_SESSION, "iommu-nvme": NVME_SESSION, "usb": USB_SESSION,
             "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
-            "users-again": USERS_AGAIN_SESSION, "nmi": NMI_SESSION}.get(case, SHELL_SESSION)
+            "users-again": USERS_AGAIN_SESSION, "nmi": NMI_SESSION, "ext2": EXT2_SESSION,
+            "ext2-marked": EXT2_MARKED_SESSION}.get(case, SHELL_SESSION)
 
 
 def cpus_for(case: str) -> int:
@@ -2252,6 +2348,11 @@ def expected_lines(case: str) -> list[str]:
                       lit('[block] nvme0: "QEMU NVMe Ctrl", 64 MiB'), *blocked,
                       lit("[fs] /disk: no FAT filesystem on the disk "
                           "(type 'format disk' to make one)")]
+        if case.startswith("ext2"):
+            lines += [r'\[fs\] /disk: ext2 volume "AUREON-EXT2", 64 MiB, [56][0-9] MiB free']
+        if case == "ext2-marked":
+            lines += [lit("[fs] /disk: not cleanly unmounted (a change was cut short): "
+                          "read-only until e2fsck has checked it")]
         if case == "fallback":
             lines += [lit("[irq] ioapic=off: interrupts stay on the PICs"),
                       r"\[lapic\] timer: [1-9][0-9]* kHz \(bus clock / 16\), measured over "

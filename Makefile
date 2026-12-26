@@ -65,6 +65,7 @@ KERNEL_SRCS := \
 	kernel/devfs.c \
 	kernel/boot_files.c \
 	kernel/desktop.c \
+	kernel/screen.c \
 	kernel/net.c \
 	kernel/tcp.c \
 	kernel/process.c \
@@ -320,7 +321,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso deps run run-gui debug tools test test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -349,7 +350,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 # kernel saves at every thread switch (user/fputest.c).
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
-                 filetest fputest waitbench chmod whoami fuzz httpd udp
+                 filetest fputest waitbench chmod whoami fuzz httpd udp ping nc desk
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -370,6 +371,15 @@ $(USER_DIR)/lib/%.o: lib/%.c lib/%.h Makefile
 $(USER_DIR)/httpd.o: USER_CFLAGS += -I.
 $(USER_DIR)/httpd.o: lib/http.h lib/path.h
 $(USER_DIR)/httpd.elf: $(USER_DIR)/lib/http.o $(USER_DIR)/lib/path.o
+
+# The console's font, for a program that draws its own text.
+$(USER_DIR)/font.o: drivers/video/font.c drivers/video/font.h Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
+
+$(USER_DIR)/desk.o: USER_CFLAGS += -I.
+$(USER_DIR)/desk.o: drivers/video/font.h lib/expr.h lib/key_codes.h lib/path.h
+$(USER_DIR)/desk.elf: $(USER_DIR)/font.o $(USER_DIR)/lib/expr.o $(USER_DIR)/lib/path.o
 
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld Makefile
 	$(LD) -m elf_x86_64 -nostdlib -static -pie --no-dynamic-linker \
@@ -505,6 +515,21 @@ test-users-refused: $(ISO_IMAGE)
 	rm -f $(TEST_DISK).refused
 	truncate -s 64M $(TEST_DISK).refused
 	$(BOOT_TEST) --case users-refused --iso $(ISO_IMAGE) --disk $(TEST_DISK).refused
+
+# An ext2 disk (needs e2fsprogs): e2fsck must find nothing to say about what
+# was written, then it is marked as if a change had been cut short.
+test-ext2: $(ISO_IMAGE)
+	rm -rf $(TEST_DISK).ext2 $(BUILD_DIR)/ext2-tree
+	mkdir -p $(BUILD_DIR)/ext2-tree
+	echo "hello ext2" > $(BUILD_DIR)/ext2-tree/hello.txt
+	mke2fs -q -t ext2 -E root_owner=0:0 -L AUREON-EXT2 -d $(BUILD_DIR)/ext2-tree $(TEST_DISK).ext2 64M
+	debugfs -w -R "sif /hello.txt uid 0" $(TEST_DISK).ext2 # whoever builds this
+	$(BOOT_TEST) --case ext2 --iso $(ISO_IMAGE) --disk $(TEST_DISK).ext2
+	e2fsck -fn $(TEST_DISK).ext2
+	debugfs -R "dump /d/sh $(BUILD_DIR)/ext2-tree/sh" $(TEST_DISK).ext2
+	cmp $(USER_DIR)/sh.elf $(BUILD_DIR)/ext2-tree/sh
+	debugfs -w -R "ssv state 0" $(TEST_DISK).ext2
+	$(BOOT_TEST) --case ext2-marked --iso $(ISO_IMAGE) --disk $(TEST_DISK).ext2
 
 # Install on a blank disk from the ISO, then boot that disk alone.
 test-install: $(ISO_IMAGE)

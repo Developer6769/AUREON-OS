@@ -78,16 +78,21 @@ firmware and Limine into its own C kernel, which:
   the network address is in: on opening, every 30 minutes, and on W or a
   click), and
   a mouse pointer (PS/2 mouse on IRQ 12);
+- has windows in user space too: `desk` is a program that takes the screen
+  and shows up to three terminals, each with a shell, the files (browse,
+  read, run, delete), a calculator and the system's state (Ctrl+T, F, K, S;
+  Ctrl+N, Ctrl+W, Ctrl+Q; or the mouse);
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
-  done starts a shell of 87 commands (`help`, `echo`, `version`, `uptime`,
+  done starts a shell of 85 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,
   `reboot`, `shutdown`, and the file commands `ls`, `cd`, `pwd`, `mkdir`,
   `touch`, `cat`, `write`, `append`, `cp`, `mv`, `rm` over one tree: a
   filesystem in memory with the SATA disk's FAT12, FAT16 or FAT32 volume
   (long file names, readable by mtools and other systems) mounted at
-  `/disk`, or, on a disk without FAT, its ext2 volume, read-only (ext2
-  revision 0/1, 1-4 KiB blocks; no extents, so not ext3/ext4 with a
-  journal or extents); `disk`, `mount`, `umount`, `mounts`, `format disk`, `df` and
+  `/disk`, or, on a disk without FAT, its ext2 volume, with its owners
+  and permission bits (ext2 revision 0/1, 1-4 KiB blocks; no extents, so
+  not ext3/ext4 with a journal or extents; read-only after a change was cut
+  short, until `e2fsck` on another system); `disk`, `mount`, `umount`, `mounts`, `format disk`, `df` and
   `checkfs` (finds lost clusters, broken and cross-linked chains; `-f`
   frees lost clusters) for the disk; `install`, which copies the running
   system onto the disk so it boots by itself, without the ISO; the text tools `head`,

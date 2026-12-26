@@ -24,20 +24,16 @@ static struct accounts accounts; /* changed by the shell's thread only */
 static struct spinlock accounts_lock = SPINLOCK_INIT("users: lock taken twice on one CPU");
 static bool damaged; /* the disk's table cannot be read: nobody gets in */
 
-static bool disk_keeps_files(void)
-{
-    return vfs_disk_type()[0] == 'F'; /* FAT12, FAT16 or FAT32 */
-}
-
 /* ---- The table ------------------------------------------------------------- */
 
 void users_load(void)
 {
     void *text;
     size_t size;
-    if (!disk_keeps_files()) {
+    if (vfs_disk_type()[0] == '\0') {
         return;
     }
+    /* From a read-only disk too: without them the machine is open to anyone. */
     const enum vfs_error error = vfs_read_all(ACCOUNTS_PATH, &text, &size);
     if (error == VFS_NOT_FOUND) {
         return;
@@ -55,9 +51,9 @@ void users_load(void)
  * if it is not kept. */
 static bool save(const char *command)
 {
-    if (!disk_keeps_files()) {
+    if (!vfs_disk_keeps_files()) {
         console_write(command);
-        console_write(": kept until the machine stops: no FAT disk at " VFS_DISK_PATH "\n");
+        console_write(": kept until the machine stops: no disk to write at " VFS_DISK_PATH "\n");
         return false;
     }
     char *text = kmalloc(ACCOUNTS_TEXT_MAX);
@@ -70,7 +66,19 @@ static bool save(const char *command)
     sched_set_current_uid(0);
     enum vfs_error error = vfs_mkdir(ACCOUNTS_DIRECTORY);
     if (error == VFS_OK || error == VFS_EXISTS) {
-        error = vfs_write(ACCOUNTS_PATH, text, accounts_format(&accounts, text), false);
+        /* For root alone before there is anything in it. FAT has no bits: there
+         * the path says so. */
+        struct vfs_stat stat;
+        error = vfs_stat(ACCOUNTS_PATH, &stat);
+        if (error == VFS_NOT_FOUND) {
+            error = vfs_write(ACCOUNTS_PATH, "", 0, false);
+        }
+        if (error == VFS_OK) {
+            error = vfs_chmod(ACCOUNTS_PATH, 0600);
+        }
+        if (error == VFS_OK || error == VFS_NO_OWNERS) {
+            error = vfs_write(ACCOUNTS_PATH, text, accounts_format(&accounts, text), false);
+        }
     }
     sched_set_current_uid(uid);
     kfree(text);
@@ -136,7 +144,7 @@ static void directory_of(const char *parent, char out[USERS_HOME_SIZE])
 
 void users_home(char out[USERS_HOME_SIZE])
 {
-    const bool on_disk = disk_keeps_files() && sched_current_uid() != 0;
+    const bool on_disk = vfs_disk_keeps_files() && sched_current_uid() != 0;
     directory_of(on_disk ? VFS_DISK_PATH "/home" : "/home", out);
 }
 
@@ -177,7 +185,7 @@ static void become(uint32_t uid)
     users_home(home);
     users_run_directory(run);
     sched_set_current_uid(0);
-    if (disk_keeps_files()) {
+    if (vfs_disk_keeps_files()) {
         (void)vfs_mkdir(VFS_DISK_PATH "/home");
     }
     make_private(home, uid);
@@ -381,7 +389,7 @@ void users_command_remove(const char *name)
     const bool enabled = spin_lock_irqsave(&accounts_lock);
     accounts_remove(&accounts, account);
     spin_unlock_irqrestore(&accounts_lock, enabled);
-    say("deluser", "removed; the files are root's now, or nobody's in memory: ", name);
+    say("deluser", "removed; the files are root's now on FAT, nobody's elsewhere: ", name);
     (void)save("deluser");
 }
 

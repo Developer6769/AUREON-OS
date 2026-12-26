@@ -27,6 +27,7 @@
 #include "kernel/console.h"
 #include "kernel/net.h"
 #include "kernel/sched.h"
+#include "kernel/screen.h"
 #include "kernel/tcp.h"
 #include "kernel/users.h"
 #include "kernel/vfs.h"
@@ -2124,8 +2125,8 @@ static void wait_key_or_click(char *key)
 /* Run `what` (host->run, host->edit) on the text console. */
 static void on_console(void (*what)(const char *), const char *argument, bool wait)
 {
-    fb_console_set_hidden(false);
-    shown_valid = false; /* the console draws over the desktop */
+    screen_give(sched_current_id()); /* the command may take it */
+    shown_valid = false;             /* the console draws over the desktop */
     console_clear();
     what(argument);
     if (wait) {
@@ -2138,7 +2139,9 @@ static void on_console(void (*what)(const char *), const char *argument, bool wa
         struct mouse_state m;
         mouse_take(&m);
     }
-    fb_console_set_hidden(true);
+    while (!screen_take()) { /* a program left in the background has it */
+        sched_sleep(REFRESH_TICKS);
+    }
 }
 
 static void select_icon(size_t i)
@@ -2823,7 +2826,7 @@ static bool click(bool twice)
 
 bool desktop_run(const struct desktop_host *desktop_host)
 {
-    if (!allocate()) {
+    if (!allocate() || !screen_take()) {
         return false;
     }
     host = desktop_host;
@@ -2854,7 +2857,6 @@ bool desktop_run(const struct desktop_host *desktop_host)
         seen_x = m.x;
         seen_y = m.y;
     }
-    fb_console_set_hidden(true);
     char clock[48] = "", now[48];
     uint64_t next_refresh = pit_ticks() + REFRESH_TICKS;
     const uint64_t second = 1000000000ull / pit_tick_length_ns();
@@ -2949,7 +2951,7 @@ bool desktop_run(const struct desktop_host *desktop_host)
         }
     }
     wait_finish(&input_wait);
-    fb_console_set_hidden(false);
+    screen_give(sched_current_id());
     console_write("[desktop] back to the shell\n");
     return true;
 }
