@@ -442,14 +442,16 @@ int tcp_connect(net_ip ip, uint16_t port, uint64_t timeout_ms)
         net_unlock();
         return TCP_NO_RESOURCES;
     }
+    /* Before anything waits, and so lets the receiver look at `c`: an
+     * answer must acknowledge this number, which only the peer is told. */
+    const uint32_t initial = initial_sequence();
+    c->send_unacked = initial;
+    c->send_next = initial + 1; /* the SYN */
     if (!net_next_hop_locked(ip, c->remote_mac)) {
         release(c);
         net_unlock();
         return TCP_NO_ROUTE;
     }
-    const uint32_t initial = initial_sequence();
-    c->send_unacked = initial;
-    c->send_next = initial + 1; /* the SYN */
     const uint64_t until = net_now_ms() + timeout_ms;
     int result = TCP_TIMEOUT;
     while (net_now_ms() < until) {
