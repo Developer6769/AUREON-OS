@@ -368,8 +368,10 @@ static void reap(void)
         if (t->killed && t->space == 0 && t->locks_held == 0 && now >= t->kill_deadline &&
             (t->state == SCHED_READY || t->state == SCHED_SLEEPING)) {
             struct spinlock *home = lock_home(t);
-            const bool end =
-                t->on_cpu == 0 && (t->state == SCHED_READY || t->state == SCHED_SLEEPING);
+            /* All of it again: until its queue was locked it could run, and
+             * take a mutex that nobody would then ever unlock. */
+            const bool end = t->on_cpu == 0 && t->locks_held == 0 &&
+                             (t->state == SCHED_READY || t->state == SCHED_SLEEPING);
             if (end) {
                 t->state = SCHED_DEAD;
                 __atomic_store_n(&ended_by_reap, 1, __ATOMIC_SEQ_CST);
