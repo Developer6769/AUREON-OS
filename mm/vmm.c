@@ -544,7 +544,11 @@ static void free_pages(uint64_t address, unsigned int pages)
         }
     }
     unmap_and_free(address, pages);
-    if (!va_range_free(&alloc_area, range, ((uint64_t)pages + 1) * PAGING_PAGE_SIZE)) {
+    /* shortcut: with VMM_ALLOC_RANGES holes there is no entry for one more, and
+     * its addresses (not its memory) are lost, out of 64 GiB; keep the holes in
+     * a tree when a machine runs long enough to use that up. */
+    if (!va_range_free(&alloc_area, range, ((uint64_t)pages + 1) * PAGING_PAGE_SIZE) &&
+        alloc_area.count < alloc_area.capacity) {
         panic("vmm_free_pages: the address range was not allocated");
     }
 }

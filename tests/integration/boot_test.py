@@ -1215,6 +1215,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}memtest exhaust"),
         r"memtest: the least memory free was [0-9]{1,4} kB",
         lit("memtest: and the machine still works")]),
+    (keys_for("memtest holes") + ("ret",), [
+        lit(f"{PROMPT}memtest holes"),
+        lit("memtest: 700 files made, every other one removed, then the rest")]),
     (keys_for("memtest aslr") + ("ret",), [
         lit(f"{PROMPT}memtest aslr"),
         lit("memtest: the code, stack and mmap addresses differ between runs")]),

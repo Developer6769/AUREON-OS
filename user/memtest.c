@@ -282,6 +282,33 @@ static int share(void)
     return 0;
 }
 
+/* Leave more holes in the kernel's address space than it has room to list:
+ * files that each fill one chunk of its heap, and every other one removed. */
+static int holes(void)
+{
+    enum { FILES = 700, CHUNK_FILLED = 65488 };
+    char name[] = "/tmp/hole-000";
+    int made = 0;
+    for (int pass = 0; pass < 3; pass++) { /* make all, remove the even, the odd */
+        for (int i = pass == 2; i < FILES; i += pass == 0 ? 1 : 2) {
+            name[sizeof name - 4] = (char)('0' + i / 100);
+            name[sizeof name - 3] = (char)('0' + i / 10 % 10);
+            name[sizeof name - 2] = (char)('0' + i % 10);
+            if (pass > 0) {
+                remove(name);
+                continue;
+            }
+            const long fd = open(name, OPEN_WRITE);
+            made += seek(fd, CHUNK_FILLED - 1) >= 0 && write_at(fd, "x", 1) == 1;
+            close(fd);
+        }
+    }
+    print("memtest: ");
+    print_number((unsigned long)made);
+    print(" files made, every other one removed, then the rest\n");
+    return 0;
+}
+
 /* UDP ports: programs hold at most 8, each once, never the DHCP client's,
  * and closing gives a port back. */
 static int udp_ports(void)
@@ -343,6 +370,9 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "exhaust") == 0) {
         return exhaust();
+    }
+    if (argc == 2 && strcmp(argv[1], "holes") == 0) {
+        return holes();
     }
     if (argc > 1 && strcmp(argv[1], "udp") == 0) {
         return udp_ports();
