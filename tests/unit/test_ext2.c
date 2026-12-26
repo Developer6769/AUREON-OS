@@ -422,6 +422,29 @@ static void random_changes(const char *path, int rounds)
     free(image.bytes);
 }
 
+static void check_owned(void)
+{
+    /* What a user owns, wherever it is: contents, pointers, and its inodes. */
+    static const uint8_t many[100 * 1024];
+    const uint64_t each = fs.blocks_count / fs.inodes_count + 1;
+    const uint64_t data = sizeof many / fs.block_size;
+    uint64_t owned;
+    CHECK_EQ(ext2_owned_blocks(&fs, 70001, &owned), EXT2_OK);
+    CHECK_EQ(owned, 0);
+    CHECK_EQ(ext2_mkdir(&fs, "/theirs", 70001), EXT2_OK);
+    CHECK_EQ(ext2_write(&fs, "/theirs/many", many, sizeof many, false, 70001), EXT2_OK);
+    CHECK_EQ(ext2_write(&fs, "/theirs/none", "", 0, false, 70001), EXT2_OK);
+    CHECK_EQ(ext2_owned_blocks(&fs, 70001, &owned), EXT2_OK);
+    CHECK_EQ(owned, 3 * each + 1 + data + 1); /* a directory's block, one of pointers */
+    CHECK_EQ(ext2_owned_blocks(&fs, 70001 - 65536, &owned), EXT2_OK);
+    CHECK_EQ(owned, 0);
+    CHECK_EQ(ext2_remove(&fs, "/theirs/many"), EXT2_OK);
+    CHECK_EQ(ext2_remove(&fs, "/theirs/none"), EXT2_OK);
+    CHECK_EQ(ext2_remove(&fs, "/theirs"), EXT2_OK);
+    CHECK_EQ(ext2_owned_blocks(&fs, 70001, &owned), EXT2_OK);
+    CHECK_EQ(owned, 0);
+}
+
 static void check_changes(const char *path)
 {
     struct image image = load(path);
@@ -439,6 +462,8 @@ static void check_changes(const char *path)
     CHECK_EQ(st.uid, 5);
     CHECK_EQ(st.mode, 0600);
     CHECK_EQ(holds("/mine", (const uint8_t *)"abcdef", 6), true);
+
+    check_owned();
 
     /* What is refused changes nothing: not one write. */
     log_length = 0;

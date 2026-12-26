@@ -38,10 +38,11 @@ static bool disk_keeps_files; /* it could be written when it was mounted */
  * file or directory counts as besides its bytes. */
 #define USER_MEMORY_FILES_MAX (16u << 20)
 #define USER_NODE_BYTES       1024u
-/* What one user's home on the disk may take, root's excepted: a half. At most
- * `disk_used` clusters are in use by `disk_used_uid`: each write adds what it
- * may take, a removal takes nothing off, and the home is counted afresh when
- * the limit is reached. 0: nobody's is known. */
+/* What one user may take of the disk, root excepted: a half, by the home on
+ * FAT, by what the user owns on ext2. At most `disk_used` clusters or blocks
+ * are in use by `disk_used_uid`: each write adds what it may take, a removal
+ * takes nothing off, and all is counted afresh when the limit is reached. 0:
+ * nobody's is known. */
 #define USER_DISK_SHARE 2u
 static uint32_t disk_used_uid;
 static uint64_t disk_used;
@@ -1025,6 +1026,60 @@ static bool may_grow(const struct ramfs_node *file, size_t bytes)
     return used <= USER_MEMORY_FILES_MAX && bytes <= USER_MEMORY_FILES_MAX - used;
 }
 
+/* What `uid` has on the disk, counted; false if it cannot be. */
+static bool count_disk_used(uint32_t uid, uint64_t *used)
+{
+    if (disk_is_ext2) {
+        return ext2_owned_blocks(&disk_ext2, uid, used) == EXT2_OK;
+    }
+    char home[ACCOUNT_NAME_MAX + 8] = "/home/";
+    users_name(uid, home + 6);
+    uint32_t *queue = kmalloc(FAT_TREE_QUEUE * sizeof *queue);
+    uint32_t clusters = 0;
+    const bool counted =
+        queue != NULL && fat_tree_clusters(&disk_fs, home, queue, &clusters) == FAT_OK;
+    kfree(queue);
+    *used = clusters;
+    return counted; /* no: a damaged home, or too many directories */
+}
+
+/* Whether `uid` may take `grows` more of the `all` there are; then they count. */
+static bool disk_share_allows(uint32_t uid, uint64_t grows, uint64_t all)
+{
+    const uint64_t most = all / USER_DISK_SHARE;
+    if (disk_used_uid != uid || disk_used + grows > most) {
+        uint64_t used;
+        if (!count_disk_used(uid, &used)) {
+            return false;
+        }
+        disk_used_uid = uid;
+        disk_used = used;
+    }
+    if (disk_used + grows > most) {
+        return false;
+    }
+    disk_used += grows;
+    return true;
+}
+
+/* As disk_may_grow(), on ext2, for a write of `size` bytes or a new directory.
+ * shortcut: counts blocks that are there already as new, so the last few
+ * writes below the limit may be refused; ask for the file's own blocks if
+ * large files are written over in place there. */
+static bool ext2_may_grow(uint64_t size)
+{
+    const uint32_t uid = sched_current_uid();
+    if (uid == 0) {
+        disk_used_uid = 0; /* root may give files away */
+        return true;
+    }
+    /* With the blocks of pointers, the directory's, and the inode's share. */
+    const uint64_t blocks = size / disk_ext2.block_size;
+    const uint64_t grows =
+        blocks + blocks / 128 + 12 + disk_ext2.blocks_count / disk_ext2.inodes_count;
+    return disk_share_allows(uid, grows, disk_ext2.blocks_count);
+}
+
 /* May the running user write to `path` on the FAT disk, a file that then has
  * `size` bytes, or `added` to what it has? `spare`: clusters besides, for the
  * directory it is in. The tree is locked. */
@@ -1044,26 +1099,7 @@ static bool disk_may_grow(const char *path, uint64_t size, uint64_t added, uint3
     if (grows == 0) {
         return true;
     }
-    const uint64_t most = disk_fs.cluster_count / USER_DISK_SHARE;
-    if (disk_used_uid != uid || disk_used + grows > most) {
-        char home[ACCOUNT_NAME_MAX + 8] = "/home/";
-        users_name(uid, home + 6);
-        uint32_t *queue = kmalloc(FAT_TREE_QUEUE * sizeof *queue);
-        uint32_t used;
-        const bool counted =
-            queue != NULL && fat_tree_clusters(&disk_fs, home, queue, &used) == FAT_OK;
-        kfree(queue);
-        if (!counted) {
-            return false; /* a damaged home, or too many directories */
-        }
-        disk_used_uid = uid;
-        disk_used = used;
-    }
-    if (disk_used + grows > most) {
-        return false;
-    }
-    disk_used += grows;
-    return true;
+    return disk_share_allows(uid, grows, disk_fs.cluster_count);
 }
 
 enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append)
@@ -1090,6 +1126,9 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
     if (disk_path != NULL && disk_is_ext2) {
         if (size > 0xffffffffu) {
             return unlock(VFS_TOO_BIG);
+        }
+        if (!ext2_may_grow(size)) {
+            return unlock(VFS_FULL);
         }
         return unlock(from_ext2(ext2_write(changing_ext2(), disk_path, data, (uint32_t)size, append,
                                            sched_current_uid())));
@@ -1125,6 +1164,9 @@ static enum vfs_error disk_write_at(const char *path, uint32_t offset, const voi
         return denied;
     }
     if (disk_is_ext2) {
+        if (!ext2_may_grow(size)) {
+            return VFS_FULL;
+        }
         return from_ext2(ext2_write_at(changing_ext2(), on_disk(path), offset, data, size));
     }
     if (!disk_may_grow(on_disk(path), (uint64_t)offset + size, 0, 0)) {
@@ -1178,6 +1220,9 @@ enum vfs_error vfs_mkdir(const char *path)
     }
     const char *disk_path = on_disk(path);
     if (disk_path != NULL && disk_is_ext2) {
+        if (!ext2_may_grow(disk_ext2.block_size)) {
+            return unlock(VFS_FULL);
+        }
         return unlock(from_ext2(ext2_mkdir(changing_ext2(), disk_path, sched_current_uid())));
     }
     if (disk_path != NULL) {

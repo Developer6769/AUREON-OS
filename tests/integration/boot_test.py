@@ -2178,6 +2178,10 @@ EXT2_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (type_line("ls -l"), [lit(f"{ALICE}ls -l"), r"-rw-r-----  alice +5  mine"]),
     (type_line("ls -l /disk/home"), [
         lit(f"{ALICE}ls -l /disk/home"), r"drwx------  alice +[0-9]+  alice/"]),
+    # Half of 64 MiB is all a user gets, whatever is free.
+    (type_line("memtest fill"), [
+        lit(f"{ALICE}memtest fill"),
+        r"memtest: the disk took 3[01] MiB, and more when they were gone"]),
     (type_line("shutdown"), [lit(f"{ALICE}shutdown"), *SHUTDOWN_STEP[1][1:]]),
 ]
 # The same disk, as after a change cut short: read only, but the accounts on

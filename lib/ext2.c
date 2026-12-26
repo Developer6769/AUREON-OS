@@ -452,6 +452,32 @@ enum ext2_result ext2_stat(struct ext2_fs *fs, const char *path, struct ext2_sta
     return r;
 }
 
+enum ext2_result ext2_owned_blocks(struct ext2_fs *fs, uint32_t uid, uint64_t *blocks)
+{
+    const uint32_t per_block = fs->block_size / fs->inode_size;
+    uint64_t inodes = 0, sectors = 0;
+    for (uint64_t first = 1; first <= fs->inodes_count;) {
+        uint32_t block, offset;
+        enum ext2_result r = find_inode(fs, (uint32_t)first, &block, &offset);
+        if (r != EXT2_OK || (r = read_block(fs, block)) != EXT2_OK) {
+            return r;
+        }
+        /* The rest of this block, or of the group, whose table ends in it. */
+        const uint64_t in_group = fs->inodes_per_group - (first - 1) % fs->inodes_per_group;
+        for (uint32_t i = offset / fs->inode_size, left = (uint32_t)in_group;
+             i < per_block && left > 0 && first <= fs->inodes_count; i++, left--, first++) {
+            const uint8_t *raw = fs->block + i * fs->inode_size;
+            if (le16(raw + 26) != 0 && (le16(raw + 2) | (uint32_t)le16(raw + 120) << 16) == uid) {
+                inodes++;
+                sectors += le32(raw + 28);
+            }
+        }
+    }
+    *blocks = sectors / (fs->block_size / EXT2_SECTOR_SIZE) +
+              inodes * (fs->blocks_count / fs->inodes_count + 1);
+    return EXT2_OK;
+}
+
 struct listing {
     ext2_list_fn callback;
     void *context;

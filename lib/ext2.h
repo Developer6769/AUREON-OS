@@ -118,6 +118,11 @@ enum ext2_result ext2_stat(struct ext2_fs *fs, const char *path, struct ext2_sta
 enum ext2_result ext2_list(struct ext2_fs *fs, const char *path, ext2_list_fn callback,
                            void *context);
 
+/* What `uid` owns, in blocks: the contents, and for each file or directory its
+ * share of the volume too (blocks per inode), so that the inodes cannot be
+ * used up by files with nothing in them. Reads every inode table. */
+enum ext2_result ext2_owned_blocks(struct ext2_fs *fs, uint32_t uid, uint64_t *blocks);
+
 /* Read up to `size` bytes of file `path` from `offset`; *done gets how
  * many were read (fewer at the end of the file). */
 enum ext2_result ext2_read(struct ext2_fs *fs, const char *path, uint64_t offset, void *buffer,

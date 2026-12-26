@@ -311,6 +311,24 @@ static int holes(void)
 
 /* A user's half of the disk (the test's has 62 MiB): one file of 16 MiB in
  * the working directory fits and a second does not, until the first goes. */
+static int disk_fill(void)
+{
+    static const char some[256 * 1024];
+    unsigned long quarters = 0;
+    while (append_file("fill", some, sizeof some) >= 0) {
+        quarters++;
+    }
+    const long more = append_file("fill-2", some, sizeof some);
+    remove("fill");
+    print("memtest: the disk took ");
+    print_number(quarters / 4);
+    print(more < 0 && append_file("fill-2", some, sizeof some) >= 0
+              ? " MiB, and more when they were gone\n"
+              : " MiB: WRONG\n");
+    remove("fill-2");
+    return 0;
+}
+
 static int disk_share(void)
 {
     static const char *const names[] = {"share-a", "share-b", "share-b"};
@@ -395,6 +413,9 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "disk") == 0) {
         return disk_share();
+    }
+    if (argc == 2 && strcmp(argv[1], "fill") == 0) {
+        return disk_fill();
     }
     if (argc == 2 && strcmp(argv[1], "holes") == 0) {
         return holes();
