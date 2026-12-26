@@ -3338,7 +3338,8 @@ static bool run_program(size_t argc, char **argv, bool background)
     char *envp[PROCESS_ENVC_MAX];
     const size_t envc = environment(envp, PROCESS_ENVC_MAX);
     const uint32_t before = background ? 0 : process_set_front(PROCESS_NOT_YET);
-    const uint32_t id = process_spawn(name, data, size, argc, argv, envc, envp, NULL, NULL, 0, &error);
+    const uint32_t id =
+        process_spawn(name, data, size, argc, argv, envc, envp, NULL, NULL, 0, &error);
     if (!background) {
         process_set_front(id);
     }
