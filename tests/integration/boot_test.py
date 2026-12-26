@@ -1209,6 +1209,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         r"\[process\] memtest: page fault at rip=0x[0-9a-f]+, address 0x00001[0-9a-f]{11}; "
         r"process ended"]),
     # ASLR: each program's stack and mmap regions are somewhere else.
+    # All of the machine's memory taken: programs fail, not the kernel.
+    (keys_for("memtest exhaust") + ("ret",), [
+        lit(f"{PROMPT}memtest exhaust"),
+        r"memtest: the least memory free was [0-9]{1,4} kB",
+        lit("memtest: and the machine still works")]),
     (keys_for("memtest aslr") + ("ret",), [
         lit(f"{PROMPT}memtest aslr"),
         lit("memtest: the code, stack and mmap addresses differ between runs")]),

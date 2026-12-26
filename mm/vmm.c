@@ -495,8 +495,15 @@ static uint64_t alloc_pages(unsigned int pages)
         }
         uint64_t *contents = pmm_physical_to_virtual(page);
         memset(contents, 0, PAGING_PAGE_SIZE);
-        if (vmm_map_page(address + (uint64_t)i * PAGING_PAGE_SIZE, page,
-                         PTE_WRITABLE | PTE_NO_EXECUTE) != PAGE_TABLE_OK) {
+        const enum page_table_result mapped = vmm_map_page(address + (uint64_t)i * PAGING_PAGE_SIZE,
+                                                           page, PTE_WRITABLE | PTE_NO_EXECUTE);
+        if (mapped == PAGE_TABLE_NO_MEMORY) { /* none left for a page table */
+            pmm_free_page(page);
+            unmap_and_free(address, i);
+            va_range_free(&alloc_area, range, range_size);
+            return 0;
+        }
+        if (mapped != PAGE_TABLE_OK) {
             panic("vmm_alloc_pages: a fresh address range was already mapped");
         }
     }

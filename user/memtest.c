@@ -291,8 +291,44 @@ static int udp_ports(void)
     return !whole;
 }
 
+/* Fill the machine's memory with 30 MiB programs, then start as many more
+ * as will: each may fail or be ended, but the kernel goes on. Root only. */
+static int exhaust(void)
+{
+    static char *const hold_args[] = {"memtest", "hold", NULL};
+    static char *const idle_args[] = {"memtest", "idle", NULL};
+    const struct spawn_io quiet = {environ, -1, open("/dev/null", OPEN_WRITE)};
+    long children[48];
+    const long before = mem_free();
+    long least = before;
+    for (int i = 0; i < 48; i++) {
+        children[i] = spawn_io("/bin/memtest", i % 4 != 3 ? hold_args : idle_args, &quiet);
+        sleep_ms(50);
+        const long now = mem_free();
+        least = now < least ? now : least;
+    }
+    for (int i = 0; i < 48; i++) {
+        if (children[i] > 0) {
+            kill(children[i]);
+            wait_program(children[i]);
+        }
+    }
+    close(quiet.out_fd);
+    print("memtest: the least memory free was ");
+    print_number((unsigned long)least);
+    print(" kB\n");
+    char *const hello[] = {"memtest", "where", NULL};
+    const long id = spawn_program("/bin/memtest", hello);
+    print(id > 0 && wait_program(id) == 0 ? "memtest: and the machine still works\n"
+                                          : "memtest: no program starts any more\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "exhaust") == 0) {
+        return exhaust();
+    }
     if (argc > 1 && strcmp(argv[1], "udp") == 0) {
         return udp_ports();
     }
