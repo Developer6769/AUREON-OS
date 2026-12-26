@@ -551,7 +551,7 @@ static void fill_system(struct window *w)
 #define LIST_ROWS   (ROWS - 2) /* between the path and the keys */
 
 static char folder[PATH_MAX_LENGTH + 1] = "/";
-static char entries[ENTRIES_MAX][128]; /* "name", or "name/" for a directory */
+static char entries[ENTRIES_MAX][NAME_SIZE]; /* "name", or "name/" for a directory */
 static int entry_count, selected, top_entry;
 static char viewed[64 * 1024]; /* the text of the file being looked at */
 static long viewed_size = -1;  /* -1: the list is shown */
@@ -576,7 +576,7 @@ static void read_folder(void)
         copy_string(files_message, error_name(dir), sizeof files_message);
         return;
     }
-    char name[128];
+    char name[NAME_SIZE];
     while (entry_count < ENTRIES_MAX && readdir(dir, name, sizeof name) > 0) {
         int at = entry_count++;
         for (; at > 0 && before(name, entries[at - 1]); at--) {

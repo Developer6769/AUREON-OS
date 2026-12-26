@@ -2150,6 +2150,7 @@ USERS_AGAIN_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 # user, whose files are kept from each other by the disk's own bits.
 EXT2_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     refused(PROMPT, "cat /disk/hello.txt", "hello ext2"),
+    (type_line("/bin/ls /disk"), [lit(f"{PROMPT}/bin/ls /disk"), r"z{200}"]),
     refused(PROMPT, "install",
             "install: no FAT disk at /disk (type 'format disk' to make one)"),
     (type_line("mkdir /disk/d"), [lit(f"{PROMPT}mkdir /disk/d")]),

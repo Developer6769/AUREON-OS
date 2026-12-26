@@ -522,6 +522,7 @@ test-ext2: $(ISO_IMAGE)
 	rm -rf $(TEST_DISK).ext2 $(BUILD_DIR)/ext2-tree
 	mkdir -p $(BUILD_DIR)/ext2-tree
 	echo "hello ext2" > $(BUILD_DIR)/ext2-tree/hello.txt
+	touch $(BUILD_DIR)/ext2-tree/$$(printf 'z%.0s' $$(seq 200)) # longer than ls had room for
 	mke2fs -q -t ext2 -E root_owner=0:0 -L AUREON-EXT2 -d $(BUILD_DIR)/ext2-tree $(TEST_DISK).ext2 64M
 	debugfs -w -R "sif /hello.txt uid 0" $(TEST_DISK).ext2 # whoever builds this
 	$(BOOT_TEST) --case ext2 --iso $(ISO_IMAGE) --disk $(TEST_DISK).ext2

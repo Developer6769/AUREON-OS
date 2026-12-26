@@ -11,7 +11,7 @@ static int list_dir(const char *path)
         print_error("ls", path, dir);
         return 1;
     }
-    char name[128];
+    char name[NAME_SIZE];
     long got;
     while ((got = readdir(dir, name, sizeof name)) > 0) {
         print(name);

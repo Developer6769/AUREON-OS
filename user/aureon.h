@@ -313,6 +313,8 @@ static inline long dup(long fd)
     return syscall3(SYS_DUP, fd, 0, 0);
 }
 
+#define NAME_SIZE 257 /* room for any name readdir gives, with its '/' and NUL */
+
 /* The next entry of a directory opened with OPEN_DIRECTORY: its name (with
  * '/' after a directory's) and NUL; its length, 0 after the last. */
 static inline long readdir(long fd, char *buffer, size_t size)
