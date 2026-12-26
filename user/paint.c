@@ -58,7 +58,7 @@ int main(void)
 {
     window = window_open();
     if (window == NULL) {
-        print("paint: needs a window: open it from Files in desk, or type desk /bin/paint\n");
+        print("paint: needs a window: start it in desk, from Files or a terminal\n");
         return 1;
     }
     fill(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, PAPER);

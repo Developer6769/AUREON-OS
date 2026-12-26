@@ -378,7 +378,7 @@ $(USER_DIR)/font.o: drivers/video/font.c drivers/video/font.h Makefile
 	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
 
 $(USER_DIR)/desk.o: USER_CFLAGS += -I.
-$(USER_DIR)/paint.o: user/window.h
+$(USER_DIR)/paint.o $(USER_DIR)/sh.o $(USER_DIR)/fault.o: user/window.h
 $(USER_DIR)/desk.o: user/window.h drivers/video/font.h lib/expr.h lib/key_codes.h lib/path.h
 $(USER_DIR)/desk.elf: $(USER_DIR)/font.o $(USER_DIR)/lib/expr.o $(USER_DIR)/lib/path.o
 

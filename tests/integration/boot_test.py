@@ -1349,6 +1349,21 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(330, 300, 0xe04040), "q",
         DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
          lit("desk: 2 terminals were open")]),
+    # Started in a terminal, its picture covers the terminal until it ends, and
+    # the shell goes on. A program that writes nonsense to its window, prints a
+    # lot and hangs does not stop desk: another terminal works beside it.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),) + keys_for("paint") + ("ret",
+      PixelCheck(60, 100, 0xf4f4f0), "4", "f", PixelCheck(60, 100, 0xe0b020), "q",
+      PixelCheck(730, 440, 0x10131c)) + keys_for("echo after paint > /tmp/w1") + ("ret",)
+     + keys_for("fault window") + ("ret", DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),
+      "a 100", "mouse_move 5 5", "ctrl-t", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"))
+     + keys_for("echo beside it > /tmp/w2") + ("ret", "ctrl-n",
+      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-w",
+      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-q"), [
+         lit("desk: 2 terminals were open")]),
+    (keys_for("cat /tmp/w1 /tmp/w2") + ("ret",), [
+        lit(f"{PROMPT}cat /tmp/w1 /tmp/w2"), lit("after paint"), lit("beside it")]),
     # Only the program in front has the screen and the keys, with what it
     # started; the screen is back when it ends, whoever had it.
     (keys_for("desk &") + ("ret",), [

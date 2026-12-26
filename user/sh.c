@@ -14,6 +14,7 @@
  * are found in /bin, then /sbin, unless the name has a '/'.
  */
 #include "aureon.h"
+#include "window.h"
 
 #define LINE_MAX     256
 #define WORDS_MAX    32
@@ -384,6 +385,8 @@ static void close_if(long fd)
     }
 }
 
+static struct window_memory *window; /* of the terminal; NULL: it has none */
+
 /* Run the stages joined by pipes; wait for them unless in the background. */
 static void run(struct stage *stages, int count, int background)
 {
@@ -392,7 +395,7 @@ static void run(struct stage *stages, int count, int background)
     }
     long ids[STAGES_MAX];
     long previous_read = -1;
-    int started = 0;
+    int started = 0, lent = 0;
     for (int i = 0; i < count; i++) {
         struct stage *s = &stages[i];
         long fds[2] = {-1, -1};
@@ -423,8 +426,11 @@ static void run(struct stage *stages, int count, int background)
                 print(": not found\n");
                 id = -1;
             } else {
-                const struct spawn_io io = {environment(), in, out};
-                id = spawn_io(path, s->argv, &io);
+                /* A program alone in front may draw in the terminal's window. */
+                const struct spawn_share share = {{environment(), in, out}, window};
+                lent = window != NULL && count == 1 && !background && in < 0 && out < 0;
+                id =
+                    lent ? spawn_shared(path, s->argv, &share) : spawn_io(path, s->argv, &share.io);
                 if (id < 0) {
                     print_error("sh", s->argv[0], id);
                 }
@@ -459,6 +465,9 @@ static void run(struct stage *stages, int count, int background)
         if (i == started - 1 && started == count) {
             last_status = status < 0 ? 127 : status;
         }
+    }
+    if (lent && window->opened != 0) {
+        window_close(window); /* it may have crashed */
     }
 }
 
@@ -571,6 +580,11 @@ int main(int argc, char **argv)
         return (int)last_status;
     }
     interactive = argc == 1;
+    unsigned long length;
+    const long memory = shared(&length);
+    if (memory >= 0 && length >= sizeof *window) {
+        window = (struct window_memory *)memory;
+    }
     char line[LINE_MAX];
     for (;;) {
         if (interactive) {

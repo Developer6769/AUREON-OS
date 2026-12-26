@@ -6,11 +6,12 @@
  *   struct window_input input;
  *   while (window_wait(w, &input)) { ... }
  *
- * desk shares a struct window_memory with each program it starts. The two
- * pipes that are the program's standard input and output only say that there
- * is something new in it: a byte to the program for input, a byte (or more)
- * from it when it has drawn. So nothing it prints is seen once it has a window.
- * Neither side trusts what the other can write.
+ * desk shares a struct window_memory with each program it starts; a shell
+ * lends its own to the program it waits for, whose picture then covers the
+ * terminal until it ends. The two pipes that are the program's standard input
+ * and output only say that there is something new in the memory, with a NUL,
+ * which terminals and shells ignore. What the program prints is under the
+ * picture. Neither side trusts what the other can write.
  *
  * Not stable yet: programs outside this tree must expect it to change.
  */
@@ -30,7 +31,7 @@ struct window_input {
 };
 
 struct window_memory {
-    unsigned int opened;     /* by the program: it draws, and does not print */
+    unsigned int opened;     /* by the program: its picture is to be seen */
     unsigned int head, tail; /* inputs so far: put in, by desk; taken, by the program */
     struct window_input inputs[WINDOW_INPUTS];
     unsigned int pixels[WINDOW_HEIGHT][WINDOW_WIDTH]; /* 0x00RRGGBB */
@@ -39,7 +40,7 @@ struct window_memory {
 /* What was drawn is to be seen. Waits while desk is behind. */
 static inline void window_show(void)
 {
-    write("*", 1);
+    write("", 1); /* the NUL */
 }
 
 /* This program's window, black; NULL if it was not started by desk. */
@@ -51,9 +52,23 @@ static inline struct window_memory *window_open(void)
         return NULL;
     }
     struct window_memory *w = (struct window_memory *)address;
+    /* Another program may have had it before: not its picture, nor its input. */
+    for (int y = 0; y < WINDOW_HEIGHT; y++) {
+        for (int x = 0; x < WINDOW_WIDTH; x++) {
+            w->pixels[y][x] = 0;
+        }
+    }
+    w->tail = __atomic_load_n(&w->head, __ATOMIC_ACQUIRE);
     __atomic_store_n(&w->opened, 1, __ATOMIC_RELEASE);
     window_show();
     return w;
+}
+
+/* Take the picture away: for a shell, after the program it lent `w` to. */
+static inline void window_close(struct window_memory *w)
+{
+    __atomic_store_n(&w->opened, 0, __ATOMIC_RELEASE);
+    window_show();
 }
 
 /* Wait for a key or the mouse; 0 when the window is closed. */

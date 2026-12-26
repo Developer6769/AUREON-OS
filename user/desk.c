@@ -60,7 +60,7 @@ struct window {
     int ended;                    /* until a key */
     struct window_memory *memory; /* shared with the program, which writes what it
                                    * likes to it, at any time; NULL: none */
-    int picture;                  /* it draws there, and has no text */
+    int picture;                  /* what it draws there is shown, not its text */
     unsigned int inputs;          /* put there so far */
     char name[32];
     int column, row;
@@ -501,10 +501,9 @@ static void open_terminal(const char *path)
         return;
     }
     char *const args[] = {(char *)path, NULL};
-    /* A window to draw in, for all but the shell. Without memory for it the
-     * program still runs, with its text. */
-    const int is_shell = strcmp(path, "/bin/sh") == 0;
-    const long memory = is_shell ? -1 : share(sizeof(struct window_memory));
+    /* To draw in; a shell lends it to what it starts. Without memory for it
+     * the program still runs, with its text. */
+    const long memory = share(sizeof(struct window_memory));
     const struct spawn_share s = {{environ, in[0], out[1]}, (void *)memory};
     const long id = memory < 0 ? spawn_io(path, args, &s.io) : spawn_shared(path, args, &s);
     close(in[0]); /* the child has these: its end is then the pipes' */
@@ -523,7 +522,7 @@ static void open_terminal(const char *path)
     w->to = in[1];
     w->from = out[0];
     w->number = ++terminals_made;
-    w->hold = !is_shell;
+    w->hold = strcmp(path, "/bin/sh") != 0;
     const char *name = path;
     for (const char *c = path; *c != '\0'; c++) {
         name = *c == '/' ? c + 1 : name;
@@ -553,7 +552,7 @@ static void send_input(struct window *w, struct window_input input)
     w->memory->inputs[w->inputs++ % WINDOW_INPUTS] = input;
     __atomic_store_n(&w->memory->head, w->inputs, __ATOMIC_RELEASE);
     if (ready(1ul << w->to) > 0) { /* else it has bytes enough to wake it */
-        write_fd(w->to, "*", 1);
+        write_fd(w->to, "", 1);    /* the NUL */
     }
 }
 
@@ -1047,12 +1046,9 @@ static void read_programs(void)
             }
             continue;
         }
-        if (w->memory != NULL && __atomic_load_n(&w->memory->opened, __ATOMIC_ACQUIRE) != 0) {
-            w->picture = 1;
-        }
-        if (!w->picture) { /* else it only says that it drew */
-            put_text(w, text, (size_t)got);
-        }
+        w->picture =
+            w->memory != NULL && __atomic_load_n(&w->memory->opened, __ATOMIC_ACQUIRE) != 0;
+        put_text(w, text, (size_t)got); /* under the picture, if there is one */
         window_changed(w);
     }
 }

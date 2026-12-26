@@ -126,8 +126,8 @@ Dependencies are in brackets.
 7. **Desktop in user space:** begun: the screen and its input by system
    call, and `desk`, a program with terminals, files and a calculator in
    windows. A program started from it can have a window of its own, in memory
-   the two share (`user/window.h`, `paint`). Left: windows of other sizes and
-   for programs started in a terminal, what the kernel desktop has beyond
+   the two share (`user/window.h`, `paint`). One started in a terminal covers the
+   terminal with its picture. Left: windows of other sizes, what the kernel desktop has beyond
    that, and then the kernel desktop out of the kernel. [P1.2, 2.1]
 
 ### P3: advanced

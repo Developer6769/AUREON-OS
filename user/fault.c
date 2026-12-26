@@ -9,6 +9,7 @@
  * "many", runs 40 programs at once.
  */
 #include "aureon.h"
+#include "window.h"
 
 #define KERNEL_ADDRESS   0xffffffff80000000ul
 #define UNMAPPED_ADDRESS 0x0000100000000000ul
@@ -240,6 +241,35 @@ static int many(void)
     return started == MANY && ended == MANY ? 0 : 1;
 }
 
+/* What a program can do to desk with its window: write nonsense wherever it
+ * can, print a lot, and then neither read nor end. */
+static int bad_window(void)
+{
+    static char noise[4096];
+    struct window_memory *w = window_open();
+    if (w == NULL) {
+        return 1;
+    }
+    unsigned int random = 1;
+    for (int round = 0; round < 64; round++) {
+        volatile unsigned int *words = (volatile unsigned int *)w;
+        for (size_t i = 0; i < sizeof *w / sizeof *words; i += 1 + (size_t)round) {
+            words[i] = random = random * 1664525u + 1013904223u;
+        }
+        for (size_t i = 0; i < sizeof noise; i++) {
+            random = random * 1664525u + 1013904223u;
+            noise[i] = i % 8 == 0 ? 27 : i % 8 == 1 ? '[' : (char)(random >> 24);
+        }
+        write(noise, sizeof noise);
+    }
+    w->opened = 1;
+    window_show();
+    for (;;) {
+        w->tail = random = random * 1664525u + 1013904223u;
+        sleep_ms(10);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "null";
@@ -258,6 +288,9 @@ int main(int argc, char **argv)
     if (what[0] == 's') { /* one of many()'s */
         sleep_ms(1500);
         return 7;
+    }
+    if (what[0] == 'w') {
+        return bad_window();
     }
     if (what[0] == 'm') {
         return many();

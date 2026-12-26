@@ -169,6 +169,5 @@ The last line is the largest risk: every claim here is about QEMU with OVMF.
 ## Next
 
 0.3x has begun beside 0.2x: programs share memory with those they start, and
-`desk` shows windows of programs (`paint`). Next: windows of other sizes, and
-for programs started in a terminal; then the kernel desktop's windows, one
+`desk` shows windows of programs (`paint`). Next: windows of other sizes; then the kernel desktop's windows, one
 after another, as programs.
