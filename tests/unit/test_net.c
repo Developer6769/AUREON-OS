@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_net.c - Host tests for lib/net.c.
+ * tests/unit/test_net.c - Host tests for lib/net/net.c.
  */
-#include "lib/net.h"
+#include "lib/net/net.h"
 
 #include "unit_test.h"
 

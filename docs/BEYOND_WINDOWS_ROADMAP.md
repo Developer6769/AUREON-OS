@@ -3,7 +3,7 @@
 The strategy: which milestones lead from today's kernel to a desktop someone
 can use every day, in which order, and how to tell that one is reached.
 [ROADMAP.md](ROADMAP.md) has the engineering items and findings of now;
-[ENGINEERING_AUDIT.md](ENGINEERING_AUDIT.md) what the last audit left open.
+[ENGINEERING_AUDIT.md](history/ENGINEERING_AUDIT.md) what the last audit left open.
 
 The milestones are proposals. The version is **0.1.0-dev**, and nothing below
 is done unless it says so.
@@ -55,11 +55,11 @@ The last line is the largest risk: every claim here is about QEMU with OVMF.
 - **Dependencies:** 0.2x.
 - **Engineering tasks:** a window for any program (it draws in shared memory,
   `desk` puts it on the screen); `init` restarts services; what
-  `kernel/desktop.c` still has beyond `desk`, then its removal; `/bin/sh` as
+  `kernel/ui/desktop.c` still has beyond `desk`, then its removal; `/bin/sh` as
   the shell that boots, the kernel's as recovery console.
 - **Testing:** kill `desk` and each service at random points; the console
   must come back every time.
-- **Acceptance:** `kernel/desktop.c` is gone; two programs have windows at
+- **Acceptance:** `kernel/ui/desktop.c` is gone; two programs have windows at
   once; a crash of either leaves the other running.
 - **Risks:** message and window interfaces are hard to change later: keep them
   marked unstable until 0.5x.

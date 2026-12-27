@@ -56,30 +56,30 @@ KERNEL_SRCS := \
 	kernel/panic.c \
 	kernel/cmdline.c \
 	kernel/selftest.c \
-	kernel/shell.c \
-	kernel/edit.c \
-	kernel/sched.c \
-	kernel/users.c \
-	kernel/vfs.c \
-	kernel/procfs.c \
-	kernel/devfs.c \
-	kernel/boot_files.c \
-	kernel/desktop.c \
-	kernel/screen.c \
-	kernel/net.c \
-	kernel/tcp.c \
-	kernel/process.c \
-	kernel/pipe.c \
-	kernel/waitq.c \
-	kernel/block.c \
-	kernel/syscall.c \
-	kernel/usercopy.c \
-	kernel/programs.c \
-	kernel/power.c \
+	kernel/ui/shell.c \
+	kernel/ui/edit.c \
+	kernel/sched/sched.c \
+	kernel/process/users.c \
+	kernel/fs/vfs.c \
+	kernel/fs/procfs.c \
+	kernel/fs/devfs.c \
+	kernel/fs/boot_files.c \
+	kernel/ui/desktop.c \
+	kernel/ui/screen.c \
+	kernel/net/net.c \
+	kernel/net/tcp.c \
+	kernel/process/process.c \
+	kernel/process/pipe.c \
+	kernel/sched/waitq.c \
+	kernel/fs/block.c \
+	kernel/process/syscall.c \
+	kernel/process/usercopy.c \
+	kernel/process/programs.c \
+	kernel/power/power.c \
 	kernel/random.c \
-	kernel/battery.c \
-	kernel/acpi.c \
-	kernel/console.c \
+	kernel/power/battery.c \
+	kernel/power/acpi.c \
+	kernel/ui/console.c \
 	arch/x86_64/gdt.c \
 	arch/x86_64/tss.c \
 	arch/x86_64/smp.c \
@@ -120,38 +120,38 @@ KERNEL_SRCS := \
 	mm/va_range.c \
 	mm/heap.c \
 	mm/kheap.c \
-	lib/args.c \
-	lib/line_editor.c \
-	lib/line_style.c \
+	lib/text/args.c \
+	lib/text/line_editor.c \
+	lib/text/line_style.c \
 	lib/format.c \
 	lib/elf.c \
-	lib/ext2.c \
-	lib/fat.c \
-	lib/path.c \
-	lib/net.c \
-	lib/dhcp.c \
-	lib/dns.c \
-	lib/http.c \
-	lib/tcp_congestion.c \
-	lib/crc32.c \
-	lib/expr.c \
-	lib/accounts.c \
-	lib/sha256.c \
-	lib/chacha20.c \
-	lib/base64.c \
-	lib/expand.c \
-	lib/glob.c \
-	lib/diff.c \
-	lib/calendar.c \
-	lib/weather.c \
-	lib/timezone.c \
-	lib/term_input.c \
-	lib/text_tools.c \
-	lib/ramfs.c \
-	lib/text_editor.c \
-	lib/aml.c \
-	lib/madt.c \
-	lib/dmar.c \
+	lib/fs/ext2.c \
+	lib/fs/fat.c \
+	lib/fs/path.c \
+	lib/net/net.c \
+	lib/net/dhcp.c \
+	lib/net/dns.c \
+	lib/net/http.c \
+	lib/net/tcp_congestion.c \
+	lib/crypto/crc32.c \
+	lib/text/expr.c \
+	lib/crypto/accounts.c \
+	lib/crypto/sha256.c \
+	lib/crypto/chacha20.c \
+	lib/crypto/base64.c \
+	lib/text/expand.c \
+	lib/text/glob.c \
+	lib/text/diff.c \
+	lib/time/calendar.c \
+	lib/net/weather.c \
+	lib/time/timezone.c \
+	lib/text/term_input.c \
+	lib/text/text_tools.c \
+	lib/fs/ramfs.c \
+	lib/text/text_editor.c \
+	lib/acpi/aml.c \
+	lib/acpi/madt.c \
+	lib/acpi/dmar.c \
 	lib/byte_queue.c \
 	lib/string.c
 
@@ -162,7 +162,7 @@ KERNEL_ASM_SRCS := \
 	arch/x86_64/isr_stubs.asm \
 	arch/x86_64/context_switch.asm \
 	arch/x86_64/smp_entry.asm \
-	kernel/programs.asm
+	kernel/process/programs.asm
 
 KERNEL_OBJS := $(KERNEL_SRCS:%.c=$(OBJ_DIR)/%.o) $(KERNEL_ASM_SRCS:%.asm=$(OBJ_DIR)/%.asm.o)
 KERNEL_DEPS := $(KERNEL_OBJS:.o=.d)
@@ -184,47 +184,47 @@ UNIT_TEST_LINK_test_pit_divisor :=
 UNIT_TEST_LINK_test_scancode := drivers/input/scancode.c
 UNIT_TEST_LINK_test_ring_buffer :=
 UNIT_TEST_LINK_test_wait_list :=
-UNIT_TEST_LINK_test_block := kernel/block.c
-UNIT_TEST_LINK_test_args := lib/args.c
+UNIT_TEST_LINK_test_block := kernel/fs/block.c
+UNIT_TEST_LINK_test_args := lib/text/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
-UNIT_TEST_LINK_test_line_editor := lib/line_editor.c
+UNIT_TEST_LINK_test_line_editor := lib/text/line_editor.c
 UNIT_TEST_LINK_test_hid := drivers/usb/hid.c drivers/input/scancode.c
-UNIT_TEST_LINK_test_dmar := lib/dmar.c
+UNIT_TEST_LINK_test_dmar := lib/acpi/dmar.c
 UNIT_TEST_LINK_test_pci := drivers/pci/pci_class.c
-UNIT_TEST_LINK_test_line_style := lib/line_style.c
+UNIT_TEST_LINK_test_line_style := lib/text/line_style.c
 UNIT_TEST_LINK_test_rtc := drivers/rtc/rtc_decode.c
 UNIT_TEST_LINK_test_cpuid := arch/x86_64/cpuid_decode.c
-UNIT_TEST_LINK_test_ramfs := lib/ramfs.c
-UNIT_TEST_LINK_test_text_editor := lib/text_editor.c
+UNIT_TEST_LINK_test_ramfs := lib/fs/ramfs.c
+UNIT_TEST_LINK_test_text_editor := lib/text/text_editor.c
 UNIT_TEST_LINK_test_elf := lib/elf.c
-UNIT_TEST_LINK_test_fat := lib/fat.c
-UNIT_TEST_LINK_test_path := lib/path.c
-UNIT_TEST_LINK_test_net := lib/net.c
-UNIT_TEST_LINK_test_dhcp := lib/dhcp.c
-UNIT_TEST_LINK_test_dns := lib/dns.c
-UNIT_TEST_LINK_test_http := lib/http.c
-UNIT_TEST_LINK_test_tcp_congestion := lib/tcp_congestion.c
-UNIT_TEST_LINK_test_tcp := lib/net.c lib/tcp_congestion.c
-UNIT_TEST_LINK_test_crc32 := lib/crc32.c
-UNIT_TEST_LINK_test_expr := lib/expr.c
-UNIT_TEST_LINK_test_sha256 := lib/sha256.c
-UNIT_TEST_LINK_test_accounts := lib/accounts.c lib/format.c
-UNIT_TEST_LINK_test_chacha20 := lib/chacha20.c
-UNIT_TEST_LINK_test_base64 := lib/base64.c
-UNIT_TEST_LINK_test_expand := lib/expand.c
-UNIT_TEST_LINK_test_glob := lib/glob.c
-UNIT_TEST_LINK_test_diff := lib/diff.c lib/text_tools.c
-UNIT_TEST_LINK_test_calendar := lib/calendar.c
-UNIT_TEST_LINK_test_weather := lib/weather.c
-UNIT_TEST_LINK_test_timezone := lib/timezone.c lib/calendar.c
-UNIT_TEST_LINK_test_term_input := lib/term_input.c
-UNIT_TEST_LINK_test_text_tools := lib/text_tools.c
-UNIT_TEST_LINK_test_aml := lib/aml.c
-UNIT_TEST_LINK_test_madt := lib/madt.c
+UNIT_TEST_LINK_test_fat := lib/fs/fat.c
+UNIT_TEST_LINK_test_path := lib/fs/path.c
+UNIT_TEST_LINK_test_net := lib/net/net.c
+UNIT_TEST_LINK_test_dhcp := lib/net/dhcp.c
+UNIT_TEST_LINK_test_dns := lib/net/dns.c
+UNIT_TEST_LINK_test_http := lib/net/http.c
+UNIT_TEST_LINK_test_tcp_congestion := lib/net/tcp_congestion.c
+UNIT_TEST_LINK_test_tcp := lib/net/net.c lib/net/tcp_congestion.c
+UNIT_TEST_LINK_test_crc32 := lib/crypto/crc32.c
+UNIT_TEST_LINK_test_expr := lib/text/expr.c
+UNIT_TEST_LINK_test_sha256 := lib/crypto/sha256.c
+UNIT_TEST_LINK_test_accounts := lib/crypto/accounts.c lib/format.c
+UNIT_TEST_LINK_test_chacha20 := lib/crypto/chacha20.c
+UNIT_TEST_LINK_test_base64 := lib/crypto/base64.c
+UNIT_TEST_LINK_test_expand := lib/text/expand.c
+UNIT_TEST_LINK_test_glob := lib/text/glob.c
+UNIT_TEST_LINK_test_diff := lib/text/diff.c lib/text/text_tools.c
+UNIT_TEST_LINK_test_calendar := lib/time/calendar.c
+UNIT_TEST_LINK_test_weather := lib/net/weather.c
+UNIT_TEST_LINK_test_timezone := lib/time/timezone.c lib/time/calendar.c
+UNIT_TEST_LINK_test_term_input := lib/text/term_input.c
+UNIT_TEST_LINK_test_text_tools := lib/text/text_tools.c
+UNIT_TEST_LINK_test_aml := lib/acpi/aml.c
+UNIT_TEST_LINK_test_madt := lib/acpi/madt.c
 UNIT_TEST_LINK_test_byte_queue := lib/byte_queue.c
 UNIT_TEST_LINK_test_spinlock :=
-UNIT_TEST_LINK_test_ext2 := lib/ext2.c
+UNIT_TEST_LINK_test_ext2 := lib/fs/ext2.c
 
 # Host object paths for a list of C sources.
 host_objs = $(patsubst %.c,$(HOST_OBJ_DIR)/%.o,$(1))
@@ -345,7 +345,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 	$(NASM) $(KERNEL_NASMFLAGS) -i$(BUILD_DIR)/ -MD $(@:.o=.d) -MP $< -o $@
 
 # User programs (user/*.c): static ELF executables for ring 3, built into
-# the kernel image by kernel/programs.asm. Built without SSE all the same
+# the kernel image by kernel/process/programs.asm. Built without SSE all the same
 # (simpler code); a program may use the FPU and SSE registers, which the
 # kernel saves at every thread switch (user/fputest.c).
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
@@ -369,8 +369,8 @@ $(USER_DIR)/lib/%.o: lib/%.c lib/%.h Makefile
 	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
 
 $(USER_DIR)/httpd.o: USER_CFLAGS += -I.
-$(USER_DIR)/httpd.o: lib/http.h lib/path.h
-$(USER_DIR)/httpd.elf: $(USER_DIR)/lib/http.o $(USER_DIR)/lib/path.o
+$(USER_DIR)/httpd.o: lib/net/http.h lib/fs/path.h
+$(USER_DIR)/httpd.elf: $(USER_DIR)/lib/net/http.o $(USER_DIR)/lib/fs/path.o
 
 # The console's font, for a program that draws its own text.
 $(USER_DIR)/font.o: drivers/video/font.c drivers/video/font.h Makefile
@@ -379,14 +379,14 @@ $(USER_DIR)/font.o: drivers/video/font.c drivers/video/font.h Makefile
 
 $(USER_DIR)/desk.o: USER_CFLAGS += -I.
 $(USER_DIR)/paint.o $(USER_DIR)/sh.o $(USER_DIR)/fault.o: user/window.h
-$(USER_DIR)/desk.o: user/window.h drivers/video/font.h lib/expr.h lib/key_codes.h lib/path.h
-$(USER_DIR)/desk.elf: $(USER_DIR)/font.o $(USER_DIR)/lib/expr.o $(USER_DIR)/lib/path.o
+$(USER_DIR)/desk.o: user/window.h drivers/video/font.h lib/text/expr.h lib/text/key_codes.h lib/fs/path.h
+$(USER_DIR)/desk.elf: $(USER_DIR)/font.o $(USER_DIR)/lib/text/expr.o $(USER_DIR)/lib/fs/path.o
 
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld Makefile
 	$(LD) -m elf_x86_64 -nostdlib -static -pie --no-dynamic-linker \
 		-z max-page-size=0x1000 -z noexecstack -z norelro --strip-all -T user/user.ld $(filter %.o,$^) -o $@
 
-$(OBJ_DIR)/kernel/programs.asm.o: $(USER_ELFS)
+$(OBJ_DIR)/kernel/process/programs.asm.o: $(USER_ELFS)
 
 $(KERNEL_ELF): $(KERNEL_OBJS) $(LINKER_SCRIPT)
 	@mkdir -p $(dir $@)
@@ -622,11 +622,11 @@ unit-test: $(UNIT_TEST_BINS)
 HOST_TOOLS := $(BUILD_DIR)/tools/mkfs-aureon $(BUILD_DIR)/tools/fsck-aureon
 tools: $(HOST_TOOLS)
 
-$(BUILD_DIR)/tools/%: $(HOST_OBJ_DIR)/tools/%.o $(HOST_OBJ_DIR)/lib/fat.o
+$(BUILD_DIR)/tools/%: $(HOST_OBJ_DIR)/tools/%.o $(HOST_OBJ_DIR)/lib/fs/fat.o
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(HOST_TEST_CFLAGS) $^ -o $@
 
-# lib/fat.c against mtools, both ways (needs mtools).
+# lib/fs/fat.c against mtools, both ways (needs mtools).
 test-fat: $(BUILD_DIR)/unit/test_fat $(HOST_TOOLS)
 	./tools/fat-interop.sh
 

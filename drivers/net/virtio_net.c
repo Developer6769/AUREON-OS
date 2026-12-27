@@ -13,7 +13,7 @@
 #include "arch/x86_64/io.h"
 #include "drivers/net/nic.h"
 #include "drivers/pci/pci.h"
-#include "kernel/console.h"
+#include "kernel/ui/console.h"
 #include "lib/string.h"
 #include "mm/pmm.h"
 

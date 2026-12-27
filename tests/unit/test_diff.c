@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_diff.c - Host tests for lib/diff.c.
+ * tests/unit/test_diff.c - Host tests for lib/text/diff.c.
  */
-#include "lib/diff.h"
+#include "lib/text/diff.h"
 
 #include "unit_test.h"
 

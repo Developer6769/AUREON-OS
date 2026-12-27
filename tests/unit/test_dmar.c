@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_dmar.c - Host tests for lib/dmar.c, on hand-built tables.
+ * tests/unit/test_dmar.c - Host tests for lib/acpi/dmar.c, on hand-built tables.
  */
-#include "lib/dmar.h"
+#include "lib/acpi/dmar.h"
 
 #include "unit_test.h"
 

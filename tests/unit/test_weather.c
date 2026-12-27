@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_weather.c - Host tests for lib/weather.c.
+ * tests/unit/test_weather.c - Host tests for lib/net/weather.c.
  */
-#include "lib/weather.h"
+#include "lib/net/weather.h"
 
 #include "unit_test.h"
 

@@ -1,6 +1,6 @@
 /*
  * lib/wait_list.h - The threads waiting on a wait queue, by id, oldest
- * first (kernel/waitq.c keeps one behind each queue's lock).
+ * first (kernel/sched/waitq.c keeps one behind each queue's lock).
  *
  * Ids, not pointers: a thread that ended while listed (killed by force)
  * leaves only a number behind, and waking a number that no longer names a

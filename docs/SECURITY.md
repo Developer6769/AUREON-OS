@@ -13,7 +13,7 @@ its authors, and it should not be trusted with anything valuable.
 | User programs (ELF files in `/bin`, on the disk, or downloaded) | No. A program must not be able to read or change the kernel, another program, or anything outside its own memory, except through system calls. |
 | Disk contents (FAT volumes) | No. A crafted or damaged volume must not corrupt kernel memory or write outside itself. |
 | Network traffic | No. Packets from other hosts must not corrupt memory, and must not be able to take over the stack's state cheaply. |
-| Hardware (cards, ACPI tables) | Partly. The network drivers check the frame lengths the cards report before copying; the ACPI root table and FADT are checked (signature, checksum); the AML interpreter (`lib/aml.c`) limits nesting to 64 levels and its loops and sleeps to one budget per call, and is fuzzed with mutated tables under ASan/UBSan (`tests/unit/test_aml.c`); AML `SystemMemory` accesses to RAM the kernel uses are refused. AML can still drive I/O ports and PCI configuration space, as firmware must. |
+| Hardware (cards, ACPI tables) | Partly. The network drivers check the frame lengths the cards report before copying; the ACPI root table and FADT are checked (signature, checksum); the AML interpreter (`lib/acpi/aml.c`) limits nesting to 64 levels and its loops and sleeps to one budget per call, and is fuzzed with mutated tables under ASan/UBSan (`tests/unit/test_aml.c`); AML `SystemMemory` accesses to RAM the kernel uses are refused. AML can still drive I/O ports and PCI configuration space, as firmware must. |
 
 ## Kernel memory protections
 
@@ -36,7 +36,7 @@ its authors, and it should not be trusted with anything valuable.
 - **SMEP:** where the processor has it, ring 0 cannot run code in user
   pages (`smep`).
 - **SMAP:** where the processor has it, ring 0 cannot read or write user
-  pages at all, except inside `kernel/usercopy.c`, which opens access with
+  pages at all, except inside `kernel/process/usercopy.c`, which opens access with
   STAC for its checked copies and closes it with CLAC. A program can set
   RFLAGS.AC with POPF, so every interrupt entry clears it (`smap`).
 - **Stack protector:** the kernel is built with `-fstack-protector-strong`;
@@ -62,7 +62,7 @@ Each program runs in ring 3, in its own address space, with one thread:
 - **Address space:** the lower half holds only the program's pages; the
   kernel half is present in every address space but supervisor-only.
   Page 0 is never mapped, so a NULL pointer faults.
-- **Loading** (`lib/elf.c`, `kernel/process.c`): only 64-bit x86-64
+- **Loading** (`lib/elf.c`, `kernel/process/process.c`): only 64-bit x86-64
   executables are accepted. Every segment must lie within the file, in the
   user half at or above 0x1000, without overflow; no two segments may share
   a page; the entry point must be in an executable segment; and a segment
@@ -108,7 +108,7 @@ Each program runs in ring 3, in its own address space, with one thread:
   runs one without any of the four (`-w`, `-n`, `-s` leave it one). It
   limits what a program may change, not what it may read; a program started
   without `sandbox` has every right.
-- **The screen and the keys** (`kernel/screen.h`, `process_in_front()`): only
+- **The screen and the keys** (`kernel/ui/screen.h`, `process_in_front()`): only
   the program the shell waits for, and what it started, gets the keys typed
   and may take the screen; what runs in the background gets neither, so it
   cannot imitate a login or read a password. When the program in front
@@ -137,7 +137,7 @@ Each program runs in ring 3, in its own address space, with one thread:
 - **Identity** is the thread's (`sched_current_uid()`), inherited by every
   thread and program it starts; no call changes a program's.
 - **Files** have an owner and permission bits, checked in `permit()` in
-  `kernel/vfs.c`, which every file operation of the shell, the desktop and
+  `kernel/fs/vfs.c`, which every file operation of the shell, the desktop and
   programs goes through, on each read and write (not only at `open`).
   `/tmp` is sticky. On FAT, `/disk/etc` is root's alone, `/disk/home/NAME`
   is NAME's alone and the rest is root's to change and everyone's to read,
@@ -154,7 +154,7 @@ Each program runs in ring 3, in its own address space, with one thread:
 Programs call the kernel with `int 0x80`, the only interrupt vector ring 3
 may raise (the others are DPL 0, so `int n` on them faults and ends the
 program). `syscall_dispatch` refuses a call that did not come from ring 3.
-See `kernel/syscall.h` for the calls.
+See `kernel/process/syscall.h` for the calls.
 
 Every pointer a program passes is checked by `user_range()` before use:
 the whole range must be in the program's own user pages, and writable for
@@ -167,7 +167,7 @@ take its pages away between the check and the copy.
 
 ## Disks
 
-`lib/fat.c` treats a volume as untrusted. All sector numbers are checked
+`lib/fs/fat.c` treats a volume as untrusted. All sector numbers are checked
 against the device's size, cluster numbers against the volume's cluster
 count (on reads and on writes: a bad number is reported as `corrupt`,
 before anything is written), and cluster chains are walked with a bound
@@ -211,7 +211,7 @@ and FAT12 images, and checking the volume after each cut; and again with an
 arbitrary part of what the disk had not flushed lost as well.
 
 **ext2** has no journal either, and is written in the same manner
-(`lib/ext2.c`): what a change allocates and writes first, then the inode or
+(`lib/fs/ext2.c`): what a change allocates and writes first, then the inode or
 the directory entry that leads to it, in one block, then what it frees. New
 pointers to an existing file's blocks go into copies of the blocks of
 pointers, so that replacing a file or adding to it is done or not done as a

@@ -6,8 +6,8 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/spinlock.h"
 
-#include "kernel/console.h"
 #include "kernel/panic.h"
+#include "kernel/ui/console.h"
 #include "lib/format.h"
 #include "mm/page_bitmap.h"
 

@@ -6,7 +6,7 @@ written from the code at `f093a4a`, with the numbers below measured on it.
 
 ## 1. Existing scheduler design (milestone 1)
 
-`kernel/sched.c`:
+`kernel/sched/sched.c`:
 
 - **One thread table**, `threads[16]`, for identity and lifecycle: id,
   name, state (`UNUSED`, `READY`, `SLEEPING`, `BLOCKED`, `DEAD`), stack,
@@ -142,7 +142,7 @@ idle, NUMA. With 16 threads a FIFO per CPU is enough.
 
 1. Statistics and `/proc/sched` (no behaviour change); measure.
 2. Step A; measure; all tests.
-3. Step B in one change to `kernel/sched.c` (the queue is either the
+3. Step B in one change to `kernel/sched/sched.c` (the queue is either the
    source of truth or not; a half-way state would need both), keeping
    every exported function's contract (`sched.h`), so nothing outside the
    scheduler changes. All tests, the new ones included.

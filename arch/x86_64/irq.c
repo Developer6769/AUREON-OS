@@ -9,10 +9,10 @@
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pic.h"
 #include "drivers/input/i8042.h"
-#include "kernel/console.h"
 #include "kernel/panic.h"
-#include "kernel/process.h"
-#include "kernel/sched.h"
+#include "kernel/process/process.h"
+#include "kernel/sched/sched.h"
+#include "kernel/ui/console.h"
 #include "lib/format.h"
 
 #include <stddef.h>

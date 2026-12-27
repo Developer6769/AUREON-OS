@@ -2,7 +2,7 @@
 
 How a ring 3 program calls the kernel. The numbers are stable: a number is
 never reused for another call, and new calls take the next free number.
-The source of truth is `kernel/syscall.h`; `user/aureon.h` mirrors it for
+The source of truth is `kernel/process/syscall.h`; `user/aureon.h` mirrors it for
 programs.
 
 ## Calling convention
@@ -156,7 +156,7 @@ one stopped with Ctrl+C with 130, one killed with 137.
 | -102 | already exists |
 | -103 | not a directory |
 | -104 | is a directory |
-| -100 - n | another file error: `enum vfs_error` value `n` in `kernel/vfs.h` |
+| -100 - n | another file error: `enum vfs_error` value `n` in `kernel/fs/vfs.h` |
 
 ## Not there yet
 

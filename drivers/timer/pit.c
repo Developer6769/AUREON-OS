@@ -8,7 +8,7 @@
 #include "arch/x86_64/irq.h"
 #include "drivers/timer/pit_divisor.h"
 #include "kernel/panic.h"
-#include "kernel/sched.h"
+#include "kernel/sched/sched.h"
 
 #include <stdint.h>
 

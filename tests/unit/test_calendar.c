@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_calendar.c - Host tests for lib/calendar.c.
+ * tests/unit/test_calendar.c - Host tests for lib/time/calendar.c.
  */
-#include "lib/calendar.h"
+#include "lib/time/calendar.h"
 
 #include "unit_test.h"
 

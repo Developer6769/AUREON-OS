@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_dns.c - Host tests for lib/dns.c.
+ * tests/unit/test_dns.c - Host tests for lib/net/dns.c.
  */
-#include "lib/dns.h"
+#include "lib/net/dns.h"
 
 #include "unit_test.h"
 

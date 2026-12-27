@@ -13,7 +13,7 @@
 #define NIC_FRAME_MAX 1514
 
 /* What a driver does for its card. Frames are whole Ethernet frames without
- * the CRC. Calls from different threads take turns (kernel/net.c). */
+ * the CRC. Calls from different threads take turns (kernel/net/net.c). */
 struct nic {
     const char *driver;
     uint8_t mac[6];

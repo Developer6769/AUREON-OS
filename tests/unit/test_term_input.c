@@ -1,9 +1,9 @@
 /*
- * tests/unit/test_term_input.c - Host tests for lib/term_input.c.
+ * tests/unit/test_term_input.c - Host tests for lib/text/term_input.c.
  */
-#include "lib/term_input.h"
+#include "lib/text/term_input.h"
 
-#include "lib/key_codes.h"
+#include "lib/text/key_codes.h"
 #include "unit_test.h"
 
 #include <string.h>

@@ -10,7 +10,7 @@ current state is in the last section.
   TSS (`cpu_tss[]`), GDT TSS slot and LAPIC, and idles with interrupts on,
   running only work handed to it by `smp_run()` (the boot self-test). The
   LAPIC timer is masked on the APs.
-- `kernel/sched.c` has one thread table (`threads[16]`), one `current`,
+- `kernel/sched/sched.c` has one thread table (`threads[16]`), one `current`,
   one `quantum_left`, one `need_switch`, and `sched_lock`, a ticket
   spinlock taken with interrupts off. The lock is **handed over across
   `context_switch()`**: the thread that switches away holds it, the thread

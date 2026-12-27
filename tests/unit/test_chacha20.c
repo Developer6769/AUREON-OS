@@ -1,8 +1,8 @@
 /*
- * tests/unit/test_chacha20.c - Host tests for lib/chacha20.c: the RFC 8439
+ * tests/unit/test_chacha20.c - Host tests for lib/crypto/chacha20.c: the RFC 8439
  * block-function test vectors, and the generator's key erasure.
  */
-#include "lib/chacha20.h"
+#include "lib/crypto/chacha20.h"
 
 #include "unit_test.h"
 

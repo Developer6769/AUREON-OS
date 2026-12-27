@@ -7,7 +7,7 @@
  * Everything here runs in ring 3: it takes the screen, draws every pixel in
  * memory of its own and hands the kernel the rectangles that changed, and
  * waits in one place for a key, the mouse or the output of a program. The
- * kernel's own desktop (kernel/desktop.c) is what this is to replace.
+ * kernel's own desktop (kernel/ui/desktop.c) is what this is to replace.
  *
  * Ctrl+T a terminal, Ctrl+F the files, Ctrl+K the calculator, Ctrl+S the
  * system, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves. With the mouse: a title
@@ -16,9 +16,9 @@
  */
 #include "aureon.h"
 #include "drivers/video/font.h"
-#include "lib/expr.h"
-#include "lib/key_codes.h"
-#include "lib/path.h"
+#include "lib/text/expr.h"
+#include "lib/text/key_codes.h"
+#include "lib/fs/path.h"
 #include "window.h"
 
 #define CELL_W   12 /* as the console's: the font twice its size */

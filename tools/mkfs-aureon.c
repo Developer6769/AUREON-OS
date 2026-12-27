@@ -1,6 +1,6 @@
 /*
  * tools/mkfs-aureon.c - Format a disk image as FAT32 with AUREON's own FAT
- * code (lib/fat.c), as `format disk` does in the OS.
+ * code (lib/fs/fat.c), as `format disk` does in the OS.
  *
  *   mkfs-aureon image [label]
  *

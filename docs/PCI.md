@@ -82,7 +82,7 @@ device may touch from `dma_alloc()`, which gives zeroed contiguous memory.
 
 On a machine with Intel VT-d the kernel switches the IOMMU on before any
 driver starts (`drivers/pci/iommu.c`). It reads the unit's address from the
-ACPI DMAR table (`lib/dmar.c`). Each device gets a page table of its own,
+ACPI DMAR table (`lib/acpi/dmar.c`). Each device gets a page table of its own,
 which holds only:
 
 - the pages `dma_alloc()` gave that device, at their physical addresses,

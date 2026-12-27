@@ -31,7 +31,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | Area | Highlights |
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
-| **Programs** | 39 ELF programs in ring 3, each in its own address space, on 52 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
+| **Programs** | 40 ELF programs in ring 3, each in its own address space, on 55 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
 | **Users** | Accounts with salted, slow-hashed passwords, a login prompt, a private home on the disk, and an owner and permissions on every file, checked in the kernel for commands and programs alike |
 | **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, written in such an order too; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
@@ -155,7 +155,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 |------|----------|
 | `boot/` | Limine bootloader configuration |
 | `arch/x86_64/` | Linker script, GDT, TSS, IDT, exception and IRQ entry and dispatch, PICs, local and I/O APICs, SMP start-up and IPIs, spinlocks, context switch, CPU control |
-| `kernel/` | Entry point, scheduler, processes and system calls, VFS with `/proc` and `/dev`, network stack, ACPI, random numbers, console, the kernel shell, desktop and editor, self-tests |
+| [`kernel/`](kernel/) | Start-up, and in folders: `sched/`, `process/` (system calls), `fs/`, `net/`, `power/` (ACPI), `ui/` (shell, console, desktop) |
 | `mm/` | Memory map, page bitmap, physical memory manager, page tables, virtual memory manager, kernel heap |
 | `drivers/serial/` | 16550 UART (COM1) driver |
 | `drivers/timer/` | 8254 PIT driver |
@@ -164,13 +164,13 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | `drivers/usb/` | xHCI controller, USB keyboards and mice |
 | `drivers/net/`, `drivers/storage/`, `drivers/rtc/` | e1000/e1000e and virtio-net, AHCI (SATA) and NVMe, the CMOS clock |
 | `drivers/video/` | Framebuffer, bitmap font, text grid and the text console on screen |
-| `lib/` | Code with no hardware dependencies, unit-tested on the host: string and number helpers, line editor, ELF checker, FAT and ext2, RAM filesystem, packet and protocol parsers, AML interpreter, SHA-256, ChaCha20, spinlocks |
-| `user/` | The programs that run in ring 3 (`init`, `sh`, utilities, tests, games) and `aureon.h`, their system-call library |
+| [`lib/`](lib/) | Code with no hardware dependencies, unit-tested on the host, in folders: `fs/`, `net/`, `crypto/`, `text/`, `time/`, `acpi/` |
+| [`user/`](user/) | The programs that run in ring 3 (`init`, `sh`, utilities, tests, games) and `aureon.h`, their system-call library |
 | `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
 | `.github/workflows/` | CI pipeline |
-| `docs/` | Design and build documentation |
+| [`docs/`](docs/) | Design and build documentation, with an index |
 
 ## Known limitations
 
@@ -211,26 +211,14 @@ image the way `checkfs` does, both with the OS's own FAT code.
 
 ## Documentation
 
-- [Features in detail](docs/FEATURES.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Audit and roadmap](docs/ROADMAP.md), [engineering audit](docs/ENGINEERING_AUDIT.md)
-- [System calls](docs/SYSCALL_ABI.md)
-- [SMP design](docs/SMP_DESIGN.md)
-- [Building](docs/BUILDING.md)
-- [Boot process](docs/BOOT_PROCESS.md)
-- [Descriptor tables and interrupts](docs/INTERRUPTS.md)
-- [Physical memory](docs/MEMORY.md)
-- [Virtual memory](docs/VIRTUAL_MEMORY.md)
-- [Kernel heap](docs/HEAP.md)
-- [Timer](docs/TIMER.md)
-- [Keyboard](docs/KEYBOARD.md)
-- [PCI](docs/PCI.md)
-- [USB keyboards and mice](docs/USB.md)
-- [Networking](docs/NETWORKING.md)
+Everything is listed by subject in **[docs/](docs/README.md)**. Good places to
+start:
+
+- [Architecture](docs/ARCHITECTURE.md): how the parts fit together
+- [Building](docs/BUILDING.md) and [testing](docs/TESTING.md)
+- [System calls](docs/SYSCALL_ABI.md), for writing programs
 - [Security](docs/SECURITY.md)
-- [Shell](docs/SHELL.md)
-- [Framebuffer text output](docs/FRAMEBUFFER.md)
-- [Testing](docs/TESTING.md)
+- [Roadmap](docs/ROADMAP.md)
 
 ## Roadmap
 

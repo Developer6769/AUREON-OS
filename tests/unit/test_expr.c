@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_expr.c - Host tests for lib/expr.c.
+ * tests/unit/test_expr.c - Host tests for lib/text/expr.c.
  */
-#include "lib/expr.h"
+#include "lib/text/expr.h"
 
 #include "unit_test.h"
 

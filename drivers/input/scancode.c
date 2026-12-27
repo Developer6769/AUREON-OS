@@ -3,7 +3,7 @@
  */
 #include "drivers/input/scancode.h"
 
-#include "lib/key_codes.h"
+#include "lib/text/key_codes.h"
 
 #include <stdbool.h>
 #include <stddef.h>

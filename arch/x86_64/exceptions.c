@@ -7,11 +7,11 @@
 #include "arch/x86_64/idt.h"
 #include "arch/x86_64/interrupt_frame.h"
 #include "arch/x86_64/irq.h"
-#include "kernel/console.h"
 #include "kernel/panic.h"
-#include "kernel/process.h"
-#include "kernel/syscall.h"
-#include "kernel/usercopy.h"
+#include "kernel/process/process.h"
+#include "kernel/process/syscall.h"
+#include "kernel/process/usercopy.h"
+#include "kernel/ui/console.h"
 #include "lib/format.h"
 
 #include <stdint.h>

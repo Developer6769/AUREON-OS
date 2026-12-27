@@ -8,7 +8,7 @@
 #include "arch/x86_64/spinlock.h"
 #include "drivers/input/i8042.h"
 #include "drivers/input/scancode.h"
-#include "kernel/waitq.h"
+#include "kernel/sched/waitq.h"
 #include "lib/ring_buffer.h"
 
 #include <stdbool.h>

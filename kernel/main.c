@@ -36,22 +36,22 @@
 #include "drivers/usb/xhci.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
-#include "kernel/acpi.h"
-#include "kernel/battery.h"
-#include "kernel/boot_files.h"
 #include "kernel/cmdline.h"
-#include "kernel/console.h"
-#include "kernel/net.h"
+#include "kernel/fs/boot_files.h"
+#include "kernel/fs/vfs.h"
+#include "kernel/net/net.h"
 #include "kernel/panic.h"
-#include "kernel/pipe.h"
+#include "kernel/power/acpi.h"
+#include "kernel/power/battery.h"
+#include "kernel/process/pipe.h"
+#include "kernel/process/usercopy.h"
 #include "kernel/random.h"
-#include "kernel/sched.h"
+#include "kernel/sched/sched.h"
+#include "kernel/sched/waitq.h"
 #include "kernel/selftest.h"
-#include "kernel/shell.h"
-#include "kernel/usercopy.h"
+#include "kernel/ui/console.h"
+#include "kernel/ui/shell.h"
 #include "kernel/version.h"
-#include "kernel/vfs.h"
-#include "kernel/waitq.h"
 #include "lib/format.h"
 #include "mm/kheap.h"
 #include "mm/memmap.h"
@@ -141,7 +141,7 @@ static volatile struct limine_module_request module_request = {
     .revision = 0,
 };
 
-/* The ACPI tables' root pointer (kernel/acpi.c). */
+/* The ACPI tables' root pointer (kernel/power/acpi.c). */
 LIMINE_REQUEST_IN(".limine_requests")
 static volatile struct limine_rsdp_request rsdp_request = {
     .id = LIMINE_RSDP_REQUEST_ID,
@@ -465,7 +465,7 @@ static void init_fpu(void)
 
 /*
  * SMAP: the processor refuses ring 0 reads and writes of user pages unless
- * RFLAGS.AC is set, which only kernel/usercopy.c does, around its checked
+ * RFLAGS.AC is set, which only kernel/process/usercopy.c does, around its checked
  * copies. A kernel bug cannot then be made to use a program's memory as
  * kernel data. CPUID leaf 7 says whether the processor has it (EBX bit 20).
  */
@@ -632,7 +632,7 @@ static void timer_self_test(void)
     console_write("[pit] self-test: 10 ticks received with interrupts enabled\n");
 }
 
-/* Bytes on the serial port wake whoever waits for input (kernel/waitq.h),
+/* Bytes on the serial port wake whoever waits for input (kernel/sched/waitq.h),
  * instead of being found by polling every tick. */
 #define SERIAL_IRQ 4
 static void serial_irq(struct interrupt_frame *frame)

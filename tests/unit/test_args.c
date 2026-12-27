@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_args.c - Host tests for lib/args.c.
+ * tests/unit/test_args.c - Host tests for lib/text/args.c.
  */
-#include "lib/args.h"
+#include "lib/text/args.h"
 #include "unit_test.h"
 
 #include <stdbool.h>

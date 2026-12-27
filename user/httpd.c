@@ -10,8 +10,8 @@
  * reads the first one.
  */
 #include "aureon.h"
-#include "lib/http.h"
-#include "lib/path.h"
+#include "lib/net/http.h"
+#include "lib/fs/path.h"
 
 #define REQUEST_MAX 2048
 #define TIMEOUT_MS  5000 /* for the whole request to arrive */

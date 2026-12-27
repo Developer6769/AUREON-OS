@@ -1,8 +1,8 @@
 /*
- * tests/unit/test_accounts.c - Host tests for lib/accounts.c: names, ids,
+ * tests/unit/test_accounts.c - Host tests for lib/crypto/accounts.c: names, ids,
  * the text form there and back, and damaged text.
  */
-#include "lib/accounts.h"
+#include "lib/crypto/accounts.h"
 
 #include "unit_test.h"
 

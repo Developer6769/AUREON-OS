@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_path.c - Host tests for lib/path.c.
+ * tests/unit/test_path.c - Host tests for lib/fs/path.c.
  */
-#include "lib/path.h"
+#include "lib/fs/path.h"
 
 #include "unit_test.h"
 

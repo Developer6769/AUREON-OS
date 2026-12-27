@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_crc32.c - Host tests for lib/crc32.c.
+ * tests/unit/test_crc32.c - Host tests for lib/crypto/crc32.c.
  */
-#include "lib/crc32.h"
+#include "lib/crypto/crc32.h"
 
 #include "unit_test.h"
 

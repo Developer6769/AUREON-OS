@@ -1,12 +1,12 @@
 /*
- * tests/unit/test_fat.c - Host tests for lib/fat.c, on a 64 MiB disk image
+ * tests/unit/test_fat.c - Host tests for lib/fs/fat.c, on a 64 MiB disk image
  * in memory.
  *
  * With FAT_IMAGE set in the environment, the finished image is written to
  * that file, for tools/fat-interop.sh to check with mtools. With FAT_INPUT
  * set, the image in that file (made by mtools) is mounted and read.
  */
-#include "lib/fat.h"
+#include "lib/fs/fat.h"
 
 #include "unit_test.h"
 

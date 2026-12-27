@@ -10,7 +10,7 @@
 #include "drivers/net/nic.h"
 #include "drivers/pci/pci.h"
 #include "drivers/timer/pit.h"
-#include "kernel/console.h"
+#include "kernel/ui/console.h"
 #include "lib/format.h"
 #include "lib/string.h"
 #include "mm/pmm.h"

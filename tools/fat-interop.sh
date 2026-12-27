@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/fat-interop.sh - Check lib/fat.c against mtools, an independent FAT
+# tools/fat-interop.sh - Check lib/fs/fat.c against mtools, an independent FAT
 # implementation, both ways:
 #   1. An image made by AUREON's FAT code (tests/unit/test_fat.c) is listed
 #      and read with mtools: long names, directories, file contents.

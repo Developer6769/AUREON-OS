@@ -1,6 +1,6 @@
 /*
  * user/aureon.h - What a user program needs to talk to the AUREON OS kernel:
- * the system calls of kernel/syscall.h, and a few helpers. No C library.
+ * the system calls of kernel/process/syscall.h, and a few helpers. No C library.
  *
  * A program defines int main(int argc, char **argv); crt0.c starts it and
  * passes its return value to exit().

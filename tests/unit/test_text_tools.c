@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_text_tools.c - Host tests for lib/text_tools.c.
+ * tests/unit/test_text_tools.c - Host tests for lib/text/text_tools.c.
  */
-#include "lib/text_tools.h"
+#include "lib/text/text_tools.h"
 
 #include "unit_test.h"
 

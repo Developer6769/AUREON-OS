@@ -1,8 +1,8 @@
 /*
- * tests/unit/test_sha256.c - Host tests for lib/sha256.c, with the FIPS
+ * tests/unit/test_sha256.c - Host tests for lib/crypto/sha256.c, with the FIPS
  * 180-4 examples and NIST's test vectors.
  */
-#include "lib/sha256.h"
+#include "lib/crypto/sha256.h"
 
 #include "unit_test.h"
 

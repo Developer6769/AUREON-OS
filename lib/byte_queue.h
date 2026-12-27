@@ -3,7 +3,7 @@
  * bytes in and out, as many as fit or as many as there are.
  *
  * Not safe against interrupts by itself: the caller keeps one thread at a
- * time in it (kernel/pipe.c turns interrupts off). Pure computation, also
+ * time in it (kernel/process/pipe.c turns interrupts off). Pure computation, also
  * compiled into the host-side unit tests (tests/unit/test_byte_queue.c).
  */
 #ifndef AUREON_LIB_BYTE_QUEUE_H

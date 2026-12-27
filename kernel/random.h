@@ -4,7 +4,7 @@
  * One generator for everything that must not be guessed: TCP initial
  * sequence numbers and local ports, DNS ids and ports, DHCP transaction
  * ids, the stack canary, ASLR offsets and /dev/random. It is ChaCha20 with
- * fast key erasure (lib/chacha20.c), seeded by SHA-256 over RDRAND output
+ * fast key erasure (lib/crypto/chacha20.c), seeded by SHA-256 over RDRAND output
  * and time-stamp counter samples, and reseeded the same way every
  * RESEED_INTERVAL calls. Without RDRAND only the TSC samples seed it: hard
  * to predict from the network, but not cryptographic. The boot log says

@@ -1,7 +1,7 @@
 /*
  * arch/x86_64/ioapic.h - The I/O APIC: device interrupts to the local APIC.
  *
- * The I/O APICs that the MADT lists (lib/madt.h) take over from the legacy
+ * The I/O APICs that the MADT lists (lib/acpi/madt.h) take over from the legacy
  * PICs. Each has a redirection table, one entry per input pin (global
  * system interrupt, GSI); an entry names the vector, the destination LAPIC,
  * the trigger mode and polarity, and a mask bit. ISA IRQ n arrives on GSI n

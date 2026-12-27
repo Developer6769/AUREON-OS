@@ -1,9 +1,9 @@
 /*
- * tests/unit/test_madt.c - Host tests for lib/madt.c, with a mutation fuzz
+ * tests/unit/test_madt.c - Host tests for lib/acpi/madt.c, with a mutation fuzz
  * loop: the table comes from firmware and must never be read out of bounds
  * (the unit tests run under AddressSanitizer).
  */
-#include "lib/madt.h"
+#include "lib/acpi/madt.h"
 
 #include "unit_test.h"
 

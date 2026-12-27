@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_tcp_congestion.c - Host tests for lib/tcp_congestion.c.
+ * tests/unit/test_tcp_congestion.c - Host tests for lib/net/tcp_congestion.c.
  */
-#include "lib/tcp_congestion.h"
+#include "lib/net/tcp_congestion.h"
 
 #include "unit_test.h"
 

@@ -1,6 +1,6 @@
 /*
  * tools/fsck-aureon.c - Check a FAT12, FAT16 or FAT32 disk image with
- * AUREON's own FAT code (lib/fat.c), as `checkfs` does in the OS.
+ * AUREON's own FAT code (lib/fs/fat.c), as `checkfs` does in the OS.
  *
  *   fsck-aureon [-f] image
  *

@@ -1,5 +1,5 @@
 /*
- * tests/unit/test_tcp.c - The TCP state machine (kernel/tcp.c) under random
+ * tests/unit/test_tcp.c - The TCP state machine (kernel/net/tcp.c) under random
  * segments and random calls: a hostile peer that knows every sequence
  * number. The network below it is replaced by this file, whose "waits" move
  * the clock and deliver more segments. After every step the connection
@@ -7,7 +7,7 @@
  * bytes that belong at those sequence numbers. ASan and UBSan watch the
  * rest. Included, not linked, to see the table.
  */
-#include "kernel/tcp.c"
+#include "kernel/net/tcp.c"
 
 #include "unit_test.h"
 

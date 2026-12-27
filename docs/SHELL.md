@@ -9,9 +9,9 @@ an environment for programs. The user-mode shell comes with Milestone 0.10.
 
 | Component | Status |
 |-----------|--------|
-| Argument splitting with quotes (`lib/args.c`) | **Implemented and unit-tested** |
-| Line editing, history and Tab completion (`lib/line_editor.c`) | **Implemented and unit-tested** |
-| Command table (`kernel/shell.c`) | **Implemented and verified by a typed session in QEMU** |
+| Argument splitting with quotes (`lib/text/args.c`) | **Implemented and unit-tested** |
+| Line editing, history and Tab completion (`lib/text/line_editor.c`) | **Implemented and unit-tested** |
+| Command table (`kernel/ui/shell.c`) | **Implemented and verified by a typed session in QEMU** |
 
 ## Using it
 
@@ -72,13 +72,13 @@ without passwords, root removes `/disk/etc/accounts` and restarts.
 | `history` | The lines in the history, oldest first, numbered |
 | `clear` | Clears the screen and its scrollback; sends `ESC [2J ESC [H` to the serial port, which clears a terminal too |
 | `about` | The OS's name and version, CPU, memory, screen, PCI device count and uptime |
-| `reboot` | Restarts: the keyboard controller's reset line, then port 0xcf9, then a triple fault (`kernel/power.c`) |
+| `reboot` | Restarts: the keyboard controller's reset line, then port 0xcf9, then a triple fault (`kernel/power/power.c`) |
 | `shutdown` | Powers off with the ACPI sleep-state-5 write that QEMU, Bochs and VirtualBox accept; on other machines it says it could not and halts |
 
 Commands that take no arguments refuse them (`uptime: too many arguments`);
 an unknown name gives `unknown command: <name> (type 'help' for a list)`.
 
-## Line editing (`lib/line_editor.c`)
+## Line editing (`lib/text/line_editor.c`)
 
 | Key | Effect |
 |-----|--------|
@@ -114,7 +114,7 @@ Most names are unique from their first letter; `h` (help, history), `c`
 (cpu, clear) and `s` (stats, shutdown) need a second.
 
 The keyboard driver queues the editing keys as one-byte codes from 0x80 up
-(`lib/key_codes.h`), next to the ASCII characters (see
+(`lib/text/key_codes.h`), next to the ASCII characters (see
 [KEYBOARD.md](KEYBOARD.md)). The editor keeps the terminal showing the line
 with only printable characters, `\b` (cursor left, no erase) and `\n`. After
 an insertion or deletion it redraws from there to the end of the line,
@@ -133,11 +133,11 @@ adding the space after a completion caused 11; not drawing the prompt again
 after a listing caused 55250.
 
 Between keys the shell sleeps on the `input_wait` queue
-(`kernel/waitq.h`), listed there before it checks the keyboard, so a key
+(`kernel/sched/waitq.h`), listed there before it checks the keyboard, so a key
 that comes between the check and the sleep wakes it; its CPU runs other
 threads meanwhile.
 
-## Arguments (`lib/args.c`)
+## Arguments (`lib/text/args.c`)
 
 `args_split()` splits the line in place: arguments are separated by spaces
 and tabs, and double quotes group text, spaces included, into one argument

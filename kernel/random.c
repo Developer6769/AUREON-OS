@@ -6,9 +6,9 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/cpuid.h"
 #include "arch/x86_64/spinlock.h"
-#include "kernel/console.h"
-#include "lib/chacha20.h"
-#include "lib/sha256.h"
+#include "kernel/ui/console.h"
+#include "lib/crypto/chacha20.h"
+#include "lib/crypto/sha256.h"
 
 #include <stdbool.h>
 #include <stddef.h>

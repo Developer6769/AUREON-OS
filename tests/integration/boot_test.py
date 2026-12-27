@@ -290,7 +290,7 @@ class ScreenCheck:
 @dataclasses.dataclass(frozen=True)
 class DesktopCheck:
     """Among a session step's keys, with the desktop showing: its bottom
-    bar must read `status` (kernel/desktop.c draws it in the console's font
+    bar must read `status` (kernel/ui/desktop.c draws it in the console's font
     and cell size, so it reads like console text)."""
     status: str
 
@@ -304,7 +304,7 @@ class PixelCheck:
     color: int
 
 
-# The desktop's bars (kernel/desktop.c): 34 pixels high, text from x = 12,
+# The desktop's bars (kernel/ui/desktop.c): 34 pixels high, text from x = 12,
 # 8 pixels below the top of the bar.
 DESKTOP_BAR_HEIGHT = 34
 DESKTOP_TEXT_LEFT = 12
@@ -1529,7 +1529,7 @@ ESCAPE = re.compile(r"\x1b\[[0-9;?=]*[@-~]")
 
 class ColorState:
     """The console's color state as it carries from line to line (mirrors
-    kernel/console.c): the current ANSI color, brightness, and the base
+    kernel/ui/console.c): the current ANSI color, brightness, and the base
     color a reset returns to."""
 
     def __init__(self) -> None:
@@ -1564,7 +1564,7 @@ def shown_with_colors(line: str, state: ColorState | None = None
                 number = int(sequence[3:-1] or "16")
                 state.base = number if number < 16 else None
                 color, bright = state.base, False
-            elif sequence.endswith("m"):  # mirrors select_rendition() in kernel/console.c
+            elif sequence.endswith("m"):  # mirrors select_rendition() in kernel/ui/console.c
                 for parameter in (sequence[2:-1] or "0").split(";"):
                     value = int(parameter) if parameter else 0
                     if value == 0:
@@ -1695,7 +1695,7 @@ def line_colors(text: str, ansi: list[int | None] | None = None) -> list[tuple[i
     an exception report or panic; the prompt green; then a character's ANSI
     color if it has one; a leading tag such as "[pci]" (through its "]", or
     the whole line if unclosed) blue; the rest light gray. Mirrors
-    kernel/console.c and lib/line_style.c."""
+    kernel/ui/console.c and lib/text/line_style.c."""
     if text.startswith(("[exception]", "[panic]")):
         return [ALERT_COLOR] * len(text)
     colors = [NORMAL_COLOR] * len(text)

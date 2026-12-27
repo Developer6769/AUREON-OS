@@ -13,15 +13,15 @@ see [ROADMAP.md](ROADMAP.md).
         ▼
  ┌──────────────────────────────── ring 0: the kernel ────────────────────────────────┐
  │                                                                                     │
- │  In-kernel applications   kernel/shell.c (shell, ~80 commands, pipes, scripts)      │
- │                           kernel/desktop.c (framebuffer desktop)  kernel/edit.c     │
+ │  In-kernel applications   kernel/ui/shell.c (shell, ~80 commands, pipes, scripts)      │
+ │                           kernel/ui/desktop.c (framebuffer desktop)  kernel/ui/edit.c     │
  │                                                                                     │
- │  Services   kernel/vfs.c ── lib/ramfs.c, procfs.c, devfs.c, lib/fat.c, lib/ext2.c    │
- │             kernel/net.c, kernel/tcp.c ── lib/net.c, dhcp.c, dns.c, http.c         │
- │             kernel/acpi.c ── lib/aml.c (battery, embedded controller)               │
- │             kernel/process.c, syscall.c, usercopy.c   kernel/random.c   console.c   │
+ │  Services   kernel/fs/vfs.c ── lib/fs/ramfs.c, procfs.c, devfs.c, lib/fs/fat.c, lib/fs/ext2.c    │
+ │             kernel/net/net.c, kernel/net/tcp.c ── lib/net/net.c, dhcp.c, dns.c, http.c         │
+ │             kernel/power/acpi.c ── lib/acpi/aml.c (battery, embedded controller)               │
+ │             kernel/process/process.c, syscall.c, usercopy.c   kernel/random.c   console.c   │
  │                                                                                     │
- │  Core       kernel/sched.c (threads, round robin, mutexes, kill)                    │
+ │  Core       kernel/sched/sched.c (threads, round robin, mutexes, kill)                    │
  │             mm/: pmm.c + page_bitmap.c, vmm.c + page_table.c + va_range.c,          │
  │                  heap.c + kheap.c                                                   │
  │             arch/x86_64/: gdt, tss, idt, exceptions, pic, lapic, irq,               │
@@ -59,29 +59,29 @@ tested in QEMU only, never on real hardware.
 | Kernel heap | `mm/heap.c`, `mm/kheap.c` | Implemented, with header checks and double-free detection |
 | CPU protections | `kernel/main.c` | SMEP and SMAP where the CPU has them |
 | Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; the LAPIC timer as the tick; MSI for the e1000e and AHCI; no MSI-X |
-| ACPI | `kernel/acpi.c`, `lib/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
+| ACPI | `kernel/power/acpi.c`, `lib/acpi/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/acpi/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
-| Scheduler and threads | `kernel/sched.c` | Implemented on every CPU ([SMP_DESIGN.md](SMP_DESIGN.md), [SMP_MILESTONE_2.md](SMP_MILESTONE_2.md)): 64 threads in one table (identity and lifecycle, under its own lock), a run queue per CPU with its own lock, work stealing by CPUs with nothing to run, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, wait queues (`kernel/waitq.c`: no lost wake-ups; thread end, `wait`, pipes, keyboard and serial input), mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs, statistics in `/proc/sched`. No priorities |
-| Wait queues | `kernel/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), AHCI completion, and the desktop's input loop. Not yet: the network thread |
+| Scheduler and threads | `kernel/sched/sched.c` | Implemented on every CPU ([SMP_DESIGN.md](SMP_DESIGN.md), [SMP_MILESTONE_2.md](SMP_MILESTONE_2.md)): 64 threads in one table (identity and lifecycle, under its own lock), a run queue per CPU with its own lock, work stealing by CPUs with nothing to run, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, wait queues (`kernel/sched/waitq.c`: no lost wake-ups; thread end, `wait`, pipes, keyboard and serial input), mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs, statistics in `/proc/sched`. No priorities |
+| Wait queues | `kernel/sched/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), AHCI completion, and the desktop's input loop. Not yet: the network thread |
 | SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Experimental (four CPUs in QEMU, `make test-smp`): APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
-| Processes | `kernel/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
-| System calls | `kernel/syscall.c`, `kernel/usercopy.c` | Partial: 55 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP and UDP sockets; no `fork` or signals |
-| ELF loading | `lib/elf.c`, `kernel/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
-| VFS | `kernel/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
-| FAT | `lib/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; owners follow from the path (FAT keeps none) |
-| Users | `kernel/users.c`, `lib/accounts.c`, checks in `kernel/vfs.c` | Implemented: accounts, login, owners and permission bits; no groups (see SECURITY.md) |
-| ext2 | `lib/ext2.c` | Reading and writing (files, directories, holes, indirect blocks, owners and bits); mounted at `/disk` when the disk holds no FAT; links are not followed or made; no ext3/4 features |
-| Block devices | `kernel/block.c` | Implemented ([BLOCK_LAYER.md](BLOCK_LAYER.md), step 1): drivers register a named device (sector count, read and write); every request is range-checked there; the VFS mounts the first device at `/disk`. No request queue yet; one disk mounted |
+| Processes | `kernel/process/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each, by path |
+| System calls | `kernel/process/syscall.c`, `kernel/process/usercopy.c` | Partial: 55 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP and UDP sockets; no `fork` or signals |
+| ELF loading | `lib/elf.c`, `kernel/process/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
+| VFS | `kernel/fs/vfs.c` | Partial: one tree, path-based (no inodes, no open files), mutex-guarded; RAM, `/proc`, `/dev` and FAT at `/disk` |
+| FAT | `lib/fs/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; owners follow from the path (FAT keeps none) |
+| Users | `kernel/process/users.c`, `lib/crypto/accounts.c`, checks in `kernel/fs/vfs.c` | Implemented: accounts, login, owners and permission bits; no groups (see SECURITY.md) |
+| ext2 | `lib/fs/ext2.c` | Reading and writing (files, directories, holes, indirect blocks, owners and bits); mounted at `/disk` when the disk holds no FAT; links are not followed or made; no ext3/4 features |
+| Block devices | `kernel/fs/block.c` | Implemented ([BLOCK_LAYER.md](BLOCK_LAYER.md), step 1): drivers register a named device (sector count, read and write); every request is range-checked there; the VFS mounts the first device at `/disk`. No request queue yet; one disk mounted |
 | Block storage | `drivers/storage/ahci.c`, `nvme.c` | Partial: one AHCI port, completed by MSI (polled without it), restarted after a failed command, which is tried once more; one NVMe namespace, completed by MSI-X (or MSI, or polled); a one-page bounce buffer and one command at a time each; the file system flushes the disk's own cache; no request queue |
 | PCI | `drivers/pci/` | Implemented ([PCI.md](PCI.md)): bus scan by port I/O, a driver table matched by ids or class, MSI and MSI-X; no hot-plug, no ECAM |
 | Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`; frames handled by the `net` thread, on the e1000e's MSI or virtio-net's MSI-X; the older 82540EM is polled every 10 ms |
-| Network stack | `kernel/net.c`, `kernel/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |
-| Console and shell | `kernel/console.c`, `kernel/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |
+| Network stack | `kernel/net/net.c`, `kernel/net/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](NETWORKING.md) |
+| Console and shell | `kernel/ui/console.c`, `kernel/ui/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |
 | User-space shell and init | `user/sh.c`, `user/init.c`, `user/*.c` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |
-| Desktop | `kernel/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse. A second one is a program, `user/desk.c`, on the screen it takes through `kernel/screen.c`: terminals and the state of the system |
+| Desktop | `kernel/ui/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse. A second one is a program, `user/desk.c`, on the screen it takes through `kernel/ui/screen.c`: terminals and the state of the system |
 | Driver framework | | Missing: each driver is found and started by name from `kmain()` |
 | USB | `drivers/usb/` | Partial ([USB.md](USB.md)): keyboards and mice on an xHCI controller's own ports; no hubs, no other devices |
-| IOMMU | `drivers/pci/iommu.c`, `lib/dmar.c` | Implemented for Intel VT-d ([PCI.md](PCI.md#dma-isolation)): a page table per device; no interrupt remapping, no AMD-Vi |
+| IOMMU | `drivers/pci/iommu.c`, `lib/acpi/dmar.c` | Implemented for Intel VT-d ([PCI.md](PCI.md#dma-isolation)): a page table per device; no interrupt remapping, no AMD-Vi |
 | Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers (47 suites), mtools interop, QEMU boot tests on two network cards, install, power, the PIC/PIT fallback, four CPUs, 22 fault-injection boots |
 
 ## Boot sequence
@@ -131,7 +131,7 @@ this CPU only. Shared data is protected in one of three ways:
   context switch and let go by the thread switched to. Order: process
   table, then scheduler, then heap, vmm, pmm; the console's is innermost,
   and a panic, or an exception on the CPU that holds it, writes without it.
-- **Mutexes** (`kernel/sched.c`) with an owner for longer ones that may
+- **Mutexes** (`kernel/sched/sched.c`) with an owner for longer ones that may
   sleep: the VFS tree, the network stack.
 
 Left for later milestones: device interrupts spread

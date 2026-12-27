@@ -1,5 +1,5 @@
 /*
- * tests/unit/test_line_editor.c - Host tests for lib/line_editor.c.
+ * tests/unit/test_line_editor.c - Host tests for lib/text/line_editor.c.
  *
  * The editor's output goes to a simulated terminal with the rules the
  * editor relies on: a printable character is written at the cursor (over
@@ -8,8 +8,8 @@
  * show exactly the editor's line (with nothing but blanks after it) and its
  * cursor must be at the editor's cursor.
  */
-#include "lib/key_codes.h"
-#include "lib/line_editor.h"
+#include "lib/text/key_codes.h"
+#include "lib/text/line_editor.h"
 #include "unit_test.h"
 
 #include <stdbool.h>

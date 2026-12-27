@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_glob.c - Host tests for lib/glob.c.
+ * tests/unit/test_glob.c - Host tests for lib/text/glob.c.
  */
-#include "lib/glob.h"
+#include "lib/text/glob.h"
 
 #include "unit_test.h"
 

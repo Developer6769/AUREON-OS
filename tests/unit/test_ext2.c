@@ -1,5 +1,5 @@
 /*
- * tests/unit/test_ext2.c - lib/ext2.c on images mke2fs made
+ * tests/unit/test_ext2.c - lib/fs/ext2.c on images mke2fs made
  * (tests/unit/make_ext2_images.sh), with 1 KiB and 4 KiB blocks: files
  * through direct, single and double indirect blocks, a hole, nested
  * directories, the errors; then thousands of damaged copies, which must
@@ -10,7 +10,7 @@
  * some of the last ones lost, where each file must be as it was or as it was
  * to be.
  */
-#include "lib/ext2.h"
+#include "lib/fs/ext2.h"
 #include "unit_test.h"
 
 #include <stdio.h>

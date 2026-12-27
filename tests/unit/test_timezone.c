@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_timezone.c - Host tests for lib/timezone.c.
+ * tests/unit/test_timezone.c - Host tests for lib/time/timezone.c.
  */
-#include "lib/timezone.h"
+#include "lib/time/timezone.h"
 
 #include "unit_test.h"
 

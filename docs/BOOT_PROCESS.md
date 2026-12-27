@@ -261,8 +261,8 @@ Limine prints nothing because `timeout: 0` skips its menu.
 | `drivers/timer/pit.c` | 100 Hz timer tick |
 | `drivers/input/i8042.c`, `keyboard.c`, `scancode.c` | PS/2 controller, keyboard driver, scancode decoding |
 | `drivers/pci/pci.c`, `pci_class.c` | PCI bus scan, class names and descriptions |
-| `kernel/shell.c`, `lib/args.c` | The shell and its argument splitting |
+| `kernel/ui/shell.c`, `lib/text/args.c` | The shell and its argument splitting |
 | `drivers/video/framebuffer.c`, `font.c`, `text_grid.c`, `fb_console.c` | Framebuffer, font, and the text console on screen |
-| `kernel/console.c` | The shell's output to serial and screen |
+| `kernel/ui/console.c` | The shell's output to serial and screen |
 | `drivers/serial/uart16550.c` | COM1 output |
 | `Makefile` | Builds the ELF and the ISO |

@@ -235,7 +235,7 @@ The figure was checked against the same boot's memory map: the 8
 bootloader-reclaimable regions sum to 42,356 KiB, minus page 0, which is
 never handed out.
 
-## Program memory from `mmap` (`kernel/process.c`)
+## Program memory from `mmap` (`kernel/process/process.c`)
 
 `mmap(length)` reserves up to 64 MiB of zeroed memory and returns its
 address: region `n` (0 to 15) always starts at `0x100000000000 + n * 64
@@ -244,7 +244,7 @@ Nothing is mapped then. A program's first touch of a page in one of its
 regions is a not-present page fault from ring 3; the fault handler asks
 `process_demand_page()`, which maps a zeroed page and returns to the
 instruction. A system call about to touch such a page (`user_range()` in
-`kernel/usercopy.c`) maps it the same way first, so the kernel itself never
+`kernel/process/usercopy.c`) maps it the same way first, so the kernel itself never
 faults on program memory. A program has at most 32 MiB of pages present
 (`PROCESS_RESIDENT_MAX`), those of its image and stack included; past that, or with no free page left,
 the fault is not satisfied and the program ends with status 139, never the
@@ -297,7 +297,7 @@ overflow ran one page further (`rsp=0xffffe00000020000`) and
   an empty table in place (a program's go with its address space).
 - **Shared regions** carry `PTE_SHARED` (bit 9) in each page: destroying or
   unmapping an address space leaves those pages alone, and the region's
-  reference count frees them (`kernel/process.c`).
+  reference count frees them (`kernel/process/process.c`).
 - **`mmap` is anonymous and whole-region only.** No files, no partial
   `munmap`, no protections other than read/write and no-execute, no
   copy-on-write (there is no `fork`).

@@ -5,7 +5,7 @@ small and change no driver's behaviour; the rest builds on them.
 
 ## 1. As it was
 
-- **Storage:** `kernel/vfs.c` called `ahci_read()` and `ahci_write()`
+- **Storage:** `kernel/fs/vfs.c` called `ahci_read()` and `ahci_write()`
   directly and asked `ahci_disk()` for the size. One AHCI disk was the only
   disk there could be; virtio-blk or NVMe would have meant editing the VFS.
   Nothing checked a request's range before the driver.
@@ -17,9 +17,9 @@ small and change no driver's behaviour; the rest builds on them.
 ## 2. Target
 
 ```
- VFS (FAT, ext2)                      kernel/vfs.c
+ VFS (FAT, ext2)                      kernel/fs/vfs.c
    │ block_read / block_write          range checks, one place
- block devices                         kernel/block.c: "ahci0", "nvme0", later "vblk0"
+ block devices                         kernel/fs/block.c: "ahci0", "nvme0", later "vblk0"
    │ read / write (context)
  drivers                               drivers/storage/ahci.c, nvme.c, later virtio_blk.c
    ▲ attach(function)
@@ -44,14 +44,14 @@ small and change no driver's behaviour; the rest builds on them.
 
 ## 3. Steps
 
-1. **Block devices (done):** `kernel/block.c`, AHCI registers `ahci0`, the
+1. **Block devices (done):** `kernel/fs/block.c`, AHCI registers `ahci0`, the
    VFS mounts through it. Unit test with a RAM disk (`test_block`).
 2. **PCI driver registry (done):** `drivers/pci/pci.c`; AHCI, NVMe and the
    network cards converted. See [PCI.md](PCI.md).
 3. **virtio-blk:** a second storage driver, tested in QEMU, registering
    `vblk0`.
 4. **Request queues:** a queue per device, requests completed by interrupt
-   and waited for with wait queues (kernel/waitq.c), so callers need not
+   and waited for with wait queues (kernel/sched/waitq.c), so callers need not
    hold the driver's lock for the whole transfer.
 5. **NVMe (done, ahead of 3 and 4):** `drivers/storage/nvme.c` registers
    `nvme0`: namespace 1, one pair of I/O queues, one command at a time,

@@ -1,11 +1,11 @@
 /*
- * tests/unit/test_aml.c - The AML interpreter (lib/aml.c), on a small DSDT
+ * tests/unit/test_aml.c - The AML interpreter (lib/acpi/aml.c), on a small DSDT
  * and on the boot test's battery SSDT (tests/integration/battery_ssdt.py),
  * with the CMOS that the SSDT uses emulated; then both tables mutated and
  * cut short, thousands of times, run under the sanitizers (F9), and tables
  * that nest deeper than the interpreter allows or loop without end.
  */
-#include "lib/aml.h"
+#include "lib/acpi/aml.h"
 #include "unit_test.h"
 
 #include <stdlib.h>

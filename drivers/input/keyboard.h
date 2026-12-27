@@ -4,7 +4,7 @@
  * The IRQ 1 handler reads each byte from the i8042 controller, decodes it
  * (see scancode.h), and queues the byte of every key press that types a
  * character or is an editing key (arrows, Home, End, Delete, queued as the
- * codes in lib/key_codes.h). Readers take bytes from that queue; nothing
+ * codes in lib/text/key_codes.h). Readers take bytes from that queue; nothing
  * waits inside the interrupt handler.
  */
 #ifndef AUREON_DRIVERS_INPUT_KEYBOARD_H

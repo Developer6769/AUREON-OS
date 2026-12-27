@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_expand.c - Host tests for lib/expand.c.
+ * tests/unit/test_expand.c - Host tests for lib/text/expand.c.
  */
-#include "lib/expand.h"
+#include "lib/text/expand.h"
 
 #include "unit_test.h"
 

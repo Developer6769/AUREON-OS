@@ -5,7 +5,7 @@
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/smp.h"
-#include "kernel/console.h"
+#include "kernel/ui/console.h"
 
 #include <stdbool.h>
 #include <stddef.h>

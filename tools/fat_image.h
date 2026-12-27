@@ -5,7 +5,7 @@
 #ifndef AUREON_TOOLS_FAT_IMAGE_H
 #define AUREON_TOOLS_FAT_IMAGE_H
 
-#include "lib/fat.h"
+#include "lib/fs/fat.h"
 
 #include <stdbool.h>
 #include <stdio.h>

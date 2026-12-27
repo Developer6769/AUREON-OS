@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_line_style.c - Host tests for lib/line_style.c.
+ * tests/unit/test_line_style.c - Host tests for lib/text/line_style.c.
  */
-#include "lib/line_style.h"
+#include "lib/text/line_style.h"
 #include "unit_test.h"
 
 #include <string.h>

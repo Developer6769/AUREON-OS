@@ -2,7 +2,7 @@
  * arch/x86_64/cpuid_decode.h - Turning CPUID results into text.
  *
  * Pure computation, also compiled into the host-side unit tests
- * (tests/unit/test_cpuid.c). arch/x86_64/cpuid.c runs the instruction.
+ * (tests/unit/test_cpuid.c). arch/x86_64/cpuid.h runs the instruction.
  */
 #ifndef AUREON_ARCH_X86_64_CPUID_DECODE_H
 #define AUREON_ARCH_X86_64_CPUID_DECODE_H

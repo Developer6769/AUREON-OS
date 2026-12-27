@@ -7,14 +7,14 @@ working, and comes with tests.
 
 ## 1. The VFS today
 
-`kernel/vfs.c` (about 800 lines) dispatches **by path prefix**:
+`kernel/fs/vfs.c` (about 800 lines) dispatches **by path prefix**:
 
 | Prefix | Filesystem | Code | Writes |
 |---|---|---|---|
-| `/` | RAM filesystem | `lib/ramfs.c` | yes |
-| `/disk` | FAT12/16/32, or ext2 | `lib/fat.c`, `lib/ext2.c` | yes |
-| `/proc` | generated text files | `kernel/procfs.c` | no |
-| `/dev` | `null`, `zero`, `random`, `console` | `kernel/devfs.c` | some |
+| `/` | RAM filesystem | `lib/fs/ramfs.c` | yes |
+| `/disk` | FAT12/16/32, or ext2 | `lib/fs/fat.c`, `lib/fs/ext2.c` | yes |
+| `/proc` | generated text files | `kernel/fs/procfs.c` | no |
+| `/dev` | `null`, `zero`, `random`, `console` | `kernel/fs/devfs.c` | some |
 
 - Every operation takes a path and is done whole under one mutex,
   `tree_mutex`: `vfs_stat`, `vfs_list`, `vfs_read` (at an offset),
@@ -24,7 +24,7 @@ working, and comes with tests.
   code), no operation tables (an `if` per prefix in every function), and
   no reference counts: a file removed while open is simply not found at
   its next read.
-- A program's open file (`struct process_file`, `kernel/process.h`) holds
+- A program's open file (`struct process_file`, `kernel/process/process.h`) holds
   a mode, an offset and the **path**, or a pipe end or a TCP socket. The
   process has 8 such slots plus its standard input and output.
 - `dup` and handing standard input and output to a child **copy** the
@@ -34,7 +34,7 @@ working, and comes with tests.
   parent writes after. POSIX shares one offset among descriptors made by
   `dup` and inheritance (an open-file description).
 - Owners and permission bits are checked by path in every call
-  (`permit()` in `kernel/vfs.c`), not on inodes. Before that, every program could read, write and remove
+  (`permit()` in `kernel/fs/vfs.c`), not on inodes. Before that, every program could read, write and remove
   everything (see [SECURITY.md](SECURITY.md)).
 
 ## 2. Target
@@ -82,7 +82,7 @@ mount table: "/" ramfs, "/disk" fat|ext2, "/proc" procfs, "/dev" devfs
    file's data; FAT and ext2 by their own numbering).
 5. **Directory handles** become descriptions on directory inodes, with a
    position the filesystem understands (not "the n-th entry").
-6. **Permissions groundwork (done, by path: `kernel/vfs.h`):** owner, group and mode in `vfs_stat`, set to
+6. **Permissions groundwork (done, by path: `kernel/fs/vfs.h`):** owner, group and mode in `vfs_stat`, set to
    one default owner; checks added once processes have credentials.
 
 Each step: build, unit tests (RAMFS, FAT, ext2 are host-tested), the

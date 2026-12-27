@@ -1,8 +1,8 @@
 /*
- * tests/unit/test_ramfs.c - Host tests for lib/ramfs.c, on malloc. Leak
+ * tests/unit/test_ramfs.c - Host tests for lib/fs/ramfs.c, on malloc. Leak
  * checking (ASan) catches anything not freed by ramfs_destroy().
  */
-#include "lib/ramfs.h"
+#include "lib/fs/ramfs.h"
 #include "unit_test.h"
 
 #include <stdlib.h>

@@ -1,9 +1,9 @@
 /*
- * tests/unit/test_block.c - Block devices (kernel/block.c): registration
+ * tests/unit/test_block.c - Block devices (kernel/fs/block.c): registration
  * rules, lookup, and the range checks every request passes before the
  * driver sees it, with a RAM disk as the driver.
  */
-#include "kernel/block.h"
+#include "kernel/fs/block.h"
 #include "unit_test.h"
 
 #include <string.h>

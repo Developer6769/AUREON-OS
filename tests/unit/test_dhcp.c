@@ -1,7 +1,7 @@
 /*
- * tests/unit/test_dhcp.c - Host tests for lib/dhcp.c.
+ * tests/unit/test_dhcp.c - Host tests for lib/net/dhcp.c.
  */
-#include "lib/dhcp.h"
+#include "lib/net/dhcp.h"
 
 #include "unit_test.h"
 

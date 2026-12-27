@@ -9,14 +9,14 @@ virtio-net. It has not been tested on real network hardware.
 | Part | Where | Status |
 |---|---|---|
 | Card drivers | `drivers/net/e1000.c`, `drivers/net/virtio_net.c`, behind `drivers/net/nic.c` | e1000/e1000e (MSI) and legacy virtio-net (MSI-X) |
-| Packet building and parsing | `lib/net.c` | Unit-tested (`tests/unit/test_net.c`) |
-| ARP, IPv4, ICMP, UDP | `kernel/net.c` | Implemented |
-| TCP | `kernel/tcp.c` | Implemented, simple (see limitations) |
-| DHCP | `lib/dhcp.c`, `net_dhcp()` | Unit-tested; at boot, then the lease is renewed (boot test) |
-| DNS | `lib/dns.c`, `net_lookup()` | Unit-tested; A records, following CNAMEs |
-| HTTP | `lib/http.c`; `wget` in `kernel/shell.c`, `httpd` in `user/httpd.c` | HTTP/1.0, no TLS |
+| Packet building and parsing | `lib/net/net.c` | Unit-tested (`tests/unit/test_net.c`) |
+| ARP, IPv4, ICMP, UDP | `kernel/net/net.c` | Implemented |
+| TCP | `kernel/net/tcp.c` | Implemented, simple (see limitations) |
+| DHCP | `lib/net/dhcp.c`, `net_dhcp()` | Unit-tested; at boot, then the lease is renewed (boot test) |
+| DNS | `lib/net/dns.c`, `net_lookup()` | Unit-tested; A records, following CNAMEs |
+| HTTP | `lib/net/http.c`; `wget` in `kernel/ui/shell.c`, `httpd` in `user/httpd.c` | HTTP/1.0, no TLS |
 | Random identifiers | `kernel/random.c` | ChaCha20 seeded from RDRAND where present, otherwise TSC timing |
-| TCP sockets for programs (`connect`, `listen`, `accept`, then `read`, `write_fd`, `close`) | `kernel/syscall.c` over `kernel/tcp.c` | Implemented; `fetch` (user/fetch.c) uses them; boot test |
+| TCP sockets for programs (`connect`, `listen`, `accept`, then `read`, `write_fd`, `close`) | `kernel/process/syscall.c` over `kernel/net/tcp.c` | Implemented; `fetch` (user/fetch.c) uses them; boot test |
 | IPv6, TLS, UDP sockets for programs | | Not implemented |
 
 ## Cards
@@ -44,7 +44,7 @@ copying a frame out, and drops frames the card marks bad.
 ## Taking turns
 
 The whole stack (ARP cache, UDP slots, TCP connections, frame buffers) is
-guarded by one mutex, `stack_mutex` in `kernel/net.c`. Every public
+guarded by one mutex, `stack_mutex` in `kernel/net/net.c`. Every public
 function takes it. While waiting, the stack gives it up between polls
 (`pause_briefly()`), so a long download does not stop other threads from
 using the network.
@@ -108,13 +108,13 @@ lease; `make test-fallback` boots with 4 seconds.
 the caller), twice at most, and waits 2 s for each. The answer must come
 from that server's address and port and carry the query's id, and the
 query id and local port (49152-65535) are each chosen at random, so a
-forged answer has to guess 32 bits. `lib/dns.c` follows CNAME records
+forged answer has to guess 32 bits. `lib/net/dns.c` follows CNAME records
 within the answer, bounds compression pointers, and checks every length
 against the message.
 
 ## TCP
 
-`kernel/tcp.c` keeps up to 8 connections (`TCP_CONNECTIONS`), listeners
+`kernel/net/tcp.c` keeps up to 8 connections (`TCP_CONNECTIONS`), listeners
 included, each with a 64 KiB receive ring.
 
 - **Opening:** `tcp_connect()` sends SYN every second until the timeout,
@@ -128,7 +128,7 @@ included, each with a 64 KiB receive ring.
   could keep every slot half-open and stop outgoing connections.
 - **Sending:** `tcp_send()` sends while the unacknowledged bytes stay
   within the peer's advertised window and the congestion window
-  (`lib/tcp_congestion.c`), in segments of at most the peer's MSS, then
+  (`lib/net/tcp_congestion.c`), in segments of at most the peer's MSS, then
   waits for acknowledgements. The congestion window starts at 10 segments
   and doubles each round trip (slow start) until a loss, then grows by
   about a segment a round trip. Three duplicate acknowledgements mean a
@@ -174,11 +174,11 @@ time; a request has 5 s to arrive. Run by root, it serves only what every
 user may read (403 for the rest); a user can serve their own home.
 
 The desktop's weather widget fetches `http://wttr.in/?format=...` (see
-`WEATHER_PATH` in `lib/weather.h`) by itself when the desktop opens and
+`WEATHER_PATH` in `lib/net/weather.h`) by itself when the desktop opens and
 every 30 minutes while it is open (5 after a failure), skipped without a
 DHCP address, and on W or a click on the widget; the desktop waits for
 it, a few seconds at most: one line, place|conditions|temperature|humidity, read by
-`lib/weather.c` (unit-tested). The request names no place: wttr.in
+`lib/net/weather.c` (unit-tested). The request names no place: wttr.in
 guesses one from the address it comes from, so it learns roughly where
 the machine is. Plain HTTP: anyone on the path can read or change the
 answer. The boot test opens the desktop, so it fetches once (from QEMU's

@@ -3,7 +3,7 @@
  */
 #include "mm/memmap.h"
 
-#include "kernel/console.h"
+#include "kernel/ui/console.h"
 #include "lib/format.h"
 
 #include <stddef.h>

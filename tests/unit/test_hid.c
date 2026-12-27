@@ -4,7 +4,7 @@
  */
 #include "drivers/input/scancode.h"
 #include "drivers/usb/hid.h"
-#include "lib/key_codes.h"
+#include "lib/text/key_codes.h"
 
 #include "unit_test.h"
 

@@ -2,7 +2,7 @@
  * tests/unit/test_scancode.c - Host tests for drivers/input/scancode.c.
  */
 #include "drivers/input/scancode.h"
-#include "lib/key_codes.h"
+#include "lib/text/key_codes.h"
 #include "unit_test.h"
 
 #include <stddef.h>

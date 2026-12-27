@@ -1,8 +1,8 @@
 /*
- * tests/unit/test_base64.c - Host tests for lib/base64.c, with RFC 4648's
+ * tests/unit/test_base64.c - Host tests for lib/crypto/base64.c, with RFC 4648's
  * test vectors.
  */
-#include "lib/base64.h"
+#include "lib/crypto/base64.h"
 
 #include "unit_test.h"
 

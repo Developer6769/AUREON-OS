@@ -21,7 +21,7 @@
 #include "arch/x86_64/spinlock.h"
 #include "drivers/input/i8042.h"
 #include "drivers/timer/pit.h"
-#include "kernel/waitq.h"
+#include "kernel/sched/waitq.h"
 
 #define FIRST_ALWAYS_SET (1u << 3)
 #define X_SIGN           (1u << 4)

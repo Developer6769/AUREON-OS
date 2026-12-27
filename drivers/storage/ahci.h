@@ -4,7 +4,7 @@
  * The controller is found on the PCI bus (class 01:06:01); its registers
  * are mapped uncached. The first port with a SATA disk (not a CD drive)
  * attached is used, and registered as block device "ahci0"
- * (kernel/block.h): reads and writes go through the block layer. Commands
+ * (kernel/fs/block.h): reads and writes go through the block layer. Commands
  * are issued one at a time from slot 0: READ and WRITE DMA EXT, through a
  * bounce page, so any kernel buffer works. Their completion is polled for
  * until ahci_use_interrupts(), then waited for asleep. Calls from

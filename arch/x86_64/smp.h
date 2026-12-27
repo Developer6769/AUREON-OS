@@ -8,7 +8,7 @@
  * the IDT, sets up its LAPIC, and then idles with interrupts on. They run
  * work they are given with smp_run(): the boot self-test's stress of the
  * shared allocators, and then sched_run_this_cpu(), after which each AP
- * runs threads like the boot CPU (kernel/sched.c). They answer TLB
+ * runs threads like the boot CPU (kernel/sched/sched.c). They answer TLB
  * shootdowns throughout.
  *
  * Per-CPU data is found by the LAPIC id, not by GS: the kernel's entry

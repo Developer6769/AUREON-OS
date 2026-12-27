@@ -3,7 +3,7 @@
  */
 #include "drivers/net/nic.h"
 
-#include "kernel/console.h"
+#include "kernel/ui/console.h"
 #include "lib/string.h"
 
 static const struct nic *card;

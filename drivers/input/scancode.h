@@ -102,7 +102,7 @@ bool scancode_decode(struct scancode_decoder *decoder, uint8_t byte, struct key_
 /*
  * The byte to queue for `event`, for a line editor: the character it types,
  * or for a press of an arrow key, Home, End or Delete (the 0xe0 keys, not
- * the keypad's), its KEY_CODE_* from lib/key_codes.h. 0 for anything else,
+ * the keypad's), its KEY_CODE_* from lib/text/key_codes.h. 0 for anything else,
  * releases included.
  */
 uint8_t scancode_typed_byte(const struct key_event *event);

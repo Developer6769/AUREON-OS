@@ -5,7 +5,7 @@
 
 #include "arch/x86_64/idt.h"
 #include "arch/x86_64/lapic.h"
-#include "lib/madt.h"
+#include "lib/acpi/madt.h"
 #include "mm/vmm.h"
 
 #include <stddef.h>

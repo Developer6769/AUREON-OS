@@ -12,7 +12,7 @@ the boot test checks what is on screen.
 | `drivers/video/font.c` | The kernel font: 95 glyphs, 5x7 pixels, drawn in the source |
 | `drivers/video/text_grid.c` | Character cells, cursor, wrapping and scrolling; no drawing |
 | `drivers/video/fb_console.c` | Draws the text grid with the font, and the cursor |
-| `kernel/console.c` | Sends each character to the serial port and the screen |
+| `kernel/ui/console.c` | Sends each character to the serial port and the screen |
 
 `font.c` and `text_grid.c` do no hardware access, so they are unit tested on
 the host. `fb_console.c` joins them to the framebuffer.
@@ -144,7 +144,7 @@ back, since reads from video memory are slow on real hardware.
 
 ## The console
 
-`kernel/console.c` writes each character to the serial port and, once
+`kernel/ui/console.c` writes each character to the serial port and, once
 `fb_console_init()` has succeeded, to the screen. All kernel messages go
 through it: the boot log from the `[fb]` line on, the shell, exception
 reports and panics. Messages from before the framebuffer is mapped reach
@@ -159,7 +159,7 @@ output has no colors.
 |-------|----------|
 | Red `0xff5050` | Everything after `console_set_alert(true)`: exception reports and panics |
 | Green `0x60e080` | The shell's prompt, `aureon> `, also when Tab completion draws it again |
-| Blue `0x60b0ff` | The tag that starts a kernel message, such as `[pci]`: a `[` at the start of a line, through the next `]` (`lib/line_style.c`) |
+| Blue `0x60b0ff` | The tag that starts a kernel message, such as `[pci]`: a `[` at the start of a line, through the next `]` (`lib/text/line_style.c`) |
 | Light gray `0xd0d0d0` | Everything else |
 
 The boot test checks the color of every character on screen against these

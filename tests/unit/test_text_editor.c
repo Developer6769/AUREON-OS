@@ -1,9 +1,9 @@
 /*
- * tests/unit/test_text_editor.c - Host tests for lib/text_editor.c.
+ * tests/unit/test_text_editor.c - Host tests for lib/text/text_editor.c.
  */
-#include "lib/text_editor.h"
+#include "lib/text/text_editor.h"
 
-#include "lib/key_codes.h"
+#include "lib/text/key_codes.h"
 #include "unit_test.h"
 
 #include <stdlib.h>
