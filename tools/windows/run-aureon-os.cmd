@@ -33,6 +33,7 @@ echo Starting AUREON OS. Type  help  or  desktop  in its window.
 echo Click its window to use the mouse in it; Ctrl+Alt+G gives the mouse back.
 echo To keep files, type  format disk  in it once; they are in aureon-disk.img.
 "%QEMU_DIR%\qemu-system-x86_64.exe" -name "AUREON OS" -machine q35 -m 256M ^
+    -cpu qemu64,+smep,+smap,+rdrand ^
     -drive "if=pflash,format=raw,readonly=on,file=%QEMU_DIR%\share\edk2-x86_64-code.fd" ^
     -cdrom aureon-os.iso ^
     -drive if=none,format=raw,id=disk0,file=aureon-disk.img ^

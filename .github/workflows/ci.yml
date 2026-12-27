@@ -152,6 +152,7 @@ jobs:
           Get-Process qemu-system-x86_64 -ErrorAction SilentlyContinue | Stop-Process
           if (Test-Path $log) { Get-Content $log }
           if (-not $up) { throw "AUREON OS did not get to its shell" }
+          if (Select-String -Quiet "not cryptographic" $log) { throw "no RDRAND: weak random numbers" }
           if ((Get-Item "it works\aureon-disk.img").Length -ne 64MB) { throw "no disk image" }
           exit 0
 
