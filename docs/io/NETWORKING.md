@@ -14,9 +14,9 @@ virtio-net. It has not been tested on real network hardware.
 | TCP | `kernel/net/tcp.c` | Implemented, simple (see limitations) |
 | DHCP | `lib/net/dhcp.c`, `net_dhcp()` | Unit-tested; at boot, then the lease is renewed (boot test) |
 | DNS | `lib/net/dns.c`, `net_lookup()` | Unit-tested; A records, following CNAMEs |
-| HTTP | `lib/net/http.c`; `wget` in `kernel/ui/shell.c`, `httpd` in `user/httpd.c` | HTTP/1.0, no TLS |
+| HTTP | `lib/net/http.c`; `wget` in `kernel/ui/shell.c`, `httpd` in `user/net/httpd.c` | HTTP/1.0, no TLS |
 | Random identifiers | `kernel/random.c` | ChaCha20 seeded from RDRAND where present, otherwise TSC timing |
-| TCP sockets for programs (`connect`, `listen`, `accept`, then `read`, `write_fd`, `close`) | `kernel/process/syscall.c` over `kernel/net/tcp.c` | Implemented; `fetch` (user/fetch.c) uses them; boot test |
+| TCP sockets for programs (`connect`, `listen`, `accept`, then `read`, `write_fd`, `close`) | `kernel/process/syscall.c` over `kernel/net/tcp.c` | Implemented; `fetch` (user/net/fetch.c) uses them; boot test |
 | IPv6, TLS, UDP sockets for programs | | Not implemented |
 
 ## Cards
@@ -169,7 +169,7 @@ cryptographic. The boot log says which is in use:
 not followed. `httpd [dir] [port]` serves files from a directory: only GET
 and HEAD, request heads up to 2048 bytes (413 beyond it), and paths are
 resolved and refused (403) if they lead outside the served directory.
-`httpd` is a user program (`user/httpd.c`) and answers one connection at a
+`httpd` is a user program (`user/net/httpd.c`) and answers one connection at a
 time; a request has 5 s to arrive. Run by root, it serves only what every
 user may read (403 for the rest); a user can serve their own home.
 

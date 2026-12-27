@@ -1,16 +1,19 @@
 # user/
 
-The programs that run in ring 3. Each `<name>.c` is one program, built into
-the kernel image and found in `/bin` (`init` in `/sbin`).
+The programs that run in ring 3. Each `<folder>/<name>.c` is one program, built
+into the kernel image and found in `/bin` (`init` in `/sbin`).
 
-| Files | What they are |
-|-------|---------------|
-| `aureon.h`, `crt0.c`, `window.h` | The library: system calls and helpers, the start of every program, windows in `desk` |
-| `init.c`, `sh.c`, `desk.c` | The first program, the shell, the window system |
-| `fault.c`, `memtest.c`, `fuzz.c`, `churn.c` | Tests of the kernel, run by `make test` |
-| the others | Utilities and games |
+| Path | Contents |
+|------|----------|
+| `lib/` | The library: `aureon.h` (system calls and helpers), `crt0.c` (the start of every program), `window.h` (windows in `desk`), `user.ld` (the layout in memory) |
+| `system/` | `init` (the first program), `sh` (the shell), `desk` (the window system), `sandbox` (runs a program with fewer rights) |
+| `utils/` | Files, text, processes, and drawing: `cat`, `ls`, `grep`, `top`, `paint` and the like |
+| `net/` | `fetch`, `httpd`, `nc`, `ping`, `udp` |
+| `games/` | `life`, `starfall`, `worm` |
+| `tests/` | Programs that test, measure or show off the kernel |
 
-To add a program: write `user/<name>.c`, then add the name to `USER_PROGRAMS`
-in the `Makefile`, to `kernel/process/programs.asm` and to
-`kernel/process/programs.c`. The calls are described in
+To add a program: write `<folder>/<name>.c`, with a name no other folder has,
+then add the name to `USER_PROGRAMS` in the `Makefile`, to
+`kernel/process/programs.asm` and to `kernel/process/programs.c`. The calls are
+described in
 [docs/SYSCALL_ABI.md](../docs/SYSCALL_ABI.md).

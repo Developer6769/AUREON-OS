@@ -5,7 +5,7 @@
  * RDX; the result comes back in RAX (negative on error). Every other
  * register is preserved. Pointers are checked: a buffer must lie in user
  * pages the program may access (writable, where the kernel writes it).
- * This is the whole interface; user/aureon.h wraps it for C programs.
+ * This is the whole interface; user/lib/aureon.h wraps it for C programs.
  */
 #ifndef AUREON_KERNEL_SYSCALL_H
 #define AUREON_KERNEL_SYSCALL_H

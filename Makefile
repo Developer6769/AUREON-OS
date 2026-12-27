@@ -344,10 +344,10 @@ $(OBJ_DIR)/%.asm.o: %.asm
 	@mkdir -p $(dir $@)
 	$(NASM) $(KERNEL_NASMFLAGS) -i$(BUILD_DIR)/ -MD $(@:.o=.d) -MP $< -o $@
 
-# User programs (user/*.c): static ELF executables for ring 3, built into
+# User programs (user/*/*.c): static ELF executables for ring 3, built into
 # the kernel image by kernel/process/programs.asm. Built without SSE all the same
 # (simpler code); a program may use the FPU and SSE registers, which the
-# kernel saves at every thread switch (user/fputest.c).
+# kernel saves at every thread switch (user/tests/fputest.c).
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
                  filetest fputest waitbench chmod whoami fuzz httpd udp ping nc desk paint
@@ -355,13 +355,16 @@ USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
 	-nostdlib -fpie -fvisibility=hidden -fno-stack-protector -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
-	-Wall -Wextra -Werror -Iuser
+	-Wall -Wextra -Werror -Iuser/lib
 
-$(USER_DIR)/%.o: user/%.c Makefile user/aureon.h
+# A program's folder is only for the reader: its name alone says what is built.
+vpath %.c user/lib user/system user/utils user/net user/games user/tests
+
+$(USER_DIR)/%.o: %.c Makefile user/lib/aureon.h
 	@mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -c $< -o $@
 
-$(USER_DIR)/mv.o: user/cp.c
+$(USER_DIR)/mv.o: user/utils/cp.c
 
 # Parsers shared with the kernel.
 $(USER_DIR)/lib/%.o: lib/%.c lib/%.h Makefile
@@ -378,13 +381,13 @@ $(USER_DIR)/font.o: drivers/video/font.c drivers/video/font.h Makefile
 	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
 
 $(USER_DIR)/desk.o: USER_CFLAGS += -I.
-$(USER_DIR)/paint.o $(USER_DIR)/sh.o $(USER_DIR)/fault.o: user/window.h
-$(USER_DIR)/desk.o: user/window.h drivers/video/font.h lib/text/expr.h lib/text/key_codes.h lib/fs/path.h
+$(USER_DIR)/paint.o $(USER_DIR)/sh.o $(USER_DIR)/fault.o: user/lib/window.h
+$(USER_DIR)/desk.o: user/lib/window.h drivers/video/font.h lib/text/expr.h lib/text/key_codes.h lib/fs/path.h
 $(USER_DIR)/desk.elf: $(USER_DIR)/font.o $(USER_DIR)/lib/text/expr.o $(USER_DIR)/lib/fs/path.o
 
-$(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/user.ld Makefile
+$(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/lib/user.ld Makefile
 	$(LD) -m elf_x86_64 -nostdlib -static -pie --no-dynamic-linker \
-		-z max-page-size=0x1000 -z noexecstack -z norelro --strip-all -T user/user.ld $(filter %.o,$^) -o $@
+		-z max-page-size=0x1000 -z noexecstack -z norelro --strip-all -T user/lib/user.ld $(filter %.o,$^) -o $@
 
 $(OBJ_DIR)/kernel/process/programs.asm.o: $(USER_ELFS)
 

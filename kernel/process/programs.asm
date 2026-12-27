@@ -1,4 +1,4 @@
-; kernel/process/programs.asm - The user programs (user/*.c), built as ELF files and
+; kernel/process/programs.asm - The user programs (user/*/*.c), built as ELF files and
 ; carried inside the kernel image, read-only. kernel/process/programs.c lists them;
 ; the shell installs them in /bin.
 

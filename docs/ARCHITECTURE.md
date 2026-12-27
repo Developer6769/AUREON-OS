@@ -31,9 +31,9 @@ see [ROADMAP.md](ROADMAP.md).
  │             mouse, PIT, RTC, PCI, AHCI (SATA), NVMe, e1000/e1000e, virtio-net       │
  └───────────────────────────────────── int 0x80 ──────────────────────────────────────┘
  ┌──────────────────────────────── ring 3: programs ───────────────────────────────────┐
- │  user/*.c: static ELF64, built into the kernel image, installed at boot:            │
+ │  user/*/*.c: static ELF64, built into the kernel image, installed at boot:          │
  │  /sbin/init, /bin/sh, utilities (ls cat cp mv rm mkdir grep wc echo env ps top      │
- │  fetch ...), tests and games; user/aureon.h is their system-call library            │
+ │  fetch ...), tests and games; user/lib/aureon.h is their system-call library        │
  └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -77,8 +77,8 @@ tested in QEMU only, never on real hardware.
 | Network cards | `drivers/net/` | Partial: e1000/e1000e and virtio-net behind `nic.c`; frames handled by the `net` thread, on the e1000e's MSI or virtio-net's MSI-X; the older 82540EM is polled every 10 ms |
 | Network stack | `kernel/net/net.c`, `kernel/net/tcp.c`, `lib/` | Implemented in the kernel: ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, HTTP; see [NETWORKING.md](io/NETWORKING.md) |
 | Console and shell | `kernel/ui/console.c`, `kernel/ui/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |
-| User-space shell and init | `user/sh.c`, `user/init.c`, `user/*.c` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |
-| Desktop | `kernel/ui/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse. A second one is a program, `user/desk.c`, on the screen it takes through `kernel/ui/screen.c`: terminals and the state of the system |
+| User-space shell and init | `user/system/sh.c`, `user/system/init.c`, `user/utils/` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |
+| Desktop | `kernel/ui/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse. A second one is a program, `user/system/desk.c`, on the screen it takes through `kernel/ui/screen.c`: terminals and the state of the system |
 | Driver framework | | Missing: each driver is found and started by name from `kmain()` |
 | USB | `drivers/usb/` | Partial ([USB.md](hardware/USB.md)): keyboards and mice on an xHCI controller's own ports; no hubs, no other devices |
 | IOMMU | `drivers/pci/iommu.c`, `lib/acpi/dmar.c` | Implemented for Intel VT-d ([PCI.md](hardware/PCI.md#dma-isolation)): a page table per device; no interrupt remapping, no AMD-Vi |
@@ -106,7 +106,7 @@ ring 3, through 52 system calls; among them a shell (`/bin/sh`, started by
 |---|---|
 | The shell that boots | `/bin/sh` exists; left: line editing and completion in user space (a terminal control call), job control (Ctrl+C reaching a child), and the kernel shell's ~80 built-ins as programs |
 | Utilities | The basic ones are in `/bin`; the kernel shell's own versions are still what it runs first |
-| Network services | `httpd` is a program (`user/httpd.c`) and gives up every right it does not need; so is `udp`; `ping` and `nc` are programs too; left: `wget` (`fetch` does most of it), `host` |
+| Network services | `httpd` is a program (`user/net/httpd.c`) and gives up every right it does not need; so is `udp`; `ping` and `nc` are programs too; left: `wget` (`fetch` does most of it), `host` |
 | The desktop | `desk` is a program with windows, a terminal in each (`screen`, `draw`, `event`); left: the kernel desktop's icons and windows (monitor, tasks, network, calendar, ...) as programs; its files and calculator are in `desk`, and a way for programs to have windows of their own |
 
 The order that keeps everything working: the process model and file

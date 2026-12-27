@@ -48,7 +48,7 @@ firmware and Limine into its own C kernel, which:
   two threads that sleep, get preempted and exit, and with a thread
   killed while it holds a lock, which must end only once it lets go;
 - runs user programs in ring 3: static ELF64 executables (built from
-  `user/*.c` into the kernel and installed in `/bin`), each in its own
+  `user/` into the kernel and installed in `/bin`), each in its own
   address space with W^X segments and a 64 KiB stack, talking to the
   kernel through `int 0x80` system calls (`exit`, `write`, `read_key`,
   `poll_key`, `sleep`, `time`, `getpid`, `yield`, `read_file`,

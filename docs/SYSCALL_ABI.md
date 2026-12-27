@@ -2,7 +2,7 @@
 
 How a ring 3 program calls the kernel. The numbers are stable: a number is
 never reused for another call, and new calls take the next free number.
-The source of truth is `kernel/process/syscall.h`; `user/aureon.h` mirrors it for
+The source of truth is `kernel/process/syscall.h`; `user/lib/aureon.h` mirrors it for
 programs.
 
 ## Calling convention
@@ -98,7 +98,7 @@ included, at most 31 strings; `envp` a NULL-ended array of `NAME=value`
 strings, at most 32; argument and environment strings and their pointers
 share 3072 bytes. The child gets its own address space and the caller's
 working directory. It starts with argc in RDI and argv in RSI; envp
-follows argv's NULL on its stack (`user/crt0.c` sets `environ`).
+follows argv's NULL on its stack (`user/lib/crt0.c` sets `environ`).
 
 Standard input and output: each program has one of each, apart from its
 8 descriptors: the console, a file, or a pipe's end. `write` writes to

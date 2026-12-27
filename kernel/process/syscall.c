@@ -562,7 +562,7 @@ static int64_t sys_udp_open(uint64_t port)
     return fd;
 }
 
-/* A program's `struct datagram` (user/aureon.h). */
+/* A program's `struct datagram` (user/lib/aureon.h). */
 struct user_datagram {
     uint64_t address; /* the other side's: to send to, or received from */
     uint64_t port;
@@ -645,7 +645,7 @@ static int64_t sys_udp_receive(uint64_t fd, uint64_t address)
                : SYSCALL_ERROR_BAD_ADDRESS;
 }
 
-/* A program's `struct echo` (user/aureon.h). */
+/* A program's `struct echo` (user/lib/aureon.h). */
 struct user_echo {
     uint64_t address, sequence, timeout_ms; /* in */
     uint64_t rtt_ms, ttl;                   /* out */
@@ -1197,7 +1197,7 @@ static int64_t sys_screen(uint64_t out)
     return copy_to_user(out, size, sizeof size) ? 0 : SYSCALL_ERROR_BAD_ADDRESS;
 }
 
-/* As user/aureon.h has them: 64-bit words. */
+/* As user/lib/aureon.h has them: 64-bit words. */
 struct user_picture {
     uint64_t pixels, stride; /* 0x00RRGGBB, row by row; pixels from a row to the next */
     uint64_t x, y, width, height;

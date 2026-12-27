@@ -198,7 +198,7 @@ prompt (see [FRAMEBUFFER.md](hardware/FRAMEBUFFER.md)).
   built-in, even where `/bin` has a program of the same name (`ls`, `cat`,
   `echo` and others); `/bin/ls` runs the program.
 
-## The shell in user space (`user/sh.c`)
+## The shell in user space (`user/system/sh.c`)
 
 `sh` (or `/sbin/init`, which starts it) is a second shell, a ring 3
 program. It reads lines from standard input and runs programs from `/bin`

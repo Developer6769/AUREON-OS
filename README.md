@@ -181,7 +181,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | `drivers/net/`, `drivers/storage/`, `drivers/rtc/` | e1000/e1000e and virtio-net, AHCI (SATA) and NVMe, the CMOS clock |
 | `drivers/video/` | Framebuffer, bitmap font, text grid and the text console on screen |
 | [`lib/`](lib/) | Code with no hardware dependencies, unit-tested on the host, in folders: `fs/`, `net/`, `crypto/`, `text/`, `time/`, `acpi/` |
-| [`user/`](user/) | The programs that run in ring 3 (`init`, `sh`, utilities, tests, games) and `aureon.h`, their system-call library |
+| [`user/`](user/) | The programs that run in ring 3, in folders: `system/` (`init`, `sh`, `desk`), `utils/`, `net/`, `games/`, `tests/`, and `lib/`, their system-call library |
 | `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
