@@ -78,6 +78,10 @@ void vfs_init(void);
 /* Mount the disk's FAT or ext2 filesystem at /disk, logging the result. */
 enum vfs_error vfs_mount_disk(void);
 
+/* Whether the disk's first MiB is all zeros. Anything a PC keeps on a disk (a
+ * partition table, a filesystem) begins there. False if it cannot be read. */
+bool vfs_disk_blank(void);
+
 /* Write an empty FAT32 filesystem over the whole disk, then mount it. */
 enum vfs_error vfs_format_disk(const char *label);
 

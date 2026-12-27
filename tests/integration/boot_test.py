@@ -560,7 +560,7 @@ COMMANDS = [
     ("umount", "", "unmount the disk from /disk"),
     ("mounts", "", "what is mounted where"),
     ("install", "", "make the disk boot AUREON OS by itself"),
-    ("format", "disk [label]", "erase the disk: new FAT32"),
+    ("format", "disk [erase] [label]", "erase the disk: new FAT32"),
     ("df", "", "space used and free"),
     ("ifconfig", "", "the network card and addresses"),
     ("netstat", "", "network counters, connections and the ARP cache"),
@@ -1938,11 +1938,22 @@ INSTALL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("installed: the disk now starts AUREON OS by itself (UEFI)")]),
     SHUTDOWN_STEP,
 ]
+NOT_EMPTY = [
+    lit(f"{PROMPT}format disk"),
+    lit("format: the disk (64 MiB) is not empty, and ALL that is on it would be lost."),
+    lit("format: to erase it anyway, type 'format disk erase'")]
 INSTALLED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("ls /disk/boot") + ("ret",), [
         lit(f"{PROMPT}ls /disk/boot"), r"aureon-kernel\.elf +[1-9][0-9]* bytes", lit("limine/")]),
     (keys_for("checkfs") + ("ret",), [
         lit(f"{PROMPT}checkfs"), lit("checking /disk..."), lit("no problems found")]),
+    # A disk with something on it is only erased when told so twice.
+    (keys_for("format disk") + ("ret",), NOT_EMPTY),
+    (keys_for("checkfs") + ("ret",), [
+        lit(f"{PROMPT}checkfs"), lit("checking /disk..."), lit("no problems found")]),
+    (keys_for("format disk erase new") + ("ret",), [
+        lit(f"{PROMPT}format disk erase new"), lit("formatting the disk as FAT32..."),
+        r'\[fs\] /disk: FAT32 volume "(NEW|new)", 6[0-3] MiB, 6[0-3] MiB free']),
     SHUTDOWN_STEP,
 ]
 SMP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
@@ -2251,6 +2262,7 @@ EXT2_MARKED_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}cat /disk/home/alice/mine"), lit("text")]),
     refused(PROMPT, "write /disk/x y", "write: /disk/x: read-only"),
     refused(PROMPT, "rm /disk/d/x", "rm: /disk/d/x: read-only"),
+    (type_line("format disk"), NOT_EMPTY),
     SHUTDOWN_STEP,
 ]
 

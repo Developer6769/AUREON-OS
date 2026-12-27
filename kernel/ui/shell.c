@@ -1626,8 +1626,18 @@ static void command_format(size_t argc, char **argv)
         console_write("format: leave " VFS_DISK_PATH " first (cd /)\n");
         return;
     }
+    const bool erase = argc > 2 && strcmp(argv[2], "erase") == 0;
+    const struct block_device *disk = block_at(0);
+    if (!erase && disk != NULL && !vfs_disk_blank()) {
+        console_write("format: the disk (");
+        write_dec(disk->sectors / 2048);
+        console_write(" MiB) is not empty, and ALL that is on it would be lost.\n"
+                      "format: to erase it anyway, type 'format disk erase'\n");
+        return;
+    }
+    const size_t label = erase ? 3 : 2;
     console_write("formatting the disk as FAT32...\n");
-    const enum vfs_error error = vfs_format_disk(argc > 2 ? argv[2] : "AUREON");
+    const enum vfs_error error = vfs_format_disk(argc > label ? argv[label] : "AUREON");
     if (error != VFS_OK) {
         console_write("format: ");
         console_write(vfs_error_name(error));
@@ -3115,7 +3125,7 @@ static const struct command commands[] = {
     {"umount", "", "unmount the disk from /disk", 0, command_umount, false},
     {"mounts", "", "what is mounted where", 0, command_mounts, false},
     {"install", "", "make the disk boot AUREON OS by itself", 0, command_install, false},
-    {"format", "disk [label]", "erase the disk: new FAT32", 2, command_format, false},
+    {"format", "disk [erase] [label]", "erase the disk: new FAT32", 3, command_format, false},
     {"df", "", "space used and free", 0, command_df, false},
     {"ifconfig", "", "the network card and addresses", 0, command_ifconfig, false},
     {"netstat", "", "network counters, connections and the ARP cache", 0, command_netstat, false},

@@ -372,6 +372,24 @@ enum vfs_error vfs_check_disk(bool fix, struct fat_check *report, fat_problem_fn
     return unlock(from_fat(r));
 }
 
+bool vfs_disk_blank(void)
+{
+    enum { CHUNK = 128 };
+    const struct block_device *disk = block_at(0);
+    uint8_t *sectors = kmalloc(CHUNK * 512);
+    bool blank = disk != NULL && sectors != NULL;
+    for (uint64_t lba = 0; blank && lba < 2048 && lba < disk->sectors; lba += CHUNK) {
+        const uint64_t left = disk->sectors - lba;
+        const uint32_t count = left < CHUNK ? (uint32_t)left : CHUNK;
+        blank = block_read(disk, lba, count, sectors);
+        for (size_t i = 0; blank && i < count * 512u; i++) {
+            blank = sectors[i] == 0;
+        }
+    }
+    kfree(sectors);
+    return blank;
+}
+
 enum vfs_error vfs_format_disk(const char *label)
 {
     struct fat_device device;
