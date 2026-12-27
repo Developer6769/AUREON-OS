@@ -259,8 +259,9 @@ start:
 
 Copyright (c) 2026 Angel Angelov. All rights reserved. You may read the code
 here, but using, copying, changing or sharing it needs written permission: see
-[LICENSE](LICENSE), and open an issue to ask. Versions published earlier under
-the MIT License stay under it.
+[LICENSE](LICENSE), and open an issue to ask. For running the official
+releases that permission is given [above](#try-it-without-building). Versions
+published earlier under the MIT License stay under it.
 
 Third-party components fetched at build time keep their own licenses:
 Limine (BSD-2-Clause) and limine-protocol (0BSD). They are not part of this
