@@ -7,3 +7,6 @@
 *.bin binary
 *.fd  binary
 *.png binary
+
+# cmd.exe can miss labels in files with LF line endings.
+*.cmd text eol=crlf

@@ -62,6 +62,9 @@ jobs:
       - name: Build kernel and ISO
         run: make
 
+      - name: Pack the ISO with its Windows launcher
+        run: make windows-zip
+
       - name: Boot test in QEMU
         run: make test
 
@@ -75,6 +78,7 @@ jobs:
           name: aureon-os-boot
           path: |
             build/aureon-os.iso
+            build/aureon-os-windows.zip
             build/aureon-kernel.elf
             build/boot_test_*.log
           if-no-files-found: warn
@@ -111,10 +115,50 @@ jobs:
       - name: Test in QEMU
         run: make --keep-going ${{ matrix.suites }}
 
+  # The zip people download, unpacked and started on Windows as they would.
+  windows:
+    needs: build-and-boot
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download the zip
+        uses: actions/download-artifact@v7
+        with:
+          name: aureon-os-boot
+
+      - name: Without QEMU, the launcher says how to get it
+        shell: pwsh
+        run: |
+          Expand-Archive aureon-os-windows.zip "it works"
+          $text = "" | & ".\it works\run-aureon-os.cmd" | Out-String
+          $text
+          if ($LASTEXITCODE -ne 1 -or $text -notmatch "winget install") { throw "it did not" }
+          exit 0
+
+      - name: Install QEMU
+        run: choco install qemu --yes --no-progress
+
+      - name: Start AUREON OS with the launcher
+        shell: pwsh
+        run: |
+          $arguments = "/c", '"it works\run-aureon-os.cmd" -display none -serial file:serial.log'
+          $p = Start-Process cmd -ArgumentList $arguments -PassThru -NoNewWindow
+          $log = "it works\serial.log"
+          foreach ($i in 1..100) {
+            Start-Sleep 3
+            $up = (Test-Path $log) -and (Select-String -Quiet "aureon> " $log)
+            if ($up -or $p.HasExited) { break }
+          }
+          Get-Process qemu-system-x86_64 -ErrorAction SilentlyContinue | Stop-Process
+          if (Test-Path $log) { Get-Content $log }
+          if (-not $up) { throw "AUREON OS did not get to its shell" }
+          if ((Get-Item "it works\aureon-disk.img").Length -ne 64MB) { throw "no disk image" }
+          exit 0
+
   # After every push to main that passes, publish the ISO as the "latest"
   # release, so anyone can download it and boot it without building.
   release:
-    needs: [build-and-boot, more-tests]
+    needs: [build-and-boot, more-tests, windows]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -135,14 +179,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum aureon-os.iso > aureon-os.iso.sha256
+          sha256sum aureon-os-windows.zip > aureon-os-windows.zip.sha256
           cat > notes.md <<EOF
           The newest AUREON OS, built and tested by CI from commit ${GITHUB_SHA::7}.
 
-          **Run it:** download \`aureon-os.iso\` and boot it in a virtual machine with UEFI
-          firmware. The [README](https://github.com/${GITHUB_REPOSITORY}#try-it-without-building)
-          has the commands for QEMU on Windows, Linux and macOS, and VirtualBox settings.
+          **On Windows:** download \`aureon-os-windows.zip\`, extract it, and start
+          \`run-aureon-os.cmd\`. It opens AUREON OS in QEMU, a free virtual machine, and says
+          how to install QEMU if it is missing.
+
+          **On Linux, macOS or VirtualBox:** download \`aureon-os.iso\` and follow the
+          [README](https://github.com/${GITHUB_REPOSITORY}#try-it-without-building).
+
+          **Use a virtual machine.** There it cannot reach your disks or files. AUREON OS is
+          experimental and has not been tested on a real PC.
           EOF
           gh release delete latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
           gh release create latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "AUREON OS (latest build)" --notes-file notes.md --latest \
-            aureon-os.iso aureon-os.iso.sha256
+            aureon-os.iso aureon-os.iso.sha256 \
+            aureon-os-windows.zip aureon-os-windows.zip.sha256

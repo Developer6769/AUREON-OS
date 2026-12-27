@@ -321,7 +321,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso deps run run-gui debug tools test test-desk test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso windows-zip deps run run-gui debug tools test test-desk test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -453,6 +453,15 @@ run-gui: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
 # Freeze at startup and wait for GDB on localhost:1234. See docs/BUILDING.md.
 debug: $(ISO_IMAGE) $(OVMF_VARS_COPY) $(RUN_DISK)
 	$(QEMU) $(QEMU_FLAGS) -no-reboot -display none -serial mon:stdio -s -S
+
+# What people on Windows download: the ISO, a launcher, and the licenses.
+windows-zip: $(ISO_IMAGE)
+	rm -rf $(BUILD_DIR)/windows $(BUILD_DIR)/aureon-os-windows.zip
+	mkdir -p $(BUILD_DIR)/windows
+	cp $(ISO_IMAGE) tools/windows/run-aureon-os.cmd $(BUILD_DIR)/windows/
+	cp LICENSE $(BUILD_DIR)/windows/LICENSE.txt
+	cp $(DEPS_DIR)/limine/LICENSE $(BUILD_DIR)/windows/LICENSE-Limine.txt
+	cd $(BUILD_DIR)/windows && $(PYTHON) -m zipfile -c ../aureon-os-windows.zip *
 
 # The tests start from the system variable store; boot_test.py gives each boot
 # its own copy, so one interrupted run cannot leave a corrupt store behind.

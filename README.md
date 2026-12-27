@@ -43,20 +43,34 @@ The whole list, with a boot log, is in [Features in detail](docs/FEATURES.md).
 
 ## Try it without building
 
-Every commit to `main` that passes the tests is published as a ready-made
-ISO: **[download `aureon-os.iso` from the latest release](https://github.com/Developer6769/AUREON-OS/releases/latest)**
-(`aureon-os.iso.sha256` next to it is its checksum). AUREON OS boots
-through UEFI, so the virtual machine needs UEFI firmware; the commands below
+Every commit to `main` that passes the tests is published in the
+**[latest release](https://github.com/Developer6769/AUREON-OS/releases/latest)**.
+
+**Windows**
+
+1. Install [QEMU](https://qemu.weilnetz.de/w64/), a free virtual machine. In
+   PowerShell: `winget install --id SoftwareFreedomConservancy.QEMU`
+2. Download `aureon-os-windows.zip` from the release and extract all of it.
+3. Start `run-aureon-os.cmd`. Windows may warn that it comes from an unknown
+   publisher, since it is not signed; it is a short text file you can read
+   first, in [tools/windows](tools/windows/run-aureon-os.cmd).
+
+**Linux, macOS, VirtualBox:** download `aureon-os.iso` and see below. AUREON OS
+boots through UEFI, so the virtual machine needs UEFI firmware; the commands
 include it. Give it 256 MB of memory or more.
 
-**QEMU on Windows** ([installer](https://qemu.weilnetz.de/w64/); it comes
-with the UEFI firmware), in PowerShell from the folder with the ISO:
+### Is it safe?
 
-```powershell
-& "C:\Program Files\qemu\qemu-system-x86_64.exe" -machine q35 -m 256M `
-  -drive "if=pflash,format=raw,readonly=on,file=C:\Program Files\qemu\share\edk2-x86_64-code.fd" `
-  -cdrom aureon-os.iso
-```
+- **In a virtual machine, as above, yes for your files:** AUREON OS sees only
+  the disk image the virtual machine gives it, not your disks. It can reach
+  the network, as any program can.
+- **Do not start it on a real PC with anything on its disk.** It has not been
+  tested on real hardware. `format disk` refuses a disk that is not empty
+  unless told `erase`, but this is experimental software.
+- **Do not keep secrets or your only copy of anything in it.**
+- **To check a download**, compare its SHA-256 with the `.sha256` file beside
+  it: `Get-FileHash aureon-os-windows.zip` in PowerShell, or `sha256sum -c
+  aureon-os.iso.sha256` on Linux.
 
 **QEMU on Linux** (`sudo apt install qemu-system-x86 ovmf` on Debian or
 Ubuntu):
