@@ -1,9 +1,9 @@
 # Shell
 
 Boot ends in a small interactive shell: it reads lines from the PS/2
-keyboard (see [KEYBOARD.md](KEYBOARD.md)), runs built-in commands, and
+keyboard (see [KEYBOARD.md](hardware/KEYBOARD.md)), runs built-in commands, and
 writes to the serial port and the screen (see
-[FRAMEBUFFER.md](FRAMEBUFFER.md)). It runs in the kernel, with no processes
+[FRAMEBUFFER.md](hardware/FRAMEBUFFER.md)). It runs in the kernel, with no processes
 or system calls yet, so it is a tool for looking at the kernel rather than
 an environment for programs. The user-mode shell comes with Milestone 0.10.
 
@@ -63,10 +63,10 @@ without passwords, root removes `/disk/etc/accounts` and restarts.
 | `help` | The commands, with their arguments and a summary |
 | `echo [text ...]` | The arguments, separated by one space |
 | `version` | `AUREON OS 0.1.0-dev` |
-| `uptime` | Time since the timer started, to 1/100 s, from the tick count and the PIT's real tick length (10000151 ns, see [TIMER.md](TIMER.md)) |
+| `uptime` | Time since the timer started, to 1/100 s, from the tick count and the PIT's real tick length (10000151 ns, see [TIMER.md](hardware/TIMER.md)) |
 | `mem` | Free and tracked physical memory, and the heap's live allocations, bytes in use and size. "Tracked" includes the reserved holes below the top of RAM |
 | `stats` | Timer ticks, key events (presses and releases), keys dropped because the keyboard queue was full, spurious IRQs |
-| `pci` | The PCI functions found at boot: `bus:device.function vendor:device class` (see [PCI.md](PCI.md)) |
+| `pci` | The PCI functions found at boot: `bus:device.function vendor:device class` (see [PCI.md](hardware/PCI.md)) |
 | `cpu` | The CPU's vendor and brand string, family, model and stepping, and which well-known features it has (from CPUID; `arch/x86_64/cpuid_decode.c`, unit-tested) |
 | `date` | The date and time from the CMOS real-time clock, as `YYYY-MM-DD hh:mm:ss`. QEMU starts it at the host's time in UTC (`drivers/rtc/`, decoding unit-tested) |
 | `history` | The lines in the history, oldest first, numbered |
@@ -115,7 +115,7 @@ Most names are unique from their first letter; `h` (help, history), `c`
 
 The keyboard driver queues the editing keys as one-byte codes from 0x80 up
 (`lib/text/key_codes.h`), next to the ASCII characters (see
-[KEYBOARD.md](KEYBOARD.md)). The editor keeps the terminal showing the line
+[KEYBOARD.md](hardware/KEYBOARD.md)). The editor keeps the terminal showing the line
 with only printable characters, `\b` (cursor left, no erase) and `\n`. After
 an insertion or deletion it redraws from there to the end of the line,
 blanks what was left over, and moves back. So it works the same on the
@@ -185,7 +185,7 @@ it fail at the Up step.
 
 After the session the test takes a screenshot and reads the text on it. It
 must be the same as the serial output, with the cursor right after the last
-prompt (see [FRAMEBUFFER.md](FRAMEBUFFER.md)).
+prompt (see [FRAMEBUFFER.md](hardware/FRAMEBUFFER.md)).
 
 ## Known limitations
 

@@ -210,7 +210,7 @@ void vfs_init(void)
 }
 
 /* The disk is the first block device a driver registered
- * (docs/BLOCK_LAYER.md); the file systems reach it through these. */
+ * (docs/io/BLOCK_LAYER.md); the file systems reach it through these. */
 static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
 {
     return block_read(context, lba, count, buffer);

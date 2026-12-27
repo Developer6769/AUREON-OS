@@ -1,7 +1,7 @@
 /*
  * kernel/sched/sched.c - Kernel threads, and a round-robin run queue on every CPU
- * with work stealing. See sched.h, docs/SMP_DESIGN.md and
- * docs/SMP_MILESTONE_2.md.
+ * with work stealing. See sched.h, docs/smp/SMP_DESIGN.md and
+ * docs/smp/SMP_MILESTONE_2.md.
  */
 #include "kernel/sched/sched.h"
 
@@ -339,7 +339,7 @@ void sched_lock_stats(uint64_t *acquired, uint64_t *contended)
 /* Set when reap() may have work: a thread ended, or a kernel thread was
  * killed. sched_sleep() takes sched_lock to reap only then (measured: the
  * lock was waited for at 41% of its takings on 8 CPUs when every sleep
- * reaped; docs/SCHEDULER_BENCHMARKS.md). */
+ * reaped; docs/smp/SCHEDULER_BENCHMARKS.md). */
 static volatile uint32_t reap_wanted;
 
 /* Woken whenever a thread ends (sched_wait_end()). A thread ended by force

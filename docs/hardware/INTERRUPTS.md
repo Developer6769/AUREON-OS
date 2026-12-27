@@ -165,7 +165,7 @@ report a failure of the machine or the kernel, not of the program.
 Each stack is 16 KiB. `tss_init()` runs before any memory allocator exists,
 so it starts with stacks statically allocated in `.bss`. Once the kernel
 has its own page tables, they are replaced by mapped stacks with guard
-pages (see [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)). The IDT gates for
+pages (see [VIRTUAL_MEMORY.md](../memory/VIRTUAL_MEMORY.md)). The IDT gates for
 vectors 8, 2 and 18 select them (see below).
 
 ### Descriptor and loading
@@ -316,7 +316,7 @@ double fault case tests the IST: the CPU cannot push the `#BP` frame, nor
 the `#PF` frame that follows, and only the switch to the IST1 stack lets the
 `#DF` be reported, with the unusable `rsp=0x0000700000000000` in the frame.
 `make test-faults` boots each case in QEMU and checks the report (see
-[TESTING.md](TESTING.md)).
+[TESTING.md](../TESTING.md)).
 
 ### Known limitations
 
@@ -356,7 +356,7 @@ but `LVT0` read `0x00010700`, ExtINT with the mask bit set.
 
 `lapic_init()` reads the LAPIC's physical base from the `IA32_APIC_BASE`
 MSR, maps the register page uncached with `vmm_map_mmio()` (see
-[VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)), and sets *virtual wire mode*
+[VIRTUAL_MEMORY.md](../memory/VIRTUAL_MEMORY.md)), and sets *virtual wire mode*
 (MultiProcessor Specification, 3.6.2.2):
 
 | Register | Value | Meaning |

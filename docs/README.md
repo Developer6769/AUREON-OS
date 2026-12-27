@@ -14,26 +14,26 @@ New here? Read [Building](BUILDING.md), then [Architecture](ARCHITECTURE.md).
 - [System calls](SYSCALL_ABI.md), for writing programs
 
 **Start-up and hardware**
-- [Boot process](BOOT_PROCESS.md)
-- [Descriptor tables and interrupts](INTERRUPTS.md)
-- [Timer](TIMER.md)
-- [PCI](PCI.md)
-- [Keyboard](KEYBOARD.md), [USB keyboards and mice](USB.md)
-- [Framebuffer text output](FRAMEBUFFER.md)
+- [Boot process](hardware/BOOT_PROCESS.md)
+- [Descriptor tables and interrupts](hardware/INTERRUPTS.md)
+- [Timer](hardware/TIMER.md)
+- [PCI](hardware/PCI.md)
+- [Keyboard](hardware/KEYBOARD.md), [USB keyboards and mice](hardware/USB.md)
+- [Framebuffer text output](hardware/FRAMEBUFFER.md)
 
 **Memory**
-- [Physical memory](MEMORY.md)
-- [Virtual memory](VIRTUAL_MEMORY.md)
-- [Kernel heap](HEAP.md)
+- [Physical memory](memory/MEMORY.md)
+- [Virtual memory](memory/VIRTUAL_MEMORY.md)
+- [Kernel heap](memory/HEAP.md)
 
 **Threads and processors**
-- [SMP design](SMP_DESIGN.md), and its [second milestone](SMP_MILESTONE_2.md)
-- [Scheduler measurements](SCHEDULER_BENCHMARKS.md)
+- [SMP design](smp/SMP_DESIGN.md), and its [second milestone](smp/SMP_MILESTONE_2.md)
+- [Scheduler measurements](smp/SCHEDULER_BENCHMARKS.md)
 
 **Files and network**
-- [VFS design](VFS_DESIGN.md)
-- [Block devices](BLOCK_LAYER.md)
-- [Networking](NETWORKING.md)
+- [VFS design](io/VFS_DESIGN.md)
+- [Block devices](io/BLOCK_LAYER.md)
+- [Networking](io/NETWORKING.md)
 
 **Plans**
 - [Roadmap](ROADMAP.md): open findings and what is next

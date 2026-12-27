@@ -163,5 +163,5 @@ one stopped with Ctrl+C with 130, one killed with 137.
 `fork`/`exec`, signals beyond `kill` and file-backed `mmap`; see
 [ROADMAP.md](ROADMAP.md). Open files are kept by path,
 so a file renamed while open is no longer found
-([VFS_DESIGN.md](VFS_DESIGN.md)).
+([VFS_DESIGN.md](io/VFS_DESIGN.md)).
 

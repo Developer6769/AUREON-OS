@@ -103,13 +103,13 @@ Known issues (ROADMAP.md, open findings):
   across context_switch), process table and console converted; per-CPU
   data and per-CPU lock owners; waits poll for shootdowns; `lock-twice`
   fault case.
-- [x] P2.3 SMP milestone 1 (`1e0025c`, [SMP_DESIGN.md](../SMP_DESIGN.md)):
+- [x] P2.3 SMP milestone 1 (`1e0025c`, [SMP_DESIGN.md](../smp/SMP_DESIGN.md)):
   threads and programs on every CPU. Earlier: APs started
   via Limine MP (before bootloader memory is reclaimed), own stacks/TSS/
   LAPIC, idle with interrupts on; IPIs on 0x33; TLB shootdown of kernel
   pages; stop on panic. `make test-smp` (4 CPUs: stress, shootdown; a
   mutation without the shootdown fails it).
-- [x] SMP milestone 2 ([SMP_MILESTONE_2.md](../SMP_MILESTONE_2.md)): no global
+- [x] SMP milestone 2 ([SMP_MILESTONE_2.md](../smp/SMP_MILESTONE_2.md)): no global
   lock per tick; a run queue per CPU with work stealing; `/proc/sched`;
   `make test-smp8`.
 - [x] F3 / P1.5 (network): `net` receiver thread; MSI (`pci_enable_msi`,

@@ -1205,7 +1205,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}memtest"),
         lit("memtest: 20 rounds of 8 MiB zeroed, kept and freed; no page lost; 16 regions")]),
     # Open-file descriptions: dup and a child's standard input share one
-    # offset with the original (docs/VFS_DESIGN.md).
+    # offset with the original (docs/io/VFS_DESIGN.md).
     (keys_for("filetest") + ("ret",), [
         lit(f"{PROMPT}filetest"),
         lit("filetest: dup and a child share one offset; close leaves the other open")]),
@@ -1217,7 +1217,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("fuzz 1") + ("ret",), [
         lit(f"{PROMPT}fuzz 1"), lit("fuzz: seed 1"),
         lit("fuzz: 32000 random system calls, and the kernel goes on")]),
-    # Pipe hand-offs and wait, timed (docs/SCHEDULER_BENCHMARKS.md).
+    # Pipe hand-offs and wait, timed (docs/smp/SCHEDULER_BENCHMARKS.md).
     (keys_for("waitbench") + ("ret",), [
         lit(f"{PROMPT}waitbench"),
         r"^waitbench: pipe round trip [0-9]+ us, start and wait [0-9]+ us \(averages of 200 and 50\)$"]),

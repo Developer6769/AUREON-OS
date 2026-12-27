@@ -80,8 +80,8 @@ Limine:
    the *executable command line*, which is the `cmdline:` option of the boot
    entry (empty in `boot/limine.conf`; the fault-injection test images set
    `selftest=<case>`), the *memory map* and the *HHDM* offset (see
-   [MEMORY.md](MEMORY.md)), and the *executable address*, where the kernel
-   was loaded (see [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)). Responses live
+   [MEMORY.md](../memory/MEMORY.md)), and the *executable address*, where the kernel
+   was loaded (see [VIRTUAL_MEMORY.md](../memory/VIRTUAL_MEMORY.md)). Responses live
    in bootloader-reclaimable memory, so the kernel reads none after it
    frees that memory.
 4. Builds page tables containing the kernel mapping and the *higher-half
@@ -162,13 +162,13 @@ Each segment is page-aligned, so no page is both writable and executable.
    [INTERRUPTS.md](INTERRUPTS.md).
 8. Log the HHDM offset and the memory map, set up the physical memory
    manager, then allocate, write, verify and free two pages. A missing memory
-   map or HHDM, or no usable memory, panics. See [MEMORY.md](MEMORY.md).
+   map or HHDM, or no usable memory, panics. See [MEMORY.md](../memory/MEMORY.md).
 9. Build the kernel's own page tables (kernel image W^X plus the HHDM),
    check that they map everything the kernel uses exactly as Limine's did,
    load them into CR3, and test them. Then replace the early IST stacks
    with mapped ones that have guard pages. See
-   [VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md). Set up the kernel heap and
-   test it ([HEAP.md](HEAP.md)). Map the framebuffer and start the text
+   [VIRTUAL_MEMORY.md](../memory/VIRTUAL_MEMORY.md). Set up the kernel heap and
+   test it ([HEAP.md](../memory/HEAP.md)). Map the framebuffer and start the text
    console on it ([FRAMEBUFFER.md](FRAMEBUFFER.md)).
 10. Map a 64 KiB kernel stack with an unmapped guard page below it, and
     continue on it in `kmain_on_kernel_stack()`.
@@ -185,7 +185,7 @@ Each segment is page-aligned, so no page is both writable and executable.
     trigger that failure on purpose (`kernel/selftest.c`); it must end in
     the case's report and a panic. An unknown case also panics.
 14. Print the completion line. With a keyboard, start the shell (see
-    [SHELL.md](SHELL.md)); without one, idle. Either way the CPU sleeps
+    [SHELL.md](../SHELL.md)); without one, idle. Either way the CPU sleeps
     with `sti; hlt` between interrupts, and the timer keeps ticking.
 
 A *panic* (`kernel/panic.c`) prints `[panic] KERNEL PANIC: <reason>` and
@@ -240,7 +240,7 @@ Hello, World!
 ```
 
 The last two lines show a command typed into the shell (the test types a
-whole session; see [SHELL.md](SHELL.md)). The `BdsDxe` lines come from
+whole session; see [SHELL.md](../SHELL.md)). The `BdsDxe` lines come from
 OVMF's boot manager selecting the virtual DVD.
 Limine prints nothing because `timeout: 0` skips its menu.
 

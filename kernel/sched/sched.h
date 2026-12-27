@@ -13,7 +13,7 @@
  * move between CPUs unless it was pinned (sched_spawn_on(); thread 0 is
  * pinned to the boot CPU). Data shared between threads needs a lock:
  * turning interrupts off keeps other threads off this CPU only. See
- * docs/SMP_DESIGN.md.
+ * docs/smp/SMP_DESIGN.md.
  */
 #ifndef AUREON_KERNEL_SCHED_H
 #define AUREON_KERNEL_SCHED_H

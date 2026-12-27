@@ -2,7 +2,7 @@
  * user/waitbench.c - How long waiting takes: a byte sent back and forth
  * through two pipes between this program and a child (a round trip is two
  * hand-offs), and a child started and waited for. Prints one line with the
- * average of each, in microseconds (docs/SCHEDULER_BENCHMARKS.md).
+ * average of each, in microseconds (docs/smp/SCHEDULER_BENCHMARKS.md).
  *
  * time_ms() counts timer ticks (10 ms), so each average is over many rounds.
  */

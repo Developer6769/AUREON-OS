@@ -99,7 +99,7 @@ Only the `0xe0`-prefixed keys count; their keypad twins still type nothing.
 `scancode_typed_byte()` chooses the byte, and `tests/unit/test_scancode.c`
 checks each code, its release, the keypad twins, and that no character byte
 is 0x80 or above. `keyboard_read_char()` takes the oldest byte, without
-waiting. The shell's line editor uses the codes (see [SHELL.md](SHELL.md)).
+waiting. The shell's line editor uses the codes (see [SHELL.md](../SHELL.md)).
 
 The ring buffer (`lib/ring_buffer.h`) needs no lock: the handler only
 writes its `head` and the reader only its `tail`, both free-running 32-bit
@@ -121,7 +121,7 @@ the only unmasked PIC lines (masks `0xfffc`):
 ```
 
 Boot then ends in the shell, which reads lines from the keyboard (see
-[SHELL.md](SHELL.md)). Between keys the shell sleeps on the `input_wait`
+[SHELL.md](../SHELL.md)). Between keys the shell sleeps on the `input_wait`
 queue, which the keyboard's interrupt wakes. It is listed on the queue
 before it checks the keyboard, so a key that arrives between the check
 and the sleep still wakes it.
@@ -138,7 +138,7 @@ e c h o spc shift-h e l l p backspace o comma spc shift-w o r l d shift-1 ret
 and expects `Hello, World!` back from the shell. Each key goes through
 QEMU's emulated keyboard and controller, IRQ 1, the decoder, the ring
 buffer and the shell's line editing. The whole session is in
-[SHELL.md](SHELL.md). Before the shell existed, boot ended in a loop that
+[SHELL.md](../SHELL.md). Before the shell existed, boot ended in a loop that
 echoed each typed line; breaking Backspace in that loop on purpose made the
 test fail with `Hellpo, World!`.
 

@@ -58,7 +58,7 @@ QEMU's q35 machine:
 The host bridge, ISA (LPC) bridge, SATA and SMBus controllers are the
 emulated Intel Q35/ICH9 chipset; device 1 is QEMU's standard VGA adapter and
 device 2 its default network card, an Intel 82574 (e1000e). The shell's
-`pci` command prints the same list (see [SHELL.md](SHELL.md)).
+`pci` command prints the same list (see [SHELL.md](../SHELL.md)).
 
 `pci_class_name()` names the classes a PC commonly has. An unknown
 subclass gets its class's name (`storage controller`, `bridge`), and an

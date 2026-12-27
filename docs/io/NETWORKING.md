@@ -21,7 +21,7 @@ virtio-net. It has not been tested on real network hardware.
 
 ## Cards
 
-The first supported card that a driver starts is used ([PCI.md](PCI.md)):
+The first supported card that a driver starts is used ([PCI.md](../hardware/PCI.md)):
 an Intel e1000 or e1000e, or a legacy (transitional) virtio-net device.
 Each driver registers its functions as a `struct nic` (`nic_register()`),
 which `nic_send()` and `nic_receive()` call. Frames are at most

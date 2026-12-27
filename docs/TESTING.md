@@ -190,7 +190,7 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    console wraps and scrolls it, with the cursor bar right after the last
    prompt (or at the start of the line after a panic). `[exception]` and
    `[panic]` lines must be red and all other text light gray. See
-   [FRAMEBUFFER.md](FRAMEBUFFER.md).
+   [FRAMEBUFFER.md](hardware/FRAMEBUFFER.md).
 
 Each run boots with a private, temporary copy of the OVMF variable store,
 deleted afterwards. The firmware writes to the store on every boot, and a
@@ -245,7 +245,7 @@ Each image is booted with `boot_test.py --case <case>`.
 | `smap` | map a user page and read it from the kernel, outside `copy_from_user` | `#PF Page Fault (vector 0x0e)`, error `0x1` (a read of a present page), `cr2=0x400000`: SMAP is on |
 | `stack-smash` | write 32 bytes into a 16-byte local array, then return | `KERNEL PANIC: stack smashing detected (stack protector canary overwritten)`: the kernel's stack protector caught the overwritten canary |
 | `irq-unhandled` | `int $0x23`, the vector of IRQ 3, which has no handler | No exception; `[irq] unexpected IRQ 0x03 (vector 0x23) at rip=...`, then `[panic] KERNEL PANIC: unhandled IRQ` |
-| `fb-fault` | point the framebuffer at an unmapped address, then print | `#PF Page Fault (vector 0x0e)`, error `0x2`, raised while drawing; the report faults again while drawing, and the report of that fault goes to serial only (see [FRAMEBUFFER.md](FRAMEBUFFER.md)). The screen must show the log up to `[selftest] triggering fb-fault` and nothing after |
+| `fb-fault` | point the framebuffer at an unmapped address, then print | `#PF Page Fault (vector 0x0e)`, error `0x2`, raised while drawing; the report faults again while drawing, and the report of that fault goes to serial only (see [FRAMEBUFFER.md](hardware/FRAMEBUFFER.md)). The screen must show the log up to `[selftest] triggering fb-fault` and nothing after |
 
 For every case the test expects the normal boot lines up to the PCI
 list, the command line echo `selftest=<case>`, the line

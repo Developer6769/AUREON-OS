@@ -146,7 +146,7 @@ fault, which runs on its own IST1 stack and is reported:
 ### The IST stacks
 
 The double fault, NMI and machine check handlers run on their own stacks,
-named in the TSS (see [INTERRUPTS.md](INTERRUPTS.md)). `tss_init()` runs
+named in the TSS (see [INTERRUPTS.md](../hardware/INTERRUPTS.md)). `tss_init()` runs
 before any allocator exists, so it starts with stacks in `.bss`, which have
 no guard pages: an overflow would silently corrupt the data next to them.
 Right after the switch to the kernel's page tables, the kernel maps a
@@ -213,9 +213,9 @@ above an unmapped guard page, like allocations:
   give one page two memory types, which the CPU does not support. The caller
   must pass device memory.
 
-The first user is the framebuffer (see [FRAMEBUFFER.md](FRAMEBUFFER.md)),
+The first user is the framebuffer (see [FRAMEBUFFER.md](../hardware/FRAMEBUFFER.md)),
 whose 1000 pages at 1280x800 start at `0xffffd80000001000`. The local APIC
-(see [INTERRUPTS.md](INTERRUPTS.md)) comes next, above another guard page,
+(see [INTERRUPTS.md](../hardware/INTERRUPTS.md)) comes next, above another guard page,
 at `0xffffd800003ea000`.
 
 ### Reclaiming the bootloader's memory

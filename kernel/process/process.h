@@ -95,7 +95,7 @@ bool process_is_child(uint32_t id);
  * and offset. dup() and a child's standard input and output share one, so
  * they share its offset (as POSIX has it); it is freed, and its pipe end
  * or socket closed, when the last descriptor on it is closed. A file is
- * kept by path, not by inode (the VFS has none: docs/VFS_DESIGN.md), so a
+ * kept by path, not by inode (the VFS has none: docs/io/VFS_DESIGN.md), so a
  * file renamed or removed while open is no longer found.
  */
 enum process_file_mode {

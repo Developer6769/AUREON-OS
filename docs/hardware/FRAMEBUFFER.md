@@ -29,7 +29,7 @@ blue fields, which is what UEFI's graphics output gives in practice, and
 reads the field positions from Limine instead of assuming an order. It
 turns Limine's address, which is in Limine's direct map, into a physical
 address and maps it with `vmm_map_mmio()` (see
-[VIRTUAL_MEMORY.md](VIRTUAL_MEMORY.md)).
+[VIRTUAL_MEMORY.md](../memory/VIRTUAL_MEMORY.md)).
 
 It runs right after the virtual memory setup and before bootloader memory
 is reclaimed, because Limine's response lives in that memory. A machine
@@ -215,7 +215,7 @@ and the test timed out.
 ## Verification
 
 `make test` and `make test-faults` check the screen at the end of every
-boot (see [TESTING.md](TESTING.md)):
+boot (see [TESTING.md](../TESTING.md)):
 
 1. They ask the QEMU monitor for a `screendump`, a PPM image of the
    display.

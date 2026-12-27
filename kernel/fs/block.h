@@ -1,6 +1,6 @@
 /*
  * kernel/fs/block.h - Block devices: disks the VFS reads and writes by sector,
- * whichever driver serves them (docs/BLOCK_LAYER.md).
+ * whichever driver serves them (docs/io/BLOCK_LAYER.md).
  *
  * A driver fills a struct block_device (name, sector size and count, read
  * and write functions with their context) and registers it once it found

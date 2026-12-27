@@ -35,7 +35,7 @@ working, and comes with tests.
   `dup` and inheritance (an open-file description).
 - Owners and permission bits are checked by path in every call
   (`permit()` in `kernel/fs/vfs.c`), not on inodes. Before that, every program could read, write and remove
-  everything (see [SECURITY.md](SECURITY.md)).
+  everything (see [SECURITY.md](../SECURITY.md)).
 
 ## 2. Target
 
@@ -57,7 +57,7 @@ mount table: "/" ramfs, "/disk" fat|ext2, "/proc" procfs, "/dev" devfs
 - **Mount table:** a list of (path, filesystem instance), replacing the
   fixed prefixes.
 - **Permissions:** owner, group and mode bits on inodes, checked against
-  process credentials (which do not exist yet: [SECURITY.md](SECURITY.md)).
+  process credentials (which do not exist yet: [SECURITY.md](../SECURITY.md)).
 
 ## 3. Steps
 

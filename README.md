@@ -12,7 +12,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 [Build it](#build-it-yourself) ·
 [Documentation](#documentation)
 
-![The AUREON OS desktop: the Files, Calendar and Monitor windows overlapping on an aurora wallpaper, with live processor, memory and network graphs](docs/desktop.png)
+![The AUREON OS desktop: the Files, Calendar and Monitor windows overlapping on an aurora wallpaper, with live processor, memory and network graphs](docs/screenshots/desktop.png)
 
 > AUREON OS is experimental. It is developed and tested in QEMU, not on real
 > hardware, and it is young: do not trust it with secrets.
@@ -186,7 +186,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
 | `.github/workflows/` | CI pipeline |
-| [`docs/`](docs/) | Design and build documentation, with an index |
+| [`docs/`](docs/) | Design and build documentation, with an index; in folders: `hardware/`, `memory/`, `smp/`, `io/` (files and network), `history/` |
 
 ## Known limitations
 

@@ -40,7 +40,7 @@ static struct tss tss __attribute__((aligned(16)));
  * Early-boot IST stacks, statically allocated because tss_init() runs before
  * any memory allocator exists. They have no guard pages; once the kernel has
  * its own page tables, tss_set_ist_stack() replaces them with guarded
- * stacks (see docs/VIRTUAL_MEMORY.md).
+ * stacks (see docs/memory/VIRTUAL_MEMORY.md).
  */
 static uint8_t ist_stacks[TSS_IST_STACK_COUNT][TSS_IST_STACK_SIZE]
     __attribute__((aligned(STACK_ALIGNMENT)));

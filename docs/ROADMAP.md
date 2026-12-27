@@ -82,7 +82,7 @@ Dependencies are in brackets.
    scheduler (its lock held across a context switch), the process table
    and the console (skipped by a panic). Per-CPU data (`smp_cpus[]`, found
    by LAPIC id) and per-CPU lock owners; `lock-twice` fault test. [none]
-7. **IOMMU (Intel VT-d)** (done, [PCI.md](PCI.md#dma-isolation)): a page
+7. **IOMMU (Intel VT-d)** (done, [PCI.md](hardware/PCI.md#dma-isolation)): a page
    table per device, filled by `dma_alloc()`; blocked accesses reported;
    `make test-iommu`. Not tried on hardware. Left: interrupt remapping,
    AMD-Vi. [none]
@@ -93,7 +93,7 @@ Dependencies are in brackets.
    AHCI completion sleep until woken, and so does the desktop's input
    loop. [6]
 9. **Block-device layer and driver registry** (audit A4, A5; done,
-   [BLOCK_LAYER.md](BLOCK_LAYER.md)): a `struct block_device` registered by
+   [BLOCK_LAYER.md](io/BLOCK_LAYER.md)): a `struct block_device` registered by
    drivers and mounted by the VFS (`ahci0`, `nvme0`), and PCI drivers
    matched from one table. Left: virtio-blk, request queues. [8]
 
@@ -110,8 +110,8 @@ Dependencies are in brackets.
    threads and programs on every CPU (per-CPU current and idle threads,
    pinning, wake-up IPIs, a LAPIC timer tick per CPU, user-page shootdowns
    when another CPU has the space loaded) are done (`make test-smp`; see
-   [SMP_DESIGN.md](SMP_DESIGN.md)), and so are per-CPU run queues with work
-   stealing ([SMP_MILESTONE_2.md](SMP_MILESTONE_2.md), `make test-smp8`).
+   [SMP_DESIGN.md](smp/SMP_DESIGN.md)), and so are per-CPU run queues with work
+   stealing ([SMP_MILESTONE_2.md](smp/SMP_MILESTONE_2.md), `make test-smp8`).
    Left: device interrupts spread over CPUs. [P1.4, P1.6]
 4. **Sockets** for programs (TCP done: `connect`, `listen`, `accept`;
    `fetch` and `httpd` are an HTTP client and server in user space),
@@ -133,7 +133,7 @@ Dependencies are in brackets.
 ### P3: advanced
 
 IPv6, TLS, USB hubs and storage (keyboards and mice are done,
-[USB.md](USB.md)), audio, groups, real-hardware
+[USB.md](hardware/USB.md)), audio, groups, real-hardware
 testing on a named set of machines.
 
 ## How the order was chosen

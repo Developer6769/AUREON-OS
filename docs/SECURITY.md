@@ -226,7 +226,7 @@ volumes.
 
 ## Network
 
-See [NETWORKING.md](NETWORKING.md) for the details. In short:
+See [NETWORKING.md](io/NETWORKING.md) for the details. In short:
 
 - Every parser (Ethernet, ARP, IPv4, ICMP, UDP, TCP and its options, DHCP,
   DNS, HTTP) checks each length against the data it has; IP fragments are
@@ -269,7 +269,7 @@ See [NETWORKING.md](NETWORKING.md) for the details. In short:
   change is lost, and lost clusters remain until `checkfs -f`.
 - **Hardware is trusted** to do DMA only where the kernel asks, unless the
   machine has an Intel IOMMU: then a device reaches only the memory its
-  driver gave it ([PCI.md](PCI.md#dma-isolation)). AMD's IOMMU is not
+  driver gave it ([PCI.md](hardware/PCI.md#dma-isolation)). AMD's IOMMU is not
   supported, and interrupts that devices send are not checked.
 
 ## How it is tested

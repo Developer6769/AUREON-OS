@@ -36,7 +36,7 @@ small and change no driver's behaviour; the rest builds on them.
   sectors and ranges past the end (with overflow) before the driver sees
   them.
 - The VFS mounts the first registered device at `/disk`. Several disks and
-  a mount table come with VFS step 3 (docs/VFS_DESIGN.md).
+  a mount table come with VFS step 3 (docs/io/VFS_DESIGN.md).
 - `struct pci_driver`: a name, what it matches (class/subclass/interface,
   or vendor and device ids), and `attach(function)`. The registry offers
   each driver the functions it matches and records the owner; the `pci`
@@ -47,7 +47,7 @@ small and change no driver's behaviour; the rest builds on them.
 1. **Block devices (done):** `kernel/fs/block.c`, AHCI registers `ahci0`, the
    VFS mounts through it. Unit test with a RAM disk (`test_block`).
 2. **PCI driver registry (done):** `drivers/pci/pci.c`; AHCI, NVMe and the
-   network cards converted. See [PCI.md](PCI.md).
+   network cards converted. See [PCI.md](../hardware/PCI.md).
 3. **virtio-blk:** a second storage driver, tested in QEMU, registering
    `vblk0`.
 4. **Request queues:** a queue per device, requests completed by interrupt
@@ -68,4 +68,4 @@ own cache. FAT calls it at each point of its write order (docs/SECURITY.md,
   until the mount table (VFS step 3).
 - The AHCI driver serves one port; the others are not registered.
 - Without an Intel IOMMU a registered device can still DMA anywhere
-  ([PCI.md](PCI.md#dma-isolation)).
+  ([PCI.md](../hardware/PCI.md#dma-isolation)).
