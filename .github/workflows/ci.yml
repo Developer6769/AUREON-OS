@@ -192,6 +192,8 @@ jobs:
 
           **Use a virtual machine.** There it cannot reach your disks or files. AUREON OS is
           experimental and has not been tested on a real PC.
+
+          The copyright holder permits anyone to download the official AUREON OS releases and run them, unmodified and free of charge, for personal and educational use. All other rights stay reserved under the LICENSE.
           EOF
           gh release delete latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
           gh release create latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

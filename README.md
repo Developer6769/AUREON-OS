@@ -46,6 +46,8 @@ The whole list, with a boot log, is in [Features in detail](docs/FEATURES.md).
 Every commit to `main` that passes the tests is published in the
 **[latest release](https://github.com/Developer6769/AUREON-OS/releases/latest)**.
 
+> The copyright holder permits anyone to download the official AUREON OS releases and run them, unmodified and free of charge, for personal and educational use. All other rights stay reserved under the [LICENSE](LICENSE).
+
 **Windows**
 
 1. Install [QEMU](https://qemu.weilnetz.de/w64/), a free virtual machine. In
