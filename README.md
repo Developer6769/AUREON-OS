@@ -33,11 +33,11 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | Area | Highlights |
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
-| **Programs** | 45 ELF programs in ring 3, each in its own address space, on 56 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
+| **Programs** | 46 ELF programs in ring 3, each in its own address space, on 56 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
 | **Users** | Accounts with salted, slow-hashed passwords, a login prompt, a private home on the disk, and an owner and permissions on every file, checked in the kernel for commands and programs alike |
 | **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, written in such an order too; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
-| **Desktop** | `desk`, a program in ring 3: icons, a bar with the open windows, Start with search, windows that snap to halves and quarters, Alt+Tab, five color themes; Files, Notepad, Calculator, Task Manager, Settings, Paint and terminals, each a program of its own |
+| **Desktop** | `desk`, a program in ring 3: icons, a bar with the open windows, Start with search, windows that snap to halves and quarters, Alt+Tab, five color themes, clock and weather; Files, Notepad, Calculator, Task Manager with a monitor, Calendar, Settings, Paint and terminals, each a program of its own |
 | **Older desktop** | `desktop`, in the kernel: file manager, live monitor, task manager, calculator, calendar, themes, clock and weather |
 | **Shell** | 85 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
 | **Tests** | 59 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |

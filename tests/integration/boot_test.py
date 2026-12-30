@@ -1944,7 +1944,14 @@ APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         FrontCheck("the desktop"))
      + ("mouse_move -120 -120",) * 12 + ("mouse_move 86 100",) + ("mouse_move 0 100",) * 2
      + mouse_double_click() + (FrontCheck("Untitled - Notepad"), "alt-f4",
-        FrontCheck("the desktop"), "ctrl-q"), [lit("desk: 5 programs were open")]),
+        FrontCheck("the desktop"))
+     # The panel with the time opens the calendar; the graphs have an icon too.
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) + ("mouse_move 100 0",) * 10
+     + ("mouse_button 1", "mouse_button 0", FrontCheck("Calendar"), "left", "home", "alt-f4",
+        FrontCheck("the desktop"), "up", "up", "right", "ret", FrontCheck("Monitor"), "alt-f4",
+        FrontCheck("the desktop"), "ctrl-q"), [lit("desk: 7 programs were open")]),
+    (keys_for("cat /proc/battery") + ("ret",), [
+        lit(f"{PROMPT}cat /proc/battery"), lit("62 charging")]),
     (keys_for("shutdown") + ("ret",), [
         lit(f"{PROMPT}shutdown"), lit("[power] powering off")]),
 ]

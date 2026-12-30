@@ -11,8 +11,9 @@
  *
  * It looks as the kernel's own desktop does. The bar at the top has Start (the
  * system's name, or the key with the logo), which finds programs by name, what is
- * open, the network and the clock. The icons open with a double click, or with
- * the arrows and Enter while no window is in front.
+ * open, the network, the battery and the clock. The panels at the right have the
+ * time (a click: the calendar) and the weather, from wttr.in (a click: now). The icons open with a
+ * double click, or with the arrows and Enter while no window is in front.
  *
  * Ctrl+T a terminal, Ctrl+F the files, Ctrl+K the calculator, Ctrl+S the
  * settings, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves; but
@@ -31,6 +32,7 @@
 #include "icons.h"
 #include "lib/art/aurora.h"
 #include "lib/fs/path.h"
+#include "lib/net/weather.h"
 #include "lib/text/key_codes.h"
 #include "lib/time/calendar.h"
 #include "window.h"
@@ -423,11 +425,12 @@ static void draw_background(void)
 
 /* ---- The bar ------------------------------------------------------------------- */
 
-#define START_W   140 /* the system's name */
-#define ITEM_W    46
-#define ITEMS_MAX (1 + WINDOWS_MAX)
-#define WIDGET_W  320 /* the panel with the time */
-#define WIDGET_H  130
+#define START_W    140 /* the system's name */
+#define ITEM_W     46
+#define ITEMS_MAX  (1 + WINDOWS_MAX)
+#define WIDGET_W   320 /* the panel with the time */
+#define WIDGET_H   130
+#define WIDGET_GAP 16 /* to the one with the weather, as large */
 
 /* What is on the bar: Start, and the open programs. */
 struct item {
@@ -442,19 +445,20 @@ struct item {
 static int start_open;
 static char clock_text[2][12] = {"", ""}; /* the time, the date */
 static char address[16];                  /* empty: no network */
+static char battery[24];                  /* as /proc/battery has it: "87 charging" or "none" */
 
 /* What Start lists: these first, then what else is in /bin. */
 #define APPS_MAX 80
-#define PINNED   7
+#define PINNED   8
 static struct app {
     char label[24], name[24]; /* what it is called; in /bin */
     enum icon icon;
     int single; /* one window is enough */
 } apps[APPS_MAX] = {
-    {"Files", "files", ICON_FILES, 0},         {"Terminal", "sh", ICON_TERMINAL, 0},
-    {"Notepad", "notepad", ICON_NOTEPAD, 0},   {"Calculator", "calculator", ICON_CALCULATOR, 0},
-    {"Paint", "paint", ICON_PAINT, 0},         {"Task Manager", "tasks", ICON_TASKS, 1},
-    {"Settings", "settings", ICON_SETTINGS, 1}};
+    {"Files", "files", ICON_FILES, 0},          {"Terminal", "sh", ICON_TERMINAL, 0},
+    {"Notepad", "notepad", ICON_NOTEPAD, 0},    {"Calculator", "calculator", ICON_CALCULATOR, 0},
+    {"Paint", "paint", ICON_PAINT, 0},          {"Task Manager", "tasks", ICON_TASKS, 1},
+    {"Settings", "settings", ICON_SETTINGS, 1}, {"Calendar", "calendar", ICON_CALENDAR, 1}};
 static int app_count = PINNED;
 
 static const struct app *app_named(const char *name)
@@ -471,19 +475,22 @@ static const struct app *app_named(const char *name)
 static const struct shortcut {
     const char *label, *name; /* in /bin; NULL: what the icon says */
     enum icon icon;
+    const char *argument;
 } shortcuts[] = {
-    {"Terminal", "sh", ICON_TERMINAL},
-    {"Files", "files", ICON_FILES},
-    {"Notepad", "notepad", ICON_NOTEPAD},
-    {"Calculator", "calculator", ICON_CALCULATOR},
-    {"Paint", "paint", ICON_PAINT},
-    {"Tasks", "tasks", ICON_TASKS},
-    {"Settings", "settings", ICON_SETTINGS},
-    {"Starfall", "starfall", ICON_STARFALL},
-    {"Worm", "worm", ICON_WORM},
-    {"Life", "life", ICON_LIFE},
-    {"Restart", NULL, ICON_RESTART},
-    {"Shut down", NULL, ICON_OFF},
+    {"Terminal", "sh", ICON_TERMINAL, NULL},
+    {"Files", "files", ICON_FILES, NULL},
+    {"Notepad", "notepad", ICON_NOTEPAD, NULL},
+    {"Calculator", "calculator", ICON_CALCULATOR, NULL},
+    {"Paint", "paint", ICON_PAINT, NULL},
+    {"Calendar", "calendar", ICON_CALENDAR, NULL},
+    {"Tasks", "tasks", ICON_TASKS, NULL},
+    {"Monitor", "tasks", ICON_MONITOR, "monitor"},
+    {"Settings", "settings", ICON_SETTINGS, NULL},
+    {"Starfall", "starfall", ICON_STARFALL, NULL},
+    {"Worm", "worm", ICON_WORM, NULL},
+    {"Life", "life", ICON_LIFE, NULL},
+    {"Restart", NULL, ICON_RESTART, NULL},
+    {"Shut down", NULL, ICON_OFF, NULL},
 };
 #define SHORTCUTS ((int)(sizeof shortcuts / sizeof shortcuts[0]))
 #define SLOT_W    120 /* an icon with its label */
@@ -527,20 +534,60 @@ static void draw_shortcuts(void)
     }
 }
 
-/* The time in large digits, and the date. */
-static struct rectangle widget_place(void)
+/* The panels at the right: 0 the time in large digits and the date, 1 the weather. */
+static struct rectangle widget_place(int i)
 {
-    return (struct rectangle){width - WIDGET_W - 24, BAR_H + 24, WIDGET_W, WIDGET_H};
+    return (struct rectangle){width - WIDGET_W - 24, BAR_H + 24 + i * (WIDGET_H + WIDGET_GAP),
+                              WIDGET_W, WIDGET_H};
 }
 
-static void draw_widget(void)
+static struct weather weather;
+static int weather_known;
+static char weather_note[40] = "asking wttr.in";
+
+/* The panel; 0 if it is not seen. */
+static int draw_panel(struct rectangle r)
 {
-    const struct rectangle r = widget_place();
     if (canvas_common(r, canvas.clip).w == 0) {
-        return;
+        return 0;
     }
     canvas_round(&canvas, r, 12, 0x161a2a, 200);
     canvas_round(&canvas, (struct rectangle){r.x, r.y, r.w, 2}, 1, colors.link_text, 200);
+    return 1;
+}
+
+static void draw_weather(void)
+{
+    const struct rectangle r = widget_place(1);
+    if (!draw_panel(r)) {
+        return;
+    }
+    if (weather_known) {
+        char town[24]; /* "Sofia, Sofia-Capital, BG": the town is enough */
+        copy_string(town, weather.place, sizeof town);
+        char *comma = strchr(town, ',');
+        if (comma != NULL) {
+            *comma = '\0';
+        }
+        canvas_pixel_text(&canvas, 2, r.x + 16, r.y + 14, r.w - 32, town, colors.text);
+        canvas_pixel_text(&canvas, 4, r.x + 16, r.y + 44, 150, weather.temperature, 0xf2f4f8);
+        canvas_pixel_text(&canvas, 2, r.x + 170, r.y + 44, r.w - 180, weather.conditions,
+                          colors.text);
+        const int x = canvas_pixel_text(&canvas, 2, r.x + 170, r.y + 66, r.w - 180,
+                                        weather.humidity, colors.dim);
+        canvas_pixel_text(&canvas, 2, x + 12, r.y + 66, r.x + r.w - x - 20, "humid", colors.dim);
+    } else {
+        canvas_pixel_text(&canvas, 2, r.x + 16, r.y + 14, r.w - 32, "Weather", colors.text);
+    }
+    canvas_pixel_text(&canvas, 2, r.x + 16, r.y + 100, r.w - 32, weather_note, colors.dim);
+}
+
+static void draw_clock(void)
+{
+    const struct rectangle r = widget_place(0);
+    if (!draw_panel(r)) {
+        return;
+    }
     if (strlen(clock_text[1]) != 10) {
         canvas_pixel_text(&canvas, 2, r.x + 16, r.y + 52, r.w, "the clock is not set", colors.text);
         return;
@@ -619,6 +666,67 @@ static int item_at(int x, int y)
     return y >= BAR_H || i >= count ? -1 : i;
 }
 
+/* Small squares, as `rows` has them. */
+static void draw_pattern(int x, int y, const char *const *rows, int count, unsigned int color)
+{
+    for (int i = 0; i < count; i++) {
+        for (int k = 0; rows[i][k] != '\0'; k++) {
+            if (rows[i][k] != '.') {
+                canvas_fill(&canvas, x + 2 * k, y + 2 * i, 2, 2, color);
+            }
+        }
+    }
+}
+
+static int percent_of(const char *text)
+{
+    int n = 0;
+    for (; *text >= '0' && *text <= '9' && n < 100; text++) {
+        n = n * 10 + (*text - '0');
+    }
+    return n;
+}
+
+/* The battery's picture and charge, ending at `right`; where it starts. */
+static int draw_battery(int right)
+{
+    static const char *const bolt[] = {"...y", "..yy", ".yy.", "yyyy", ".yy.", "yy..", "y..."};
+    static const char *const plug[] = {".w..w.", ".w..w.", "wwwwww", "wwwwww",
+                                       ".wwww.", "..ww..", "..ww.."};
+    char label[8] = "AC"; /* no battery: a plug */
+    const int present = battery[0] >= '0' && battery[0] <= '9';
+    const int percent = present ? least(percent_of(battery), 100) : 0;
+    if (present) {
+        size_t n = 0;
+        while (n < 3 && battery[n] >= '0' && battery[n] <= '9') {
+            label[n] = battery[n];
+            n++;
+        }
+        label[n] = '%';
+        label[n + 1] = '\0';
+    }
+    int x = right - (int)strlen(label) * 2 * PIXEL_TEXT_W;
+    canvas_pixel_text(&canvas, 2, x, 8, 200, label, colors.text);
+    if (!present) {
+        draw_pattern(x - 18, 9, plug, 7, colors.text);
+        return x - 18;
+    }
+    x -= 39; /* the body, its cap, the charge */
+    canvas_fill(&canvas, x, 9, 28, 14, colors.text);
+    canvas_fill(&canvas, x + 2, 11, 24, 10, colors.bar);
+    canvas_fill(&canvas, x + 28, 13, 3, 6, colors.text);
+    const int charging = strchr(battery, 'c') != NULL;
+    canvas_fill(&canvas, x + 4, 13, most(20 * percent / 100, 1), 6,
+                charging        ? 0x34e6a0
+                : percent <= 20 ? 0xe84a4a
+                                : 0x8af07a);
+    if (charging) {
+        draw_pattern(x - 14, 9, bolt, 7, 0xfacc3c);
+        return x - 14;
+    }
+    return x;
+}
+
 static void draw_bar(void)
 {
     if (canvas_common((struct rectangle){0, 0, width, BAR_H}, canvas.clip).w == 0) {
@@ -652,6 +760,7 @@ static void draw_bar(void)
     int x = width - 12 - 19 * 2 * PIXEL_TEXT_W;
     canvas_pixel_text(&canvas, 2, x, 8, 200, clock_text[1], colors.text);
     canvas_pixel_text(&canvas, 2, x + 11 * 2 * PIXEL_TEXT_W, 8, 200, clock_text[0], colors.text);
+    x = draw_battery(x - 2 * 2 * PIXEL_TEXT_W);
     const char *network = address[0] != '\0' ? address : "offline";
     x -= (2 + (int)strlen(network)) * 2 * PIXEL_TEXT_W;
     canvas_pixel_text(&canvas, 2, x, 8, 200, network,
@@ -689,15 +798,106 @@ static void look_at_system(void)
     if (strcmp(at, "0.0.0.0") == 0) {
         at[0] = '\0';
     }
+    char charge[sizeof battery];
+    const long length = read_file("/proc/battery", charge, sizeof charge - 1);
+    charge[length > 0 ? length : 0] = '\0';
     if (strcmp(now[0], clock_text[0]) != 0 || strcmp(now[1], clock_text[1]) != 0 ||
-        strcmp(at, address) != 0) {
+        strcmp(at, address) != 0 || strcmp(charge, battery) != 0) {
         copy_string(clock_text[0], now[0], sizeof clock_text[0]);
         copy_string(clock_text[1], now[1], sizeof clock_text[1]);
         copy_string(address, at, sizeof address);
-        const struct rectangle r = widget_place();
+        copy_string(battery, charge, sizeof battery);
+        const struct rectangle r = widget_place(0);
         changed(width / 2, 0, width - width / 2, BAR_H);
         changed(r.x, r.y, r.w, r.h);
     }
+}
+
+/* ---- The weather ---- */
+
+#define WEATHER_AGAIN_MS 1800000ul              /* half an hour; */
+#define WEATHER_RETRY_MS 300000ul               /* 5 minutes after a failure */
+#define WEATHER_WAIT_MS  20000ul                /* no answer comes after that */
+static long weather_from = -1, weather_program; /* the end of its pipe; -1: not asked now */
+static unsigned long weather_next, weather_asked;
+static char weather_text[256];
+static size_t weather_size;
+
+static void weather_says(const char *a, const char *b)
+{
+    const struct rectangle r = widget_place(1);
+    add(weather_note, add(weather_note, 0, sizeof weather_note, a), sizeof weather_note, b);
+    changed(r.x, r.y, r.w, r.h);
+}
+
+/* Another program fetches it, so that nothing here waits for the network. */
+static void ask_weather(void)
+{
+    static char *const args[] = {"/bin/fetch", "http://wttr.in" WEATHER_PATH, NULL};
+    long ends[2];
+    if (weather_from >= 0 || pipe(ends) != 0) {
+        return;
+    }
+    const struct spawn_io io = {environ, -1, ends[1]};
+    weather_program = spawn_io(args[0], args, &io);
+    close(ends[1]);
+    weather_asked = time_ms();
+    weather_size = 0;
+    if (weather_program < 0) {
+        close(ends[0]);
+        weather_next = weather_asked + WEATHER_RETRY_MS;
+        return;
+    }
+    weather_from = ends[0];
+    weather_says("asking wttr.in", "");
+}
+
+static void end_weather(void)
+{
+    if (weather_from >= 0) {
+        kill(weather_program);
+        close(weather_from);
+        wait_program(weather_program);
+        weather_from = -1;
+    }
+}
+
+/* Every time around: ask when it is time, and take what came. */
+static void look_at_weather(void)
+{
+    if (weather_from < 0) {
+        if (address[0] != '\0' && time_ms() >= weather_next) {
+            ask_weather();
+        }
+        return;
+    }
+    const int late = time_ms() - weather_asked > WEATHER_WAIT_MS;
+    long got = 0;
+    if (!late) {
+        if (ready(1ul << weather_from) <= 0) {
+            return;
+        }
+        got = read(weather_from, weather_text + weather_size, sizeof weather_text - weather_size);
+        if (got > 0) {
+            weather_size += (size_t)got;
+            if (weather_size < sizeof weather_text) {
+                return;
+            }
+        }
+    }
+    end_weather(); /* that was all, or too much, or too late */
+    struct weather now;
+    const int known = !late && got <= 0 && weather_parse(weather_text, weather_size, &now);
+    weather_next = time_ms() + (known ? WEATHER_AGAIN_MS : WEATHER_RETRY_MS);
+    if (!known) {
+        weather_says("no answer from wttr.in", "");
+        return;
+    }
+    weather = now;
+    weather_known = 1;
+    char at[6];
+    copy_string(at, clock_text[0], sizeof at); /* without the seconds */
+    weather_says("updated ", at);
 }
 
 /* ---- Start ----------------------------------------------------------------------- */
@@ -1023,7 +1223,8 @@ static void redraw(void)
     if (open_count == 0 || stack[lowest]->place != MAXIMIZED || stack[lowest]->minimized) {
         draw_background();
         draw_shortcuts();
-        draw_widget();
+        draw_clock();
+        draw_weather();
     }
     for (int i = lowest; i < open_count; i++) {
         if (i == open_count - 1) {
@@ -1886,10 +2087,10 @@ static void open_shortcut(int i)
     char path[PATH_MAX_LENGTH + 1];
     if (s->name == NULL) {
         leave(s->icon == ICON_RESTART ? RESTART : TURN_OFF);
-    } else if (app_named(s->name) != NULL) {
+    } else if (s->argument == NULL && app_named(s->name) != NULL) {
         run_app(app_named(s->name));
     } else if (path_resolve("/bin", s->name, path, sizeof path)) {
-        open_program(path, NULL);
+        open_program(path, s->argument);
     }
 }
 
@@ -1901,11 +2102,19 @@ static void select_shortcut(int i)
     }
 }
 
-/* A click beside the windows; a second one opens the icon. */
+/* A click beside the windows: on a panel, or an icon, which a second one opens. */
 static void shortcut_click(int x, int y)
 {
     static unsigned long last_time;
     static int last = -1;
+    if (is_in(widget_place(0), x, y)) {
+        run_app(app_named("calendar"));
+        return;
+    }
+    if (is_in(widget_place(1), x, y)) {
+        ask_weather();
+        return;
+    }
     int i = SHORTCUTS - 1;
     while (i >= 0 && !is_in(slot_place(i), x, y)) {
         i--;
@@ -2171,6 +2380,7 @@ int main(int argc, char **argv)
             const int runs = !stack[i]->ended;
             e.fds |= runs ? 1ul << stack[i]->from : 0;
         }
+        e.fds |= weather_from >= 0 ? 1ul << weather_from : 0;
         if (wait_event(&e) < 0) {
             while (open_count > 0) {
                 close_window(open_count - 1);
@@ -2178,6 +2388,7 @@ int main(int argc, char **argv)
             return 1; /* the screen was taken away: what started this ended */
         }
         read_programs();
+        look_at_weather();
         move_pointer((int)e.x, (int)e.y, hover((int)e.x, (int)e.y));
         if (e.clicks > 0) {
             going = handle_click(pointer_x, pointer_y);
@@ -2212,6 +2423,7 @@ int main(int argc, char **argv)
     while (open_count > 0) {
         close_window(open_count - 1);
     }
+    end_weather();
     give_screen();
     print("desk: ");
     print_number((unsigned long)terminals_made);

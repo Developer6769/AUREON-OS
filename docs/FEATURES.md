@@ -84,8 +84,9 @@ firmware and Limine into its own C kernel, which:
   Notepad (asks before changes are lost), Calculator (decimals of 15 digits),
   Task Manager (load of each program, graphs, End task) and Settings (five color
   themes, light or dark windows, both kept; network, time, about the system).
-  It looks like the kernel's desktop: icons, the aurora, the time in a panel, and a
-  bar with the open programs, the network and the clock, and Start, which finds
+  It looks like the kernel's desktop: icons, the aurora, the time and the
+  weather (from wttr.in) in panels, a calendar, a monitor, and a
+  bar with the open programs, the network, the battery and the clock, and Start, which finds
   programs by name and turns the machine off. Windows are moved, resized by any edge, minimized,
   maximized, and put on a half or a quarter of the screen by dropping them at
   its edge or with the logo key and an arrow; Alt+Tab chooses one, Alt+F4 closes
@@ -108,7 +109,7 @@ firmware and Limine into its own C kernel, which:
   `tail`, `wc`, `grep`, `sort`, `uniq`, `nl`, `rev`, `tee`, `seq`, `find`,
   `hexdump`, `crc32`, `sha256` and `base64`; `/proc`, live read-only files
   about the system (`version`, `uptime`, `meminfo`, `cpuinfo`, `threads`,
-  `net`, `arp`, `tcp`) and `/dev` (`null`, `zero`, `random`, `console`);
+  `net`, `arp`, `tcp`, `battery`) and `/dev` (`null`, `zero`, `random`, `console`);
   `top`, a live view of the threads' CPU use; `netstat`; `neofetch`;
   `time` to time a command; `which`; `waitpid` and `$?` for programs'
   exit statuses; `alias`/`unalias` for short names; `rmdir` and `rename`;
