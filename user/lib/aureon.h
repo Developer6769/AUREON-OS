@@ -259,6 +259,12 @@ static inline long wait_program(long id)
     return syscall3(SYS_WAIT, id, 0, 0);
 }
 
+/* The same for at most `ms` (not 0): ERR_BUSY if it still runs then. */
+static inline long wait_some(long id, unsigned long ms)
+{
+    return syscall3(SYS_WAIT, id, (long)ms, 0);
+}
+
 /* Open files: a descriptor, or a negative error. */
 #define OPEN_READ      0
 #define OPEN_WRITE     1 /* made if missing, emptied */

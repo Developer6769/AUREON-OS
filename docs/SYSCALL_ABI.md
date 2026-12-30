@@ -37,7 +37,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 13 | `move_cursor` | x, y | 0; -12 for a background program |
 | 14 | `screen_size` | | `columns << 16 \| rows` |
 | 15 | `spawn` | path, argv, envp | starts the program file as a child, with environment `envp` (0: none) and the caller's standard input and output; its id |
-| 16 | `wait` | id | waits for a child to end; its exit status, 0 to 255 |
+| 16 | `wait` | id, ms | waits for a child to end; its exit status, 0 to 255. With `ms` not 0 it waits at most that long: -13 if the child still runs |
 | 17 | `open` | path, mode | a descriptor: mode 0 read, 1 write (made if missing, emptied), 2 append (made if missing), 3 a directory (for `readdir`) |
 | 18 | `close` | fd | 0 |
 | 19 | `read` | fd, buffer, size | bytes read from where the last read ended; 0 at the end |

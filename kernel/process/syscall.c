@@ -398,13 +398,19 @@ static int64_t spawn(uint64_t path_address, uint64_t argv_address, uint64_t envp
     return result;
 }
 
-static int64_t sys_wait(uint64_t id)
+static int64_t sys_wait(uint64_t id, uint64_t ms)
 {
     if (id == 0 || id > UINT32_MAX || !process_is_child((uint32_t)id)) {
         return SYSCALL_ERROR_NOT_CHILD;
     }
-    if (!sched_wait_end((uint32_t)id, WAIT_FOREVER)) {
-        return -1; /* asked to end: the dispatcher ends the program */
+    if (ms > UINT32_MAX) {
+        return SYSCALL_ERROR_ARGUMENTS;
+    }
+    const uint64_t ticks =
+        ms == 0 ? WAIT_FOREVER : (ms * 1000000u + pit_tick_length_ns() - 1) / pit_tick_length_ns();
+    if (!sched_wait_end((uint32_t)id, ticks)) {
+        /* Asked to end: the dispatcher ends the program. */
+        return sched_exit_requested() ? -1 : SYSCALL_ERROR_BUSY;
     }
     int status;
     return process_exit_status((uint32_t)id, &status) ? status & 0xff : SYSCALL_ERROR_NOT_CHILD;
@@ -1399,7 +1405,7 @@ void syscall_dispatch(struct interrupt_frame *frame)
         result = sys_spawn(frame->rdi, frame->rsi, frame->rdx);
         break;
     case SYS_WAIT:
-        result = sys_wait(frame->rdi);
+        result = sys_wait(frame->rdi, frame->rsi);
         break;
     case SYS_OPEN:
         result = sys_open(frame->rdi, frame->rsi);
