@@ -4374,8 +4374,8 @@ void shell_run(void)
                   " " AUREON_VERSION_STRING COLOR_RESET "  \x1b[95m*\x1b[94m*\x1b[96m*" COLOR_RESET
                   "\n  " COLOR_NAME "help" COLOR_RESET " lists the commands, " COLOR_NAME
                   "ls /bin" COLOR_RESET " the programs; games: " COLOR_PROGRAM
-                  "starfall worm life" COLOR_RESET "\n  " COLOR_NAME "desktop" COLOR_RESET
-                  " opens the graphical desktop, with icons for everything\n\n");
+                  "starfall worm life" COLOR_RESET "\n  " COLOR_NAME "desk" COLOR_RESET
+                  " opens the desktop: windows, Start and applications\n\n");
     for (;;) {
         console_reset_color();
         console_set_prompt(true);
