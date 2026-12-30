@@ -12,7 +12,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 [Build it](#build-it-yourself) ·
 [Documentation](#documentation)
 
-![The desktop: Task Manager with its graphs over Files and a terminal, icons at the left, the time at the right, and an aurora wallpaper](docs/screenshots/desk.png)
+![The desktop: Task Manager with its graphs over Files and a terminal, icons at the left, the time and the weather at the right, and an aurora wallpaper](docs/screenshots/desk.png)
 
 > AUREON OS is experimental. It is developed and tested in QEMU, not on real
 > hardware, and it is young: do not trust it with secrets.
@@ -25,10 +25,10 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 | ![Notepad with a chosen line and the menu of the right mouse button: Cut, Copy, Paste, Choose all](docs/screenshots/desk-menu.png)<br>**Menus, copy and paste:** the right button, or Ctrl+C and Ctrl+V | ![The locked screen: the time and the date over the aurora, and the user's name](docs/screenshots/desk-lock.png)<br>**Locked:** Windows+L |
 | ![Sheets with a small price list, its totals and their sum](docs/screenshots/desk-sheets.png)<br>**Sheets:** a spreadsheet with formulas, saved as CSV | ![Settings over the desktop in the pink Rose theme, with small pictures of the five themes](docs/screenshots/desk-settings.png)<br>**Settings:** five color themes |
 | ![The older desktop: the Files, Calendar and Monitor windows on an aurora wallpaper](docs/screenshots/desktop.png)<br>**`desktop`:** the older one, in the kernel | ![The Tasks window listing four threads, one at 92% of the processor, over the System window](docs/screenshots/tasks.png)<br>**Its task manager:** what runs, its CPU use, and ending it |
-| ![The shell after neofetch, a pipeline, a calculation, a ping and a SHA-256 sum](docs/screenshots/shell.png)<br>**Shell:** pipes, wildcards, history, Tab completion | ![The older desktop with all its icons in the blue Ocean theme, the Themes window open](docs/screenshots/theme-ocean.png)<br>**Ocean**, one of the older desktop's five themes |
+| ![The shell after neofetch, a pipeline, a calculation, a ping and a SHA-256 sum](docs/screenshots/shell.png)<br>**The kernel's shell:** pipes, wildcards, history, Tab completion | ![The older desktop with all its icons in the blue Ocean theme, the Themes window open](docs/screenshots/theme-ocean.png)<br>**Ocean**, one of the older desktop's five themes |
 | ![The older desktop in the orange Sunset theme](docs/screenshots/theme-sunset.png)<br>**Sunset** | ![The older desktop in the pink Rose theme](docs/screenshots/theme-rose.png)<br>**Rose** |
 | ![The game Starfall: a ship under falling stars and rocks](docs/screenshots/starfall.png)<br>**Starfall:** catch the stars, dodge the rocks | ![Conway's Game of Life filling the screen](docs/screenshots/life.png)<br>**Life:** Conway's cells, animated |
-| ![A page fault reported in red with every register, then a kernel panic](docs/screenshots/crash.png)<br>**A crash, on purpose:** the tests trigger 23 kinds of fault and check each report | |
+| ![A page fault reported in red with every register, then a kernel panic](docs/screenshots/crash.png)<br>**A crash, on purpose:** the tests trigger 23 kinds of fault and check each report | ![The shell in a terminal: files found with a wildcard, a name finished with Tab, a program ended with Ctrl+C, one in the background](docs/screenshots/desk-shell.png)<br>**The shell in a terminal:** history, Tab, wildcards, `&&`, and Ctrl+C ends what runs |
 
 ## What is inside
 
@@ -139,6 +139,7 @@ The panels at the right open the calendar and fetch the weather.
 | Ctrl+T, Ctrl+N, Ctrl+W | A terminal, the next window, close (the applications keep their Ctrl keys for themselves) |
 | Ctrl+Q | Back to the shell (or *Leave the desktop*, under Start's power button) |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste: text in Notepad, any text field and Calculator, files in Files; Ctrl+V types into a terminal |
+| Up, Tab, Ctrl+C in a terminal | The line before, finish a name, end the program that runs (`help` lists the rest) |
 | Shift+arrows, Ctrl+A | Choose text in Notepad or cells in Sheets, all of it |
 | Ctrl+Z, Ctrl+E | In Sheets: take back, change a cell |
 | Windows+A | Quick settings and notifications (or click the clock) |
@@ -244,7 +245,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
   sockets, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell
-  in user space, `/bin/sh` (pipes, `<` `>` `>>`, `&`, `$?`, variables), is
+  in user space, `/bin/sh` (pipes, `<` `>` `>>`, `&`, `&&`, wildcards, history, Tab, `$?`, variables), is
   started by typing `/sbin/init` or `sh` at the kernel shell (which is what
   boots; init is not started automatically), with `echo`, `cat`, `ls`, `cp`,
   `mv`, `rm`, `mkdir`, `grep`, `wc`, `ps`, `top` and `fetch` (HTTP) in
