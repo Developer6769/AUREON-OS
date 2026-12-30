@@ -81,7 +81,9 @@ firmware and Limine into its own C kernel, which:
 - has windows in user space too: `desk` is a program that takes the screen
   and shows up to six windows, each with a program: terminals with a shell
   (Ctrl+T) and the applications Files (go through folders, open, make, delete),
-  Notepad (asks before changes are lost), Calculator (decimals of 15 digits),
+  Notepad (asks before changes are lost), Sheets (a spreadsheet of 26 columns
+  and 1000 rows: `+ - * / ^ %`, comparisons, SUM, AVERAGE, MIN, MAX, COUNT, ROUND,
+  ABS, SQRT and IF; formulas move along when copied; CSV files), Calculator (decimals of 15 digits),
   Task Manager (load of each program, graphs, End task) and Settings (five color
   themes, light or dark windows, both kept; network, time, about the system).
   It looks like the kernel's desktop: icons, the aurora, the time and the

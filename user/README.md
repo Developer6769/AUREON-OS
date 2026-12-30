@@ -7,7 +7,7 @@ into the kernel image and found in `/bin` (`init` in `/sbin`).
 |------|----------|
 | `lib/` | The library: `aureon.h` (system calls and helpers), `crt0.c` (the start of every program), `window.h` (windows in `desk`), `canvas.h` (drawing in memory: smooth text, round corners, shadows), `icons.h`, `user.ld` (the layout in memory) |
 | `system/` | `init` (the first program), `sh` (the shell), `desk` (the window system), `sandbox` (runs a program with fewer rights) |
-| `apps/` | Applications with a window in `desk`: `files`, `notepad`, `calculator`, `tasks`, `settings`, `calendar`. They share `lib/app.h`: buttons, lists, text fields and questions |
+| `apps/` | Applications with a window in `desk`: `files`, `notepad`, `calculator`, `tasks`, `settings`, `calendar`, `sheets`. They share `lib/app.h`: buttons, lists, text fields and questions |
 | `utils/` | Files, text, processes, and drawing: `cat`, `ls`, `grep`, `top`, `paint` and the like |
 | `net/` | `fetch`, `httpd`, `nc`, `ping`, `udp` |
 | `games/` | `life`, `starfall`, `worm` |

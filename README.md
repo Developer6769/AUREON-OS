@@ -23,25 +23,26 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 |:---:|:---:|
 | ![Files on the left half of the screen, Notepad and Calculator in the quarters on the right](docs/screenshots/desk-apps.png)<br>**Side by side:** windows on halves and quarters of the screen | ![Start, open under the bar at the top: a search box and the programs](docs/screenshots/desk-start.png)<br>**Start:** finds programs by name |
 | ![Notepad with a chosen line and the menu of the right mouse button: Cut, Copy, Paste, Choose all](docs/screenshots/desk-menu.png)<br>**Menus, copy and paste:** the right button, or Ctrl+C and Ctrl+V | ![The locked screen: the time and the date over the aurora, and the user's name](docs/screenshots/desk-lock.png)<br>**Locked:** Windows+L |
-| ![Settings over the desktop in the pink Rose theme, with small pictures of the five themes](docs/screenshots/desk-settings.png)<br>**Settings:** five color themes | ![The older desktop: the Files, Calendar and Monitor windows on an aurora wallpaper](docs/screenshots/desktop.png)<br>**`desktop`:** the older one, in the kernel |
-| ![The Tasks window listing four threads, one at 92% of the processor, over the System window](docs/screenshots/tasks.png)<br>**Its task manager:** what runs, its CPU use, and ending it | ![The shell after neofetch, a pipeline, a calculation, a ping and a SHA-256 sum](docs/screenshots/shell.png)<br>**Shell:** pipes, wildcards, history, Tab completion |
-| ![The older desktop with all its icons in the blue Ocean theme, the Themes window open](docs/screenshots/theme-ocean.png)<br>**Ocean**, one of the older desktop's five themes | ![The older desktop in the orange Sunset theme](docs/screenshots/theme-sunset.png)<br>**Sunset** |
-| ![The older desktop in the pink Rose theme](docs/screenshots/theme-rose.png)<br>**Rose** | ![The game Starfall: a ship under falling stars and rocks](docs/screenshots/starfall.png)<br>**Starfall:** catch the stars, dodge the rocks |
-| ![Conway's Game of Life filling the screen](docs/screenshots/life.png)<br>**Life:** Conway's cells, animated | ![A page fault reported in red with every register, then a kernel panic](docs/screenshots/crash.png)<br>**A crash, on purpose:** the tests trigger 23 kinds of fault and check each report |
+| ![Sheets with a small price list, its totals and their sum](docs/screenshots/desk-sheets.png)<br>**Sheets:** a spreadsheet with formulas, saved as CSV | ![Settings over the desktop in the pink Rose theme, with small pictures of the five themes](docs/screenshots/desk-settings.png)<br>**Settings:** five color themes |
+| ![The older desktop: the Files, Calendar and Monitor windows on an aurora wallpaper](docs/screenshots/desktop.png)<br>**`desktop`:** the older one, in the kernel | ![The Tasks window listing four threads, one at 92% of the processor, over the System window](docs/screenshots/tasks.png)<br>**Its task manager:** what runs, its CPU use, and ending it |
+| ![The shell after neofetch, a pipeline, a calculation, a ping and a SHA-256 sum](docs/screenshots/shell.png)<br>**Shell:** pipes, wildcards, history, Tab completion | ![The older desktop with all its icons in the blue Ocean theme, the Themes window open](docs/screenshots/theme-ocean.png)<br>**Ocean**, one of the older desktop's five themes |
+| ![The older desktop in the orange Sunset theme](docs/screenshots/theme-sunset.png)<br>**Sunset** | ![The older desktop in the pink Rose theme](docs/screenshots/theme-rose.png)<br>**Rose** |
+| ![The game Starfall: a ship under falling stars and rocks](docs/screenshots/starfall.png)<br>**Starfall:** catch the stars, dodge the rocks | ![Conway's Game of Life filling the screen](docs/screenshots/life.png)<br>**Life:** Conway's cells, animated |
+| ![A page fault reported in red with every register, then a kernel panic](docs/screenshots/crash.png)<br>**A crash, on purpose:** the tests trigger 23 kinds of fault and check each report | |
 
 ## What is inside
 
 | Area | Highlights |
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
-| **Programs** | 46 ELF programs in ring 3, each in its own address space, on 57 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
+| **Programs** | 47 ELF programs in ring 3, each in its own address space, on 57 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
 | **Users** | Accounts with salted, slow-hashed passwords, a login prompt, a private home on the disk, and an owner and permissions on every file, checked in the kernel for commands and programs alike |
 | **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, written in such an order too; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
-| **Desktop** | `desk`, a program in ring 3: icons, a bar with the open windows, Start with search, windows that snap to halves and quarters, Alt+Tab, five color themes, clock and weather; Files, Notepad, Calculator, Task Manager with a monitor, Calendar, Settings, Paint and terminals, each a program of its own |
+| **Desktop** | `desk`, a program in ring 3: icons, a bar with the open windows, Start with search, windows that snap to halves and quarters, Alt+Tab, copy and paste, menus, notifications, a locked screen, five color themes, clock and weather; Files, Notepad, Sheets, Calculator, Task Manager with a monitor, Calendar, Settings, Paint and terminals, each a program of its own |
 | **Older desktop** | `desktop`, in the kernel: file manager, live monitor, task manager, calculator, calendar, themes, clock and weather |
 | **Shell** | 85 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
-| **Tests** | 59 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |
+| **Tests** | 60 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |
 
 The whole list, with a boot log, is in [Features in detail](docs/FEATURES.md).
 
@@ -138,7 +139,8 @@ The panels at the right open the calendar and fetch the weather.
 | Ctrl+T, Ctrl+N, Ctrl+W | A terminal, the next window, close (the applications keep their Ctrl keys for themselves) |
 | Ctrl+Q | Back to the shell (or *Leave the desktop*, under Start's power button) |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste: text in Notepad, any text field and Calculator, files in Files; Ctrl+V types into a terminal |
-| Shift+arrows, Ctrl+A | Choose text in Notepad, all of it |
+| Shift+arrows, Ctrl+A | Choose text in Notepad or cells in Sheets, all of it |
+| Ctrl+Z, Ctrl+E | In Sheets: take back, change a cell |
 | Windows+A | Quick settings and notifications (or click the clock) |
 | Windows+L | Lock the screen; your password opens it, if you have one |
 | Ctrl+C twice | Ends `desk` if it hangs |
