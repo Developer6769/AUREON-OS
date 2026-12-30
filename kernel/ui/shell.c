@@ -202,8 +202,7 @@ static void command_pci(size_t argc, char **argv)
 #define TIMEZONE_PATH "/disk/timezone"
 static struct time_zone zone;
 
-/* The local time; false if the clock holds no valid date. */
-static bool read_local_time(struct rtc_date *date, const char **abbreviation)
+bool shell_local_time(struct rtc_date *date, const char **abbreviation)
 {
     struct rtc_date utc;
     if (rtc_read(&utc) != 0) {
@@ -235,7 +234,7 @@ static void command_date(size_t argc, char **argv)
     (void)argv;
     struct rtc_date date;
     const char *abbreviation;
-    if (!read_local_time(&date, &abbreviation)) {
+    if (!shell_local_time(&date, &abbreviation)) {
         console_write("the clock holds no valid date\n");
         return;
     }
@@ -308,7 +307,7 @@ static void command_timezone(size_t argc, char **argv)
         console_write(" in summer");
     }
     console_write(")\n");
-    if (rtc_read(&utc) == 0 && read_local_time(&date, &abbreviation)) {
+    if (rtc_read(&utc) == 0 && shell_local_time(&date, &abbreviation)) {
         char text[RTC_DATE_TEXT_SIZE];
         rtc_format(&date, text);
         console_write("local time: ");
@@ -1289,7 +1288,7 @@ static void command_cal(size_t argc, char **argv)
 {
     struct rtc_date today = {0};
     const char *abbreviation;
-    const bool have_today = read_local_time(&today, &abbreviation);
+    const bool have_today = shell_local_time(&today, &abbreviation);
     uint64_t month = have_today ? today.month : 1, year = have_today ? today.year : 2026;
     if ((argc > 1 && !number_argument(argv[0], argv[1], &month)) ||
         (argc > 2 && !number_argument(argv[0], argv[2], &year))) {
@@ -4102,7 +4101,7 @@ static void update_clock(void)
     shown_second = second;
     struct rtc_date date;
     const char *abbreviation;
-    if (read_local_time(&date, &abbreviation)) {
+    if (shell_local_time(&date, &abbreviation)) {
         char text[RTC_DATE_TEXT_SIZE];
         rtc_format(&date, text);
         fb_console_set_title(NULL, text);
@@ -4145,7 +4144,7 @@ static void desktop_clock(char *text, size_t size)
     struct rtc_date date;
     const char *abbreviation;
     text[0] = '\0';
-    if (size >= RTC_DATE_TEXT_SIZE && read_local_time(&date, &abbreviation)) {
+    if (size >= RTC_DATE_TEXT_SIZE && shell_local_time(&date, &abbreviation)) {
         rtc_format(&date, text);
     }
 }

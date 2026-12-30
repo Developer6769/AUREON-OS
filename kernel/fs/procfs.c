@@ -10,6 +10,7 @@
 #include "kernel/net/net.h"
 #include "kernel/net/tcp.h"
 #include "kernel/sched/sched.h"
+#include "kernel/ui/shell.h"
 #include "kernel/version.h"
 #include "lib/format.h"
 #include "lib/net/net.h"
@@ -96,6 +97,23 @@ static void uptime(struct text *t)
         add(t, "0");
     }
     add_number(t, hundredths);
+    add(t, "\n");
+}
+
+/* "2026-12-30 20:15:00 EET": the local time. */
+static void date(struct text *t)
+{
+    struct rtc_date now;
+    const char *zone;
+    char text[RTC_DATE_TEXT_SIZE];
+    if (!shell_local_time(&now, &zone)) {
+        add(t, "unknown\n");
+        return;
+    }
+    rtc_format(&now, text);
+    add(t, text);
+    add(t, " ");
+    add(t, zone);
     add(t, "\n");
 }
 
@@ -301,9 +319,9 @@ static const struct {
     const char *name;
     void (*write)(struct text *t);
 } files[] = {
-    {"version", version}, {"uptime", uptime},   {"meminfo", meminfo},
-    {"cpuinfo", cpuinfo}, {"threads", threads}, {"net", net},
-    {"arp", arp},         {"tcp", tcp},         {"sched", sched},
+    {"version", version}, {"uptime", uptime}, {"meminfo", meminfo}, {"cpuinfo", cpuinfo},
+    {"threads", threads}, {"net", net},       {"arp", arp},         {"tcp", tcp},
+    {"sched", sched},     {"date", date},
 };
 
 #define FILE_COUNT (sizeof files / sizeof files[0])

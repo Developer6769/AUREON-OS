@@ -11,6 +11,10 @@
 #ifndef AUREON_KERNEL_SHELL_H
 #define AUREON_KERNEL_SHELL_H
 
+#include "drivers/rtc/rtc.h"
+
+#include <stdbool.h>
+
 #define SHELL_ARGS_MAX 16
 
 /* Run the shell forever. Needs the keyboard (keyboard_init() succeeded) and
@@ -19,6 +23,10 @@ __attribute__((noreturn)) void shell_run(void);
 
 /* Run one command line, which is modified in place. */
 void shell_execute(char *line);
+
+/* The time in the zone the shell has (command `timezone`), and the zone's short
+ * name; false if the clock holds no valid date. */
+bool shell_local_time(struct rtc_date *date, const char **abbreviation);
 
 /* The shell's current directory, a canonical path (see lib/fs/path.h). */
 const char *shell_cwd(void);
