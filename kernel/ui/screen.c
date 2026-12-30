@@ -4,6 +4,7 @@
 #include "kernel/ui/screen.h"
 
 #include "arch/x86_64/spinlock.h"
+#include "drivers/input/keyboard.h"
 #include "drivers/input/mouse.h"
 #include "drivers/video/fb_console.h"
 #include "drivers/video/framebuffer.h"
@@ -73,6 +74,7 @@ static void take_back(uint32_t id)
     while (__atomic_load_n(&in_use, __ATOMIC_ACQUIRE)) {
         sched_sleep(1);
     }
+    keyboard_set_interrupt(KEYBOARD_INTERRUPT_ENDS);
     fb_console_set_hidden(false); /* before another can take it */
     __atomic_store_n(&owner, NOBODY, __ATOMIC_RELEASE);
     wait_wake_all(&input_wait); /* one waiting for an event learns of it */

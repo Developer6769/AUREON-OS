@@ -239,25 +239,27 @@ uint8_t scancode_typed_byte(const struct key_event *event)
     if (event->chord != 0 || !event->pressed) {
         return event->chord;
     }
+    const uint8_t shift =
+        (event->modifiers & KEY_MOD_SHIFT) != 0 ? KEY_CODE_SHIFT - KEY_CODE_UP : 0;
     switch (event->key) {
     case KEY_UP:
-        return KEY_CODE_UP;
+        return KEY_CODE_UP + shift;
     case KEY_DOWN:
-        return KEY_CODE_DOWN;
+        return KEY_CODE_DOWN + shift;
     case KEY_LEFT:
-        return KEY_CODE_LEFT;
+        return KEY_CODE_LEFT + shift;
     case KEY_RIGHT:
-        return KEY_CODE_RIGHT;
+        return KEY_CODE_RIGHT + shift;
     case KEY_HOME:
-        return KEY_CODE_HOME;
+        return KEY_CODE_HOME + shift;
     case KEY_END:
-        return KEY_CODE_END;
+        return KEY_CODE_END + shift;
     case KEY_DELETE:
-        return KEY_CODE_DELETE;
+        return KEY_CODE_DELETE + shift;
     case KEY_PAGE_UP:
-        return KEY_CODE_PAGE_UP;
+        return KEY_CODE_PAGE_UP + shift;
     case KEY_PAGE_DOWN:
-        return KEY_CODE_PAGE_DOWN;
+        return KEY_CODE_PAGE_DOWN + shift;
     default:
         return (uint8_t)event->character;
     }

@@ -383,6 +383,11 @@ static void test_chords(void)
     const uint8_t close[] = {0x38, 0x3e, 0xbe, 0xb8, 0x38, 0xb8, 0x3e, 0xbe};
     const uint8_t close_typed[] = {KEY_CODE_ALT_F4};
     CHECK_TYPED(close, close_typed);
+    /* The arrows and Page Down with Shift, then without. */
+    const uint8_t selecting[] = {0x2a, 0xe0, 0x4b, 0xe0, 0xcb, 0xe0, 0x51,
+                                 0xe0, 0xd1, 0xaa, 0xe0, 0x4b, 0xe0, 0xcb};
+    const uint8_t selecting_typed[] = {KEY_CODE_SHIFT + 2, KEY_CODE_SHIFT_LAST, KEY_CODE_LEFT};
+    CHECK_TYPED(selecting, selecting_typed);
 }
 
 int main(void)

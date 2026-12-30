@@ -27,6 +27,9 @@
 #define KEY_CODE_ALT_TAB_BACK 0x8f /* with Shift */
 #define KEY_CODE_ALT_TAB_END  0x90 /* Alt released after them */
 #define KEY_CODE_ALT_F4       0x91
-#define KEY_CODE_SUPER_A      0xa0 /* and the other letters after it, to 0xb9 */
+/* The editing keys with Shift, in the order of 0x80 to 0x88 above. */
+#define KEY_CODE_SHIFT      0x92
+#define KEY_CODE_SHIFT_LAST 0x9a
+#define KEY_CODE_SUPER_A    0xa0 /* and the other letters after it, to 0xb9 */
 
 #endif /* AUREON_LIB_KEY_CODES_H */

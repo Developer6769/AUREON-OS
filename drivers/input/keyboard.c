@@ -10,6 +10,7 @@
 #include "drivers/input/scancode.h"
 #include "kernel/sched/waitq.h"
 #include "lib/ring_buffer.h"
+#include "lib/text/key_codes.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,6 +28,8 @@ static struct spinlock reader_lock = SPINLOCK_INIT("keyboard: reader lock taken 
 static volatile uint64_t event_count = 0;
 static volatile bool interrupt_requested;
 static volatile bool catching; /* Ctrl+C is an interrupt, not a key */
+static volatile enum keyboard_interrupt interrupt_means;
+static volatile bool interrupt_unread; /* one is in the queue */
 
 static void take_scancode(struct scancode_decoder *from, uint8_t byte)
 {
@@ -35,9 +38,12 @@ static void take_scancode(struct scancode_decoder *from, uint8_t byte)
     if (scancode_decode(from, byte, &event)) {
         event_count = event_count + 1;
         const uint8_t typed_byte = scancode_typed_byte(&event);
-        if (typed_byte == KEYBOARD_CTRL_C && catching) {
+        const bool ends = interrupt_means == KEYBOARD_INTERRUPT_ENDS ||
+                          (interrupt_means == KEYBOARD_INTERRUPT_IS_KEY && interrupt_unread);
+        if (typed_byte == KEYBOARD_CTRL_C && catching && ends) {
             interrupt_requested = true; /* for the shell, not the queue */
         } else if (typed_byte != 0) {
+            interrupt_unread = interrupt_unread || typed_byte == KEYBOARD_CTRL_C;
             (void)ring_buffer_put(&typed, typed_byte);
         }
     }
@@ -74,7 +80,7 @@ enum i8042_result keyboard_init(void)
     return result;
 }
 
-bool keyboard_read_char(char *c)
+bool keyboard_read_key(char *c)
 {
     uint8_t byte;
     const bool enabled = spin_lock_irqsave(&reader_lock);
@@ -82,8 +88,32 @@ bool keyboard_read_char(char *c)
     spin_unlock_irqrestore(&reader_lock, enabled);
     if (got) {
         *c = (char)byte;
+        if (byte == KEYBOARD_CTRL_C) {
+            interrupt_unread = false;
+        }
     }
     return got;
+}
+
+bool keyboard_read_char(char *c)
+{
+    const bool got = keyboard_read_key(c);
+    const uint8_t byte = got ? (uint8_t)*c : 0;
+    if (byte >= KEY_CODE_SHIFT && byte <= KEY_CODE_SHIFT_LAST) {
+        *c = (char)(byte - KEY_CODE_SHIFT + KEY_CODE_UP);
+    }
+    return got;
+}
+
+void keyboard_set_interrupt(enum keyboard_interrupt means)
+{
+    interrupt_means = means;
+    interrupt_unread = false;
+}
+
+bool keyboard_interrupt_locked(void)
+{
+    return interrupt_means == KEYBOARD_INTERRUPT_NEVER;
 }
 
 void keyboard_catch_interrupt(bool catch)

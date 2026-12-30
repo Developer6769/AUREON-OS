@@ -29,8 +29,11 @@ void keyboard_feed(uint8_t scancode);
 
 /* Take the oldest queued byte into `*c`: a character, or a KEY_CODE_* (0x80
  * and up, so negative where char is signed). Returns false if none is
- * queued. Never blocks. */
+ * queued. Never blocks. An editing key with Shift is the key alone. */
 bool keyboard_read_char(char *c);
+
+/* The same, but with KEY_CODE_SHIFT and on for those. */
+bool keyboard_read_key(char *c);
 
 #define KEYBOARD_CTRL_C 0x03
 
@@ -38,6 +41,16 @@ bool keyboard_read_char(char *c);
  * not queued for keyboard_read_char() but noted for
  * keyboard_take_interrupt(); otherwise it is an ordinary key. */
 void keyboard_catch_interrupt(bool catch);
+
+/* What Ctrl+C is, while catching, for the program that has the screen. */
+enum keyboard_interrupt {
+    KEYBOARD_INTERRUPT_ENDS,   /* as above */
+    KEYBOARD_INTERRUPT_IS_KEY, /* a key; but as above if the last one was not read yet, for a
+                                * program that hangs */
+    KEYBOARD_INTERRUPT_NEVER,  /* a key whatever happens: the screen is locked */
+};
+void keyboard_set_interrupt(enum keyboard_interrupt means);
+bool keyboard_interrupt_locked(void);
 
 /* Whether Ctrl+C was caught since the last call. */
 bool keyboard_take_interrupt(void);

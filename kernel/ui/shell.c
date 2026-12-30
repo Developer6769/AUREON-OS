@@ -2210,7 +2210,7 @@ static bool interrupted(void)
     bool interrupt = keyboard_take_interrupt();
     char byte;
     while (uart16550_read(&byte)) {
-        interrupt |= byte == KEYBOARD_CTRL_C;
+        interrupt |= byte == KEYBOARD_CTRL_C && !keyboard_interrupt_locked();
     }
     return interrupt;
 }
