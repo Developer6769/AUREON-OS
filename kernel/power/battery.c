@@ -5,6 +5,7 @@
 
 #include "drivers/timer/pit.h"
 #include "kernel/power/acpi.h"
+#include "kernel/sched/sched.h"
 #include "kernel/ui/console.h"
 #include "lib/acpi/aml.h"
 
@@ -16,6 +17,7 @@
 #define REREAD_NS      (5ull * 1000 * 1000 * 1000)
 
 static struct aml_node *battery, *adapter;
+static struct mutex reading = MUTEX_INIT("battery"); /* the interpreter runs once at a time */
 static struct battery_state cached;
 static uint64_t cached_at; /* in PIT ticks; 0: never read */
 
@@ -113,7 +115,7 @@ static void read_battery(struct battery_state *out)
     }
 }
 
-void battery_refresh(struct battery_state *out)
+static void refresh(struct battery_state *out)
 {
     read_battery(&cached);
     aml_release();
@@ -121,12 +123,21 @@ void battery_refresh(struct battery_state *out)
     *out = cached;
 }
 
+void battery_refresh(struct battery_state *out)
+{
+    mutex_lock(&reading);
+    refresh(out);
+    mutex_unlock(&reading);
+}
+
 void battery_read(struct battery_state *out)
 {
     const uint64_t tick = pit_tick_length_ns();
+    mutex_lock(&reading);
     if (cached_at == 0 || (pit_ticks() - cached_at) * tick >= REREAD_NS) {
-        battery_refresh(out);
-        return;
+        refresh(out);
+    } else {
+        *out = cached;
     }
-    *out = cached;
+    mutex_unlock(&reading);
 }

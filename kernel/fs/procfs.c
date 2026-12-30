@@ -9,6 +9,7 @@
 #include "drivers/timer/pit.h"
 #include "kernel/net/net.h"
 #include "kernel/net/tcp.h"
+#include "kernel/power/battery.h"
 #include "kernel/sched/sched.h"
 #include "kernel/ui/shell.h"
 #include "kernel/version.h"
@@ -266,7 +267,24 @@ static void net(struct text *t)
         add(t, fields[i].name);
         add(t, text);
     }
+    struct net_stats stats;
+    net_get_stats(&stats);
+    add(t, "\nframes   ");
+    add_number(t, stats.frames_in + stats.frames_out);
     add(t, "\n");
+}
+
+/* "none", or the charge in percent and "charging", "plugged-in" or "in-use". */
+static void battery(struct text *t)
+{
+    struct battery_state b;
+    battery_read(&b);
+    if (!b.present) {
+        add(t, "none\n");
+        return;
+    }
+    add_number(t, b.percent);
+    add(t, b.charging ? " charging\n" : b.on_ac ? " plugged-in\n" : " in-use\n");
 }
 
 /* The ARP cache: address and MAC, one a line. */
@@ -321,7 +339,7 @@ static const struct {
 } files[] = {
     {"version", version}, {"uptime", uptime}, {"meminfo", meminfo}, {"cpuinfo", cpuinfo},
     {"threads", threads}, {"net", net},       {"arp", arp},         {"tcp", tcp},
-    {"sched", sched},     {"date", date},
+    {"sched", sched},     {"date", date},     {"battery", battery},
 };
 
 #define FILE_COUNT (sizeof files / sizeof files[0])
