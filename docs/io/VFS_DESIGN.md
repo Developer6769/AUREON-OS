@@ -1,28 +1,38 @@
 # VFS design: from paths to inodes
 
-Written from the code at `ba9943c`. It describes the VFS as it is, then
+First written from the code at `ba9943c`, kept up to date since. It describes the VFS as it is, then
 the steps towards inodes, open-file descriptions, mounts and permissions.
 Each step is a commit of its own, keeps every filesystem and program
 working, and comes with tests.
 
 ## 1. The VFS today
 
-`kernel/fs/vfs.c` (about 800 lines) dispatches **by path prefix**:
+`kernel/fs/vfs.c` finds the file system a path is on in the **mount table**
+(`kernel/fs/mount.c`: the innermost mount wins), checks the permissions, and
+calls that file system's **operation table** (`struct vfs_ops`,
+`kernel/fs/mount.h`):
 
-| Prefix | Filesystem | Code | Writes |
-|---|---|---|---|
-| `/` | RAM filesystem | `lib/fs/ramfs.c` | yes |
-| `/disk` | FAT12/16/32, or ext2 | `lib/fs/fat.c`, `lib/fs/ext2.c` | yes |
-| `/proc` | generated text files | `kernel/fs/procfs.c` | no |
-| `/dev` | `null`, `zero`, `random`, `console` | `kernel/fs/devfs.c` | some |
+| Mounted at | Filesystem | Operations | Code | Writes |
+|---|---|---|---|---|
+| `/` | RAM filesystem | `kernel/fs/vfs_ram.c` | `lib/fs/ramfs.c` | yes |
+| `/disk` | FAT12/16/32, or ext2 | `kernel/fs/vfs_disk.c` | `lib/fs/fat.c`, `lib/fs/ext2.c` | yes |
+| `/proc` | generated text files | `kernel/fs/vfs_made.c` | `kernel/fs/procfs.c` | no |
+| `/dev` | `null`, `zero`, `random`, `console` | `kernel/fs/vfs_made.c` | `kernel/fs/devfs.c` | some |
 
+To add a file system: fill in a `struct vfs_ops` (an operation that is NULL is
+refused as read-only) and `mount_add()` it. What a user may take up is the file
+system's to check; the permissions are not.
+
+- The table has room for 8 mounts, and only the kernel fills it: `/`, `/proc`
+  and `/dev` at boot, `/disk` by `mount`, `umount` and `format`. One disk, the
+  first, can be mounted.
 - Every operation is done whole under one mutex, `tree_mutex`, on a path
   (`vfs_stat`, `vfs_list`, `vfs_read`, `vfs_write`, `vfs_mkdir`,
   `vfs_remove`) or on an open file (`vfs_open`, `vfs_file_read`,
   `vfs_file_append`, `vfs_file_write_at`, `vfs_file_list`, `vfs_close`).
-- There are no inodes shared by all filesystems, no mount table (the four
-  prefixes are fixed in code) and no operation tables (an `if` per prefix
-  in every function).
+  Only the contents of `/proc` and `/dev` files are made and written with it
+  free, since they may use the VFS or wait.
+- There are no inodes shared by all filesystems: operations take a path.
 - An open file (`struct vfs_file`, `kernel/fs/vfs.h`) stays the file that was
   opened. In memory it holds the RAMFS node, which outlives its name until
   the last close. On the disk it holds the path, and every open file on it
@@ -73,10 +83,10 @@ mount table: "/" ramfs, "/disk" fat|ext2, "/proc" procfs, "/dev" devfs
    change except the shared offset. Tests: offset shared by `dup` and by a
    child; closing one descriptor leaves the other working; a child
    writing to an inherited file appends after the parent's writes.
-2. **Operation tables, behind the same `vfs_*` calls.** Each filesystem
+2. **Operation tables, behind the same `vfs_*` calls. Done.** Each filesystem
    gets an ops table; `vfs.c`'s per-prefix `if`s become one dispatch. No
    change seen from outside; all filesystem tests stay as they are.
-3. **Mount table.** The four prefixes become entries; `mount`/`umount`
+3. **Mount table. Done** (`test_mount`). The four prefixes become entries; `mount`/`umount`
    of `/disk` go through it.
 4. **Inodes.** Lookups return referenced inodes; descriptions hold an
    inode instead of a path. Rename and remove of an open file keep it

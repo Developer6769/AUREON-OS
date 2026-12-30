@@ -17,7 +17,7 @@ small and change no driver's behaviour; the rest builds on them.
 ## 2. Target
 
 ```
- VFS (FAT, ext2)                      kernel/fs/vfs.c
+ VFS (FAT, ext2)                      kernel/fs/vfs_disk.c
    │ block_read / block_write          range checks, one place
  block devices                         kernel/fs/block.c: "ahci0", "nvme0", later "vblk0"
    │ read / write (context)
@@ -35,8 +35,9 @@ small and change no driver's behaviour; the rest builds on them.
   `block_read()`/`block_write()` refuse empty requests, requests over 65535
   sectors and ranges past the end (with overflow) before the driver sees
   them.
-- The VFS mounts the first registered device at `/disk`. Several disks and
-  a mount table come with VFS step 3 (docs/io/VFS_DESIGN.md).
+- The VFS mounts the first registered device at `/disk`. Several disks need
+  a volume allocated for each and paths to mount them at; the mount table is
+  there (docs/io/VFS_DESIGN.md).
 - `struct pci_driver`: a name, what it matches (class/subclass/interface,
   or vendor and device ids), and `attach(function)`. The registry offers
   each driver the functions it matches and records the owner; the `pci`

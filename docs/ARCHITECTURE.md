@@ -16,7 +16,7 @@ see [ROADMAP.md](ROADMAP.md).
  │  In-kernel applications   kernel/ui/shell.c (shell, ~80 commands, pipes, scripts)      │
  │                           kernel/ui/desktop.c (framebuffer desktop)  kernel/ui/edit.c     │
  │                                                                                     │
- │  Services   kernel/fs/vfs.c ── lib/fs/ramfs.c, procfs.c, devfs.c, lib/fs/fat.c, lib/fs/ext2.c    │
+ │  Services   kernel/fs/vfs.c, mount.c ── ramfs.c, procfs.c, devfs.c, lib/fs/fat.c, ext2.c              │
  │             kernel/net/net.c, kernel/net/tcp.c ── lib/net/net.c, dhcp.c, dns.c, http.c         │
  │             kernel/power/acpi.c ── lib/acpi/aml.c (battery, embedded controller)               │
  │             kernel/process/process.c, syscall.c, usercopy.c   kernel/random.c   console.c   │
@@ -67,7 +67,7 @@ tested in QEMU only, never on real hardware.
 | Processes | `kernel/process/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each |
 | System calls | `kernel/process/syscall.c`, `kernel/process/usercopy.c` | Partial: 55 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP and UDP sockets; no `fork` or signals |
 | ELF loading | `lib/elf.c`, `kernel/process/process.c` | Implemented: static ELF64, W^X segments, checked bounds |
-| VFS | `kernel/fs/vfs.c` | Partial: one tree under one mutex: RAM, `/proc`, `/dev` and FAT or ext2 at `/disk`; an open file stays the one that was opened ([VFS_DESIGN.md](io/VFS_DESIGN.md)); no common inodes, mount table or operation tables |
+| VFS | `kernel/fs/vfs.c` | Partial: one tree under one mutex: RAM, `/proc`, `/dev` and FAT or ext2 at `/disk`; an open file stays the one that was opened ([VFS_DESIGN.md](io/VFS_DESIGN.md)); mounts in a table (`kernel/fs/mount.c`), one operation table per file system (`vfs_ram.c`, `vfs_disk.c`, `vfs_made.c`); no common inodes, one disk |
 | FAT | `lib/fs/fat.c` | Implemented: FAT12/16/32, long names, checker, crash-ordered writes; owners follow from the path (FAT keeps none) |
 | Users | `kernel/process/users.c`, `lib/crypto/accounts.c`, checks in `kernel/fs/vfs.c` | Implemented: accounts, login, owners and permission bits; no groups (see SECURITY.md) |
 | ext2 | `lib/fs/ext2.c` | Reading and writing (files, directories, holes, indirect blocks, owners and bits); mounted at `/disk` when the disk holds no FAT; links are not followed or made; no ext3/4 features |

@@ -440,3 +440,10 @@ the PS/2 drivers, the kernel shell and both desktops.
 5. What the kernel desktop has beyond `desk` as programs, then the kernel
    desktop out of ring 0 (1). Page-table isolation and a random load address
    (3, 4) can be done at any point.
+
+### Fixed afterwards
+
+- Weakness 2, in part (step 1 of the plan): the VFS has a mount table and one
+  operation table per file system, so each function checks permissions in one
+  place and has no `if` per file system. Left: common inodes, and reading on in
+  a file removed from the disk.
