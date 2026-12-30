@@ -192,6 +192,19 @@ static void page(struct app *a)
     } else if (key == KEY_CODE_DELETE) {
         press('e');
     }
+    if (key == APP_KEY_PASTE) {
+        const char *copied;
+        const size_t size = app_copied(a, &copied);
+        press('e'); /* a number takes the place of the one seen */
+        for (size_t i = 0; i < size && i < 24; i++) {
+            if ((copied[i] >= '0' && copied[i] <= '9') || copied[i] == '.') {
+                press(copied[i]);
+            }
+        }
+        if (size > 0 && copied[0] == '-') {
+            press('n');
+        }
+    }
     const int top = 116, gap = 4;
     const int w = (a->width - 16 - gap * (COLUMNS - 1)) / COLUMNS;
     const int h = (a->height - top - 8 - gap * (ROWS - 1)) / ROWS;
@@ -205,6 +218,9 @@ static void page(struct app *a)
     char text[DECIMAL_TEXT_SIZE];
     decimal_format(shown, text);
     const char *seen = typed[0] != '\0' ? typed : text;
+    if (key == APP_KEY_COPY) {
+        (void)app_copy(a, seen, strlen(seen));
+    }
     static const struct text_style huge = {&font_ui, 40 * 64};
     const struct text_style style =
         canvas_text_width(huge, seen) > a->width - 40 ? app_large : huge;

@@ -1,6 +1,6 @@
 /*
  * user/apps/files.c - The files: folders to go through, and what is in them to
- * open, make and delete.
+ * open, copy, make and delete. What is copied is a path, as text.
  *
  *   files [folder]
  */
@@ -24,7 +24,8 @@ static char back[BACK_MAX][PATH_MAX_LENGTH + 1];
 static int back_count;
 static struct app_scroll scroll;
 static struct app_field address;
-static int typing; /* in the address */
+static int typing;      /* in the address */
+static int menu_wanted; /* when all is drawn: 1, or 2 on an entry */
 static char message[80];
 static char title[96] = "Files - ";
 
@@ -196,6 +197,118 @@ static void make_new(struct app *a, int is_folder)
     copy_string(message, error >= 0 ? "" : error_name(error), sizeof message);
 }
 
+static void copy_chosen_path(struct app *a)
+{
+    char path[PATH_MAX_LENGTH + 1];
+    if (path_of(chosen, path) && app_copy(a, path, strlen(path))) {
+        copy_string(message, "Copied: paste it in another folder.", sizeof message);
+    }
+}
+
+/* The file at `from` whole to `to`, or nothing there; 0 or an error. */
+static long copy_file(const char *from, const char *to)
+{
+    static char block[16384];
+    const long in = open(from, OPEN_READ);
+    if (in < 0) {
+        return in;
+    }
+    const long out = open(to, OPEN_WRITE);
+    if (out < 0) {
+        close(in);
+        return out;
+    }
+    long got, error = 0;
+    while (error == 0 && (got = read(in, block, sizeof block)) != 0) {
+        const long put = got < 0 ? got : write_fd(out, block, (size_t)got);
+        error = put < 0 ? put : put != got ? ERR_NO_MEMORY : 0;
+    }
+    close(in);
+    close(out);
+    if (error != 0) {
+        remove(to);
+    }
+    return error;
+}
+
+/* A copy of the file whose path was copied, never over another. */
+static void paste_file(struct app *a)
+{
+    const char *copied;
+    const size_t size = app_copied(a, &copied);
+    char from[PATH_MAX_LENGTH + 1], to[PATH_MAX_LENGTH + 1], name[NAME_SIZE + 16];
+    struct file_stat info;
+    if (size == 0 || size > PATH_MAX_LENGTH || copied[0] != '/') {
+        copy_string(message, "Copy a file first.", sizeof message);
+        return;
+    }
+    for (size_t i = 0; i < size; i++) {
+        from[i] = copied[i];
+    }
+    from[size] = '\0';
+    const long found = stat(from, &info);
+    if (found != 0 || info.directory) {
+        copy_string(message, found != 0 ? "What was copied is no file." : "Not a whole folder yet.",
+                    sizeof message);
+        return;
+    }
+    const char *last = from;
+    for (const char *c = from; *c != '\0'; c++) {
+        last = *c == '/' ? c + 1 : last;
+    }
+    copy_string(name, last, sizeof name);
+    int free_name = 0;
+    for (int i = 0; i < 2 && !free_name; i++) {
+        if (!path_resolve(folder, name, to, sizeof to)) {
+            break;
+        }
+        free_name = stat(to, &info) == ERR_NOT_FOUND;
+        if (!free_name) {
+            app_add(app_add(name, name + sizeof name, "copy of "), name + sizeof name, last);
+        }
+    }
+    if (!free_name) {
+        copy_string(message, "There is a copy of that name already.", sizeof message);
+        return;
+    }
+    const long error = copy_file(from, to);
+    last = to;
+    for (const char *c = to; *c != '\0'; c++) {
+        last = *c == '/' ? c + 1 : last;
+    }
+    read_folder(last);
+    copy_string(message, error == 0 ? "Copied here." : error_name(error), sizeof message);
+}
+
+/* On an entry, which is chosen then, or beside them. */
+static void show_menu(struct app *a, int on_entry)
+{
+    static const char *const items[] = {"Open",  "Copy",       "Delete",
+                                        "Paste", "New folder", "New file"};
+    const int first = on_entry ? 0 : 3;
+    const int item = app_menu(a, items + first, 6 - first);
+    switch (item < 0 ? -1 : item + first) {
+    case 0:
+        open_chosen(a);
+        break;
+    case 1:
+        copy_chosen_path(a);
+        break;
+    case 2:
+        delete_chosen(a);
+        break;
+    case 3:
+        paste_file(a);
+        break;
+    case 4:
+    case 5:
+        make_new(a, item + first == 4);
+        break;
+    default:
+        break;
+    }
+}
+
 static void size_text(unsigned long size, char out[32])
 {
     static const char *const units[] = {" B", " KB", " MB"};
@@ -255,6 +368,10 @@ static void list_keys(struct app *a, int rows)
         go_up(a);
     } else if (a->key == KEY_CODE_DELETE) {
         delete_chosen(a);
+    } else if (a->key == APP_KEY_COPY) {
+        copy_chosen_path(a);
+    } else if (a->key == APP_KEY_PASTE) {
+        paste_file(a);
     } else if (a->key > ' ' && a->key < 127) { /* the next one with that letter */
         for (int i = 1; i <= entry_count; i++) {
             const int at = (chosen + i) % entry_count;
@@ -279,7 +396,7 @@ static void show_list(struct app *a)
         list_keys(a, rows);
     }
     app_scroll(a, &scroll, list, entry_count, rows);
-    int open_it = 0;
+    int open_it = 0, on_entry = 0;
     for (int i = scroll.first; i < entry_count && i < scroll.first + rows; i++) {
         const struct entry *e = &entries[order[i]];
         const struct rectangle r = {SIDE_W + 8, list.y + (i - scroll.first) * row, list.w - 28,
@@ -289,6 +406,9 @@ static void show_list(struct app *a)
             open_it = a->twice && i == chosen;
             chosen = i;
             message[0] = '\0';
+        } else if (over && a->right) {
+            chosen = i;
+            on_entry = 1;
         }
         if (i == chosen || over) {
             canvas_round(&a->canvas, r, 4, i == chosen ? a->colors->chosen : a->colors->hover, 255);
@@ -316,6 +436,8 @@ static void show_list(struct app *a)
     }
     if (open_it) {
         open_chosen(a);
+    } else if (a->right && a->x >= list.x && a->y >= list.y && a->y < list.y + list.h) {
+        menu_wanted = 1 + on_entry;
     }
 }
 
@@ -368,6 +490,11 @@ static void page(struct app *a)
             entry_count == 1 ? " item" : " items");
     app_text(a, app_small, SIDE_W + 16, a->height - 22, a->width - SIDE_W - 30,
              message[0] != '\0' ? message : count, a->colors->dim);
+    if (menu_wanted != 0) {
+        const int on_entry = menu_wanted == 2;
+        menu_wanted = 0; /* the menu draws this page too */
+        show_menu(a, on_entry);
+    }
 }
 
 int main(int argc, char **argv)

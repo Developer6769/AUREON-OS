@@ -3,8 +3,9 @@
  *
  *   notepad [file]
  *
- * Ctrl+N a new text, Ctrl+O open, Ctrl+S save. The text and its cursor are
- * lib/text/text_editor.c's.
+ * Ctrl+N a new text, Ctrl+O open, Ctrl+S save. The mouse, or Shift and the
+ * arrows, choose text for Ctrl+C, Ctrl+X and Ctrl+V; Ctrl+A chooses all of it. The
+ * text and its cursor are lib/text/text_editor.c's.
  */
 #include "app.h"
 #include "lib/fs/path.h"
@@ -19,6 +20,8 @@
 static struct text_editor editor;
 static char path[PATH_MAX_LENGTH + 1]; /* empty: it has no file yet */
 static struct app_scroll scroll;
+static long anchor = -1; /* the chosen text is from here to the cursor; -1: none */
+static int pointing;     /* the mouse is choosing */
 static int first_column;
 static char message[96];
 static char shown_title[128];
@@ -95,6 +98,7 @@ static int load(const char *from)
     }
     give(data);
     copy_string(path, from, sizeof path);
+    anchor = -1;
     message[0] = '\0';
     scroll.first = first_column = 0;
     return 1;
@@ -155,6 +159,7 @@ static void start_new(struct app *a)
 {
     if (may_go(a)) {
         (void)text_editor_load(&editor, "", 0);
+        anchor = -1;
         path[0] = message[0] = '\0';
         scroll.first = first_column = 0;
     }
@@ -165,6 +170,95 @@ static void open_other(struct app *a)
     char from[PATH_MAX_LENGTH + 1];
     if (may_go(a) && ask_path(a, "Open", "Open", from)) {
         (void)load(from);
+    }
+}
+
+/* Whether text is chosen: [*from, *to). */
+static int selection(size_t *from, size_t *to)
+{
+    const size_t other = anchor < 0 ? editor.cursor : (size_t)anchor;
+    *from = other < editor.cursor ? other : editor.cursor;
+    *to = other < editor.cursor ? editor.cursor : other;
+    return *from != *to;
+}
+
+/* Put `size` bytes in place of what is chosen, or at the cursor. */
+static void put_in(const char *bytes, size_t size)
+{
+    size_t from, to;
+    (void)selection(&from, &to);
+    if (text_editor_replace(&editor, from, to, bytes, size) == TEXT_EDITOR_NO_MEMORY) {
+        copy_string(message, "There is no memory for more.", sizeof message);
+        return;
+    }
+    anchor = -1;
+    message[0] = '\0';
+}
+
+static void copy_chosen(struct app *a, int cut)
+{
+    size_t from, to;
+    if (!selection(&from, &to)) {
+        return;
+    }
+    if (!app_copy(a, editor.text + from, to - from)) {
+        copy_string(message, "Too much to copy: 64 KB at most.", sizeof message);
+    } else if (cut) {
+        put_in("", 0);
+    }
+}
+
+static void type_key(struct app *a, int rows)
+{
+    const int key = a->key == '\r' ? '\n' : a->key;
+    const char *copied;
+    size_t from, to;
+    const int chosen = selection(&from, &to);
+    switch (key) {
+    case APP_KEY_ALL:
+        anchor = 0;
+        editor.cursor = editor.length;
+        return;
+    case APP_KEY_COPY:
+    case APP_KEY_CUT:
+        copy_chosen(a, key == APP_KEY_CUT);
+        return;
+    case APP_KEY_PASTE:
+        to = app_copied(a, &copied);
+        put_in(copied, to);
+        return;
+    default:
+        break;
+    }
+    const int moves = key >= KEY_CODE_UP && key <= KEY_CODE_PAGE_DOWN && key != KEY_CODE_DELETE;
+    if (moves) {
+        anchor = !a->shift ? -1 : anchor < 0 ? (long)editor.cursor : anchor;
+    } else if (chosen && (key == '\b' || key == KEY_CODE_DELETE)) {
+        put_in("", 0);
+        return;
+    } else if (chosen && (key == '\n' || key == '\t' || (key >= ' ' && key < 127))) {
+        put_in("", 0); /* and the key in its place */
+    }
+    const enum text_editor_result result = text_editor_key(&editor, (uint8_t)key, (size_t)rows);
+    if (result == TEXT_EDITOR_NO_MEMORY) {
+        copy_string(message, "There is no memory for more.", sizeof message);
+    } else if (result != TEXT_EDITOR_IGNORED) {
+        message[0] = '\0';
+    }
+    if (!moves) {
+        anchor = -1;
+    }
+}
+
+static void show_menu(struct app *a)
+{
+    static const char *const items[] = {"Cut", "Copy", "Paste", "Choose all"};
+    static const int keys[] = {APP_KEY_CUT, APP_KEY_COPY, APP_KEY_PASTE, APP_KEY_ALL};
+    const int item = app_menu(a, items, 4);
+    if (item >= 0) {
+        a->key = keys[item];
+        type_key(a, 1);
+        a->key = 0;
     }
 }
 
@@ -193,6 +287,19 @@ static void show_text(struct app *a, int rows, int columns)
         size_t length;
         if (!text_editor_line(&editor, (size_t)(scroll.first + row), &text, &length)) {
             break;
+        }
+        size_t from, to;
+        const size_t start = (size_t)(text - editor.text);
+        if (selection(&from, &to) && from <= start + length && to > start) {
+            /* The end of a line that is chosen is seen as half a character. */
+            const long left = (from > start ? (long)(from - start) : 0) - first_column;
+            const long right =
+                (to > start + length ? (long)length : (long)(to - start)) - first_column;
+            const int x = LEFT + (int)(left < 0 ? 0 : left) * CELL_W;
+            const int end = LEFT + (int)(right > columns ? columns : right) * CELL_W +
+                            (to > start + length ? CELL_W / 2 : 0);
+            canvas_fill(&a->canvas, x, TOP + row * CELL_H, end > x ? end - x : 0, CELL_H,
+                        a->colors->chosen);
         }
         for (int i = 0; i < columns && (size_t)(first_column + i) < length; i++) {
             const char c = text[first_column + i];
@@ -233,15 +340,16 @@ static void page(struct app *a)
         }
     }
     if (command < 0 && a->key != 0) {
-        const enum text_editor_result result =
-            text_editor_key(&editor, (uint8_t)(a->key == '\r' ? '\n' : a->key), (size_t)rows);
-        if (result == TEXT_EDITOR_NO_MEMORY) {
-            copy_string(message, "There is no memory for more.", sizeof message);
-        } else if (result != TEXT_EDITOR_IGNORED) {
-            message[0] = '\0';
-        }
-    } else if (scroll.grabbed == 0 && a->held && a->x >= 0 && a->x < a->width - 12 && a->y >= TOP &&
-               a->y < area.y + area.h) {
+        type_key(a, rows);
+    }
+    const int inside = a->x >= 0 && a->x < a->width - 12 && a->y >= TOP && a->y < area.y + area.h;
+    if (a->pressed && inside) {
+        point(a);
+        anchor = (long)editor.cursor;
+        pointing = 1;
+    } else if (!a->held) {
+        pointing = 0;
+    } else if (pointing && inside) {
         point(a);
     }
     text_editor_cursor(&editor, &line, &column);
@@ -265,7 +373,9 @@ static void page(struct app *a)
     app_add(at, where + sizeof where, " characters");
     app_text(a, app_small, LEFT, a->height - 20, 330, where, a->colors->dim);
     app_text(a, app_small, 360, a->height - 20, a->width - 370, message, a->colors->text);
-    if (command == 0) {
+    if (a->right && inside) {
+        show_menu(a);
+    } else if (command == 0) {
         start_new(a);
     } else if (command == 1) {
         open_other(a);

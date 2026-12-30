@@ -48,7 +48,7 @@ static void take_size(struct app *a)
 
 static void no_input(struct app *a)
 {
-    a->pressed = a->twice = a->right = a->wheel = a->key = a->tick = a->closing = 0;
+    a->pressed = a->twice = a->right = a->wheel = a->key = a->shift = a->tick = a->closing = 0;
 }
 
 /* The next input that means something; 0 when the window is gone. */
@@ -76,7 +76,8 @@ static int next_input(struct app *a)
         case WINDOW_MOUSE:
             break;
         default:
-            a->key = input.key;
+            a->shift = input.key >= KEY_CODE_SHIFT && input.key <= KEY_CODE_SHIFT_LAST;
+            a->key = a->shift ? input.key - KEY_CODE_SHIFT + KEY_CODE_UP : input.key;
             return 1;
         }
         a->x = input.x;
@@ -259,6 +260,43 @@ static int width_between(const struct app_field *f, int from, int to)
     return canvas_text_width(app_plain, part);
 }
 
+int app_copy(struct app *a, const char *text, size_t length)
+{
+    if (length > WINDOW_CLIP_MAX) {
+        return 0;
+    }
+    for (size_t i = 0; i < length; i++) {
+        a->window->clip[i] = text[i];
+    }
+    a->window->clip_length = (unsigned int)length;
+    window_ask(a->window, "copy", "");
+    return 1;
+}
+
+size_t app_copied(struct app *a, const char **text)
+{
+    const size_t length = a->window->clip_length;
+    *text = a->window->clip;
+    return length < WINDOW_CLIP_MAX ? length : WINDOW_CLIP_MAX;
+}
+
+/* One line of what was copied, at the cursor. */
+static void paste_into(struct app *a, struct app_field *f)
+{
+    const char *from;
+    const size_t size = app_copied(a, &from);
+    int length = (int)strlen(f->text);
+    for (size_t k = 0; k < size && from[k] != '\n' && length + 1 < (int)sizeof f->text; k++) {
+        if (from[k] < ' ' || from[k] == 127) {
+            continue;
+        }
+        for (int i = ++length; i > f->cursor; i--) {
+            f->text[i] = f->text[i - 1];
+        }
+        f->text[f->cursor++] = from[k];
+    }
+}
+
 int app_field(struct app *a, struct rectangle r, struct app_field *f, int focused)
 {
     const struct app_colors *c = a->colors;
@@ -266,6 +304,15 @@ int app_field(struct app *a, struct rectangle r, struct app_field *f, int focuse
     const int over = app_over(a, r), room = r.w - 20, key = focused ? a->key : 0;
     if (key == '\n' || key == '\r') {
         entered = 1;
+    } else if (key == APP_KEY_COPY || key == APP_KEY_CUT) {
+        (void)app_copy(a, f->text, (size_t)length);
+        if (key == APP_KEY_CUT) {
+            app_field_set(f, "");
+            length = 0;
+        }
+    } else if (key == APP_KEY_PASTE) {
+        paste_into(a, f);
+        length = (int)strlen(f->text);
     } else if (key == KEY_CODE_LEFT) {
         f->cursor -= f->cursor > 0;
     } else if (key == KEY_CODE_RIGHT) {
@@ -362,6 +409,73 @@ int app_question(struct app *a, const char *title, const char *text, struct app_
     }
     no_input(a);
     return answer;
+}
+
+int app_menu(struct app *a, const char *const items[], int count)
+{
+    const int row = 30, h = count * row + 10;
+    int w = 120, chosen = -1;
+    for (int i = 0; i < count; i++) {
+        const int wide = canvas_text_width(app_plain, items[i]) + 50;
+        w = wide > w ? wide : w;
+    }
+    struct rectangle r = {a->x, a->y, w, h};
+    r.x = r.x + w > a->width ? a->width - w : r.x;
+    r.y = r.y + h > a->height ? a->height - h : r.y;
+    r.x = r.x < 0 ? 0 : r.x;
+    r.y = r.y < 0 ? 0 : r.y;
+    a->held = 0;
+    no_input(a);
+    for (;;) {
+        const struct app input = *a;
+        no_input(a);
+        a->x = a->y = -1;
+        draw_page(a);
+        a->x = input.x;
+        a->y = input.y;
+        a->pressed = input.pressed;
+        a->right = input.right;
+        a->key = input.key;
+        a->canvas.clip = (struct rectangle){0, 0, a->width, a->height};
+        place_count = 0;
+        canvas_shadow(&a->canvas, (struct rectangle){r.x, r.y + 4, r.w, r.h}, 16, 110);
+        canvas_round(&a->canvas, r, 6, a->colors->border, 255);
+        canvas_round(&a->canvas, (struct rectangle){r.x + 1, r.y + 1, r.w - 2, r.h - 2}, 5,
+                     a->colors->panel, 255);
+        if (a->key == KEY_CODE_DOWN || a->key == KEY_CODE_UP) {
+            chosen =
+                a->key == KEY_CODE_DOWN ? (chosen + 1) % count : (chosen <= 0 ? count : chosen) - 1;
+        }
+        int answer = -2;
+        for (int i = 0; i < count; i++) {
+            const struct rectangle item = {r.x + 5, r.y + 5 + i * row, r.w - 10, row};
+            const int over = app_over(a, item);
+            if (over || i == chosen) {
+                canvas_round(&a->canvas, item, 4, a->colors->hover, 255);
+            }
+            app_text(a, app_plain, item.x + 14, item.y + 6, item.w - 20, items[i], a->colors->text);
+            answer = over && a->pressed ? i : answer;
+        }
+        if (a->key == '\n' || a->key == '\r') {
+            answer = chosen;
+        } else if (answer == -2 && (a->pressed || a->right || a->key == 27)) {
+            answer = -1;
+        }
+        place_was = place_at(a->x, a->y);
+        window_show();
+        if (answer == -2 && !next_input(a)) {
+            exit(0); /* the window is gone */
+        }
+        if (answer != -2 || a->closing) {
+            const int closing = a->closing;
+            a->held = 0;
+            no_input(a);
+            if (closing) { /* desk waits for an answer */
+                app_stay(a);
+            }
+            return answer == -2 ? -1 : answer;
+        }
+    }
 }
 
 char *app_number(char *out, unsigned long number)

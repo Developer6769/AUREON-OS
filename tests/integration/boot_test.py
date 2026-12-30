@@ -1917,6 +1917,21 @@ APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("desk: 5 programs were open")]),
     (keys_for("cat b.txt") + ("ret",), [lit(f"{PROMPT}cat b.txt"), lit("new old")]),
     (keys_for("cat a") + ("ret",), [lit(f"{PROMPT}cat a"), r".*(not found|no such).*"]),
+    # Copy and paste: a file in Files; its text in Notepad, doubled, and one line
+    # chosen with Shift and cut; the same text typed into a terminal. The menu of
+    # the desktop, with the right button.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((FrontCheck("sh 1"), "meta_l-e", FrontCheck("Files - /tmp/dk"), "down", "ctrl-c", "ctrl-v",
+      "ret", FrontCheck("copy of b.txt - Notepad"), "ctrl-a", "ctrl-c", "end", "ctrl-v",
+      "ctrl-v", FrontCheck("* copy of b.txt - Notepad"), "shift-up", "ctrl-x", "ctrl-s",
+      FrontCheck("copy of b.txt - Notepad"), "alt-f4", FrontCheck("Files - /tmp/dk"), "alt-f4",
+      FrontCheck("sh 1")) + keys_for("wc b.txt > /tmp/n; echo ") + ("ctrl-v",)
+     + keys_for("exit") + ("ret", FrontCheck("the desktop"))
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 6
+     + ("mouse_button 2", FrontCheck("a menu"), "mouse_button 0", "down", "ret",
+        FrontCheck("sh 4"), "ctrl-q"), [lit("desk: 4 programs were open")]),
+    (keys_for('cat "copy of b.txt"') + ("ret",), [
+        lit(f'{PROMPT}cat "copy of b.txt"'), lit("new old"), lit("new old")]),
     (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
     # Settings: light windows and the second theme with the mouse, seen at once
     # and kept for the next start. Task Manager: it ends a program of the
@@ -1958,7 +1973,7 @@ APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 
 DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # Windows in user space: shells in terminals, the system's state; the
-    # console is back when desk leaves, and when Ctrl+C ends it.
+    # console is back when desk leaves.
     (keys_for("sandbox desk") + ("ret",), [
         lit(f"{PROMPT}sandbox desk"), lit("desk: the screen: not allowed")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
@@ -1973,7 +1988,15 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("desk: 3 programs were open")]),
     (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((FrontCheck("sh 1"), "ctrl-c"), [r"\**\^C"]),
+    # Ctrl+C is a key there. With no password any key opens the locked screen.
+    ((FrontCheck("sh 1"), "ctrl-c", "meta_l-l", FrontCheck("the lock screen"), "x",
+      FrontCheck("sh 1"), "meta_l-a", FrontCheck("the quick settings"), "esc",
+      FrontCheck("sh 1"), "ctrl-q"), [lit("desk: 1 program was open")]),
+    # A program that has the screen and reads no key: the second Ctrl+C ends it.
+    (keys_for("fault hang") + ("ret",), [
+        lit(f"{PROMPT}fault hang"), lit("fault: about to break the rules (hang)"),
+        lit("fault: password: not allowed")]),
+    (("ctrl-c", "ctrl-c"), [r"\**\^C"]),
     # Two programs draw in windows of their own, in memory each shares with
     # desk: keys and the mouse go to the one in front, and closing it leaves
     # the other. The pointer goes to the corner first: where it was is unknown.
@@ -2015,8 +2038,10 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("desk &") + ("ret",), [
         lit(f"{PROMPT}desk &"), r"\[[0-9]+\] desk started in the background",
         rf"({re.escape(PROMPT)})?desk: the screen: not allowed"]),
-    (("ret",) + keys_for("sh -c desk") + ("ret",), [lit(f"{PROMPT}sh -c desk")]),
-    ((FrontCheck("sh 1"), "ctrl-c"), [r"\**\^C"]),
+    (("ret",) + keys_for('sh -c "fault hang"') + ("ret",), [
+        lit(f'{PROMPT}sh -c "fault hang"'), lit("fault: about to break the rules (hang)"),
+        lit("fault: password: not allowed")]),
+    (("ctrl-c", "ctrl-c"), [r"\**\^C"]),
     # Only what has the screen may turn the machine off.
     (keys_for("cat /proc/date") + ("ret",), [
         lit(f"{PROMPT}cat /proc/date"), r"20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9:]{8} [A-Z+0-9:-]+"]),
@@ -2290,6 +2315,13 @@ USERS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (type_line("login alice"), [lit(f"{PROMPT}login alice")]),
     (type_line("whoami"), [lit(f"{ALICE}whoami"), lit("alice")]),
     (type_line("pwd"), [lit(f"{ALICE}pwd"), lit("/disk/home/alice")]),
+    # Her locked screen: a wrong password leaves it so, and Ctrl+C does not end
+    # desk, even while the password is looked at.
+    (type_line("desk"), [lit(f"{ALICE}desk")]),
+    ((FrontCheck("sh 1"), "meta_l-l", FrontCheck("the lock screen")) + type_line("wrong")
+     + ("ctrl-c",) * 4 + ("esc",) * 25 + (FrontCheck("the lock screen"),)
+     + type_line(ALICE_PASSWORD) + (FrontCheck("sh 1"), "ctrl-q"), [
+        lit("desk: 1 program was open")]),
     # What is hers works: files at home and in /tmp, pipes, notes.
     (type_line("note remember"), [lit(f"{ALICE}note remember"), lit("remember")]),
     (type_line("write /tmp/hers a b"), [lit(f"{ALICE}write /tmp/hers a b")]),

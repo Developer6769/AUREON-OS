@@ -35,6 +35,7 @@ struct app {
     int right;   /* the right button went down */
     int wheel;   /* notches toward the user */
     int key;     /* 0: none */
+    int shift;   /* it is an arrow or the like, with Shift */
     int tick;    /* about a second went by */
     int closing; /* the window is to be closed: app_stay() if it must not */
     int ended;   /* set this to end */
@@ -74,13 +75,25 @@ struct app_field {
     int cursor, from; /* `from`: the first character seen */
 };
 void app_field_set(struct app_field *f, const char *text);
-/* Takes the keys if `focused`; 1 when Enter was pressed. */
+/* Takes the keys if `focused`, Ctrl+C and Ctrl+X for all of it; 1 when Enter was pressed. */
 int app_field(struct app *a, struct rectangle r, struct app_field *f, int focused);
 
 /* Ask over the page: which of up to 3 answers, the first with Enter, Tab goes to the next; -1 with
  * Esc. With a field, that is filled in too. */
 int app_question(struct app *a, const char *title, const char *text, struct app_field *f,
                  const char *const answers[], int count);
+
+/* A menu where the pointer is: which of `items` was chosen; -1: none. */
+int app_menu(struct app *a, const char *const items[], int count);
+
+/* What Ctrl+C and Ctrl+V are about: 0 if it is too long to copy; the length of
+ * what was copied last, anywhere. */
+int app_copy(struct app *a, const char *text, size_t length);
+size_t app_copied(struct app *a, const char **text);
+#define APP_KEY_ALL   ('A' - '@')
+#define APP_KEY_COPY  ('C' - '@')
+#define APP_KEY_PASTE ('V' - '@')
+#define APP_KEY_CUT   ('X' - '@')
 
 /* Texts: `number` in decimal at `out`, whose end is returned. */
 char *app_number(char *out, unsigned long number);

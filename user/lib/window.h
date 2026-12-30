@@ -36,6 +36,7 @@
 #define WINDOW_APP    2u /* takes the keys with Ctrl itself, and WINDOW_CLOSE */
 
 #define WINDOW_REQUEST_MAX 320
+#define WINDOW_CLIP_MAX    65536
 
 struct window_input {
     int key;     /* or WINDOW_... */
@@ -57,9 +58,13 @@ struct window_memory {
      *   theme dark       or light
      *   wallpaper N      from 0
      *   end ID           end the program, if desk started it
-     *   stay             it does not end, though it was told WINDOW_CLOSE */
+     *   stay             it does not end, though it was told WINDOW_CLOSE
+     *   copy             `clip`, which it filled, is what is copied now */
     unsigned int asked; /* set after `request`; 0 again when desk has read it */
     char request[WINDOW_REQUEST_MAX];
+    /* What was copied last, in any window; not for what a shell started. */
+    unsigned int clip_length;
+    char clip[WINDOW_CLIP_MAX];
     unsigned int pixels[WINDOW_HEIGHT_MAX][WINDOW_WIDTH_MAX]; /* 0x00RRGGBB */
 };
 

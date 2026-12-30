@@ -21,8 +21,11 @@
  * title bar moves its window, an edge resizes it; dropped at the screen's edge
  * it takes that half, that quarter, or all of it, as with Super and an arrow.
  * Alt+Tab chooses a window, Alt+F4 closes one, Super+D shows the desktop,
- * Super+E the files, Super+I the settings. Other keys go to the program in
- * front. Ctrl+C ends desk itself, whatever it is doing.
+ * Super+E the files, Super+I the settings, Super+A the quick settings with what
+ * desk had to say (also a click on the clock), Super+L locks the screen. Other
+ * keys go to the program in front. The right button opens a menu. Ctrl+V in a
+ * terminal types what was copied. Ctrl+C is a key too; twice while desk hangs, it
+ * ends desk.
  *
  * It prints the window in front, when that changes, for the tests: the text is
  * on the console when desk has ended.
@@ -443,9 +446,11 @@ struct item {
 };
 
 static int start_open;
+static int locked;                        /* only the lock screen is seen */
 static char clock_text[2][12] = {"", ""}; /* the time, the date */
-static char address[16];                  /* empty: no network */
-static char battery[24];                  /* as /proc/battery has it: "87 charging" or "none" */
+static char user_name[16];
+static char address[16]; /* empty: no network */
+static char battery[24]; /* as /proc/battery has it: "87 charging" or "none" */
 
 /* What Start lists: these first, then what else is in /bin. */
 #define APPS_MAX 80
@@ -582,35 +587,45 @@ static void draw_weather(void)
     canvas_pixel_text(&canvas, 2, r.x + 16, r.y + 100, r.w - 32, weather_note, colors.dim);
 }
 
-static void draw_clock(void)
+/* "Wednesday 30 December 2026", and its length; 0 if the clock is not set. */
+static size_t date_text(char *text, size_t size)
 {
-    const struct rectangle r = widget_place(0);
-    if (!draw_panel(r)) {
-        return;
-    }
-    if (strlen(clock_text[1]) != 10) {
-        canvas_pixel_text(&canvas, 2, r.x + 16, r.y + 52, r.w, "the clock is not set", colors.text);
-        return;
-    }
-    canvas_pixel_text(&canvas, 6, r.x + 19, r.y + 14, r.w, clock_text[0], 0xf2f4f8);
     static const char *const days[] = {"Sunday",   "Monday", "Tuesday", "Wednesday",
                                        "Thursday", "Friday", "Saturday"};
-    char part[3][8], text[40];
+    char part[3][8];
+    if (strlen(clock_text[1]) != 10) {
+        return 0;
+    }
     copy_string(part[0], clock_text[1], 5); /* 2026-12-30 */
     copy_string(part[1], clock_text[1] + 5, 3);
     copy_string(part[2], clock_text[1] + 8, 3);
     const int year = (int)parse_number(part[0]), month = (int)parse_number(part[1]);
     const int day = (int)parse_number(part[2]);
     if (month < 1 || month > 12 || day < 1 || day > 31) {
+        return 0;
+    }
+    size_t n = add(text, 0, size, days[calendar_weekday(year, month, day)]);
+    n = add(text, n, size, " ");
+    n = add(text, n, size, part[2]);
+    n = add(text, n, size, " ");
+    n = add(text, n, size, calendar_month_name(month));
+    n = add(text, n, size, " ");
+    return add(text, n, size, part[0]);
+}
+
+static void draw_clock(void)
+{
+    const struct rectangle r = widget_place(0);
+    if (!draw_panel(r)) {
         return;
     }
-    size_t n = add(text, 0, sizeof text, days[calendar_weekday(year, month, day)]);
-    n = add(text, n, sizeof text, " ");
-    n = add(text, n, sizeof text, part[2]);
-    n = add(text, n, sizeof text, " ");
-    n = add(text, n, sizeof text, calendar_month_name(month));
-    n = add(text, n, sizeof text, " ");
-    n = add(text, n, sizeof text, part[0]);
+    char text[40];
+    const size_t n = date_text(text, sizeof text);
+    if (n == 0) {
+        canvas_pixel_text(&canvas, 2, r.x + 16, r.y + 52, r.w, "the clock is not set", colors.text);
+        return;
+    }
+    canvas_pixel_text(&canvas, 6, r.x + 19, r.y + 14, r.w, clock_text[0], 0xf2f4f8);
     canvas_pixel_text(&canvas, 2, r.x + (r.w - 2 * PIXEL_TEXT_W * (int)n) / 2, r.y + 88, r.w, text,
                       colors.link_text);
 }
@@ -677,6 +692,8 @@ static void draw_pattern(int x, int y, const char *const *rows, int count, unsig
         }
     }
 }
+
+static int status_left; /* of the bar: from here on it is the network, the battery, the clock */
 
 static int percent_of(const char *text)
 {
@@ -765,9 +782,77 @@ static void draw_bar(void)
     x -= (2 + (int)strlen(network)) * 2 * PIXEL_TEXT_W;
     canvas_pixel_text(&canvas, 2, x, 8, 200, network,
                       address[0] != '\0' ? colors.text : colors.dim);
+    status_left = x - 30;
     for (int i = 0; i < 4; i++) { /* its bars */
         canvas_fill(&canvas, x - 22 + 4 * i, 20 - 4 * i, 2, 3 + 4 * i,
                     address[0] != '\0' ? 0x34e6a0 : colors.dim);
+    }
+}
+
+/* ---- What desk has to say ---- */
+
+#define NOTES_MAX  5
+#define NOTE_W     360
+#define NOTE_H     56
+#define NOTE_SHOWN 6000ul /* milliseconds */
+static struct note {
+    char text[64], at[6];
+} notes[NOTES_MAX]; /* the newest first */
+static int note_count;
+static unsigned long note_until; /* the newest is seen by itself; 0: no longer */
+
+static struct rectangle note_place(void)
+{
+    return (struct rectangle){width - NOTE_W - 20, height - NOTE_H - 20, NOTE_W, NOTE_H};
+}
+
+static void note_changed(void)
+{
+    const struct rectangle r = note_place();
+    changed(r.x - SHADOW, r.y - SHADOW, r.w + 2 * SHADOW, r.h + 2 * SHADOW);
+}
+
+static void quick_changed(void);
+
+static void notify(const char *a, const char *b)
+{
+    for (int i = NOTES_MAX - 1; i > 0; i--) {
+        notes[i] = notes[i - 1];
+    }
+    add(notes[0].text, add(notes[0].text, 0, sizeof notes[0].text, a), sizeof notes[0].text, b);
+    copy_string(notes[0].at, clock_text[0], sizeof notes[0].at); /* without the seconds */
+    note_count = least(note_count + 1, NOTES_MAX);
+    note_until = time_ms() + NOTE_SHOWN;
+    note_changed();
+    quick_changed();
+}
+
+/* A box over everything else, with a shadow. */
+static void draw_box(struct rectangle r)
+{
+    canvas_shadow(&canvas, (struct rectangle){r.x, r.y + SHADOW_Y / 2, r.w, r.h}, SHADOW / 2,
+                  colors.shadow);
+    canvas_round(&canvas, r, RADIUS, colors.border, 255);
+    canvas_round(&canvas, (struct rectangle){r.x + 1, r.y + 1, r.w - 2, r.h - 2}, RADIUS - 1,
+                 colors.menu, 255);
+}
+
+static void draw_note(void)
+{
+    const struct rectangle r = note_place();
+    if (note_until == 0) {
+        return;
+    }
+    draw_box(r);
+    canvas_round(&canvas, (struct rectangle){r.x + 10, r.y + 12, 4, r.h - 24}, 2, colors.link, 255);
+    canvas_text(&canvas, interface, r.x + 26, r.y + 19, r.w - 40, notes[0].text, colors.text);
+}
+
+static void hide_note(void)
+{
+    if (note_until != 0) {
+        note_until = 0;
+        note_changed();
     }
 }
 
@@ -803,11 +888,24 @@ static void look_at_system(void)
     charge[length > 0 ? length : 0] = '\0';
     if (strcmp(now[0], clock_text[0]) != 0 || strcmp(now[1], clock_text[1]) != 0 ||
         strcmp(at, address) != 0 || strcmp(charge, battery) != 0) {
+        static int looked; /* before: a change is news */
+        if (looked && strcmp(at, address) != 0) {
+            notify(at[0] != '\0' ? "The network is there: " : "The network is gone", at);
+        }
+        const int low = charge[0] >= '0' && charge[0] <= '9' && percent_of(charge) <= 10 &&
+                        strchr(charge, 'c') == NULL;
+        static int said_low;
+        if (low && !said_low) {
+            notify("The battery is nearly empty", "");
+        }
+        said_low = low;
+        looked = 1;
         copy_string(clock_text[0], now[0], sizeof clock_text[0]);
         copy_string(clock_text[1], now[1], sizeof clock_text[1]);
         copy_string(address, at, sizeof address);
         copy_string(battery, charge, sizeof battery);
-        const struct rectangle r = widget_place(0);
+        const struct rectangle r =
+            locked ? (struct rectangle){0, 0, width, height} : widget_place(0);
         changed(width / 2, 0, width - width / 2, BAR_H);
         changed(r.x, r.y, r.w, r.h);
     }
@@ -915,7 +1013,6 @@ static char searched[24];
 static size_t searched_length;
 static int found[FOUND_MAX], found_count, chosen; /* in `apps`; in `found` */
 static int power_open;
-static char user_name[16];
 
 static struct rectangle menu_place(void)
 {
@@ -1113,6 +1210,220 @@ static void draw_start(void)
     }
 }
 
+/* ---- The quick settings ---- */
+
+#define QUICK_W     340
+#define QUICK_H     (150 + 26 * NOTES_MAX)
+#define QUICK_FIRST 110 /* `hovered`: these */
+enum { QUICK_DARK = QUICK_FIRST, QUICK_THEME, QUICK_LOCK, QUICK_SETTINGS, QUICK_CLEAR, QUICK_END };
+static int quick_open;
+
+static struct rectangle quick_place(void)
+{
+    return (struct rectangle){width - QUICK_W - 8, BAR_H + 8, QUICK_W, QUICK_H};
+}
+
+static void quick_changed(void)
+{
+    if (quick_open) {
+        const struct rectangle r = quick_place();
+        changed(r.x - SHADOW, BAR_H, r.w + 2 * SHADOW, r.h + SHADOW + 8);
+    }
+}
+
+static void show_quick(int open)
+{
+    if (open != quick_open) {
+        quick_changed();
+        quick_open = open;
+        quick_changed();
+        hovered = hovered >= QUICK_FIRST && hovered < QUICK_END ? -1 : hovered;
+    }
+}
+
+static struct rectangle quick_thing(int thing)
+{
+    const struct rectangle r = quick_place();
+    const int i = thing - QUICK_FIRST;
+    return thing == QUICK_CLEAR
+               ? (struct rectangle){r.x + r.w - 76, r.y + 104, 64, 26}
+               : (struct rectangle){r.x + 12 + i % 2 * 160, r.y + 12 + i / 2 * 44, 156, 38};
+}
+
+static int quick_at(int x, int y)
+{
+    for (int thing = QUICK_FIRST; thing < QUICK_END; thing++) {
+        if (is_in(quick_thing(thing), x, y)) {
+            return thing;
+        }
+    }
+    return -1;
+}
+
+static void draw_quick(void)
+{
+    if (!quick_open) {
+        return;
+    }
+    const struct rectangle all = quick_place();
+    draw_box(all);
+    for (int thing = QUICK_FIRST; thing < QUICK_END; thing++) {
+        const struct rectangle r = quick_thing(thing);
+        const int on = thing == QUICK_DARK && dark;
+        char label[32] = "Dark windows";
+        if (thing == QUICK_THEME) {
+            add(label, add(label, 0, sizeof label, "Theme: "), sizeof label,
+                aurora_themes[wallpaper_kind].name);
+        } else if (thing != QUICK_DARK) {
+            copy_string(label,
+                        thing == QUICK_LOCK       ? "Lock"
+                        : thing == QUICK_SETTINGS ? "All settings"
+                                                  : "Clear",
+                        sizeof label);
+        }
+        if (thing != QUICK_CLEAR || hovered == thing) {
+            canvas_round(&canvas, r, 6,
+                         hovered == thing ? colors.hover
+                         : on             ? colors.link
+                                          : colors.button,
+                         255);
+        }
+        const int w = canvas_text_width(interface, label);
+        canvas_text(&canvas, interface, r.x + (r.w - w) / 2, r.y + (r.h - 18) / 2, r.w, label,
+                    on && hovered != thing ? 0x0b0e1e : colors.text);
+    }
+    canvas_text(&canvas, bold, all.x + 16, all.y + 108, 200, "Notifications", colors.text);
+    for (int i = 0; i < note_count; i++) {
+        const int y = all.y + 140 + 26 * i;
+        canvas_text(&canvas, small, all.x + 16, y, 40, notes[i].at, colors.dim);
+        canvas_text(&canvas, small, all.x + 60, y, all.w - 72, notes[i].text, colors.text);
+    }
+    if (note_count == 0) {
+        canvas_text(&canvas, small, all.x + 16, all.y + 140, 200, "Nothing new", colors.dim);
+    }
+}
+
+/* ---- Menus ---- */
+
+enum act {
+    ACT_OPEN,
+    ACT_TERMINAL,
+    ACT_FILES,
+    ACT_THEME,
+    ACT_SETTINGS,
+    ACT_SHOW,
+    ACT_LOCK,
+    ACT_FILL,
+    ACT_HIDE,
+    ACT_CLOSE,
+    ACT_COPY,
+    ACT_PASTE,
+};
+struct choice {
+    const char *label;
+    enum act act;
+};
+static struct {
+    const struct choice *choices; /* NULL: no menu */
+    int count, chosen;            /* -1: none */
+    struct rectangle place;
+    struct window *window; /* whose it is; NULL: the desktop's */
+} menu;
+#define MENU_ROW 30
+
+static void menu_changed_place(void)
+{
+    const struct rectangle r = menu.place;
+    changed(r.x - SHADOW, r.y - SHADOW, r.w + 2 * SHADOW, r.h + 2 * SHADOW);
+}
+
+static void close_menu(void)
+{
+    if (menu.choices != NULL) {
+        menu_changed_place();
+        menu.choices = NULL;
+    }
+}
+
+static void open_menu(const struct choice *choices, int count, struct window *w, int x, int y)
+{
+    close_menu();
+    menu.choices = choices;
+    menu.count = count;
+    menu.chosen = -1;
+    menu.window = w;
+    menu.place = (struct rectangle){0, 0, 190, count * MENU_ROW + 10};
+    menu.place.x = least(x, width - menu.place.w);
+    menu.place.y = most(least(y, height - menu.place.h), BAR_H);
+    menu_changed_place();
+}
+
+static int menu_at(int x, int y)
+{
+    const struct rectangle r = menu.place;
+    const int i = (y - r.y - 5) / MENU_ROW;
+    return is_in(r, x, y) && y >= r.y + 5 && i < menu.count ? i : -1;
+}
+
+static void draw_menu(void)
+{
+    if (menu.choices == NULL) {
+        return;
+    }
+    const struct rectangle r = menu.place;
+    draw_box(r);
+    for (int i = 0; i < menu.count; i++) {
+        const int y = r.y + 5 + i * MENU_ROW;
+        if (i == menu.chosen) {
+            canvas_round(&canvas, (struct rectangle){r.x + 5, y, r.w - 10, MENU_ROW}, 5,
+                         colors.hover, 255);
+        }
+        canvas_text(&canvas, interface, r.x + 18, y + 6, r.w - 30, menu.choices[i].label,
+                    colors.text);
+    }
+}
+
+/* ---- The lock screen ---- */
+
+static int asks_password; /* the user has one; else any key opens it */
+static char secret[64];
+static size_t secret_length;
+static const char *lock_message = "";
+
+static void middle_text(int scale, int y, const char *text, unsigned int color)
+{
+    canvas_pixel_text(&canvas, scale, (width - scale * PIXEL_TEXT_W * (int)strlen(text)) / 2, y,
+                      width, text, color);
+}
+
+static void draw_lock(void)
+{
+    const int top = height / 5;
+    char date[40] = "", hour[6];
+    (void)date_text(date, sizeof date);
+    copy_string(hour, clock_text[0], sizeof hour);
+    middle_text(14, top, hour, 0xf2f4f8);
+    middle_text(3, top + 150, date, colors.link_text);
+    const struct rectangle r = {width / 2 - 170, height * 3 / 5, 340, 120};
+    canvas_round(&canvas, r, 12, 0x161a2a, 200);
+    canvas_round(&canvas, (struct rectangle){r.x, r.y, r.w, 2}, 1, colors.link_text, 200);
+    middle_text(2, r.y + 16, user_name, colors.text);
+    if (asks_password) {
+        const struct rectangle field = {r.x + 30, r.y + 44, r.w - 60, 34};
+        canvas_round(&canvas, field, 5, colors.link, 255);
+        canvas_round(&canvas,
+                     (struct rectangle){field.x + 1, field.y + 1, field.w - 2, field.h - 2}, 4,
+                     0x0d1020, 255);
+        for (int i = 0; i < least((int)secret_length, 20); i++) {
+            canvas_round(&canvas, (struct rectangle){field.x + 14 + 12 * i, field.y + 13, 8, 8}, 4,
+                         colors.text, 255);
+        }
+    }
+    const char *hint = asks_password ? "Your password, and Enter" : "Press a key to go on";
+    middle_text(2, r.y + (asks_password ? 90 : 60), lock_message[0] != '\0' ? lock_message : hint,
+                colors.dim);
+}
+
 /* ---- Places at the screen's edges, and Alt+Tab ----------------------------------- */
 
 static enum place target;  /* where the window being dragged goes if it is dropped */
@@ -1189,7 +1500,13 @@ static void say_front(void)
 {
     static char said[COLUMNS];
     char title[COLUMNS] = "the desktop";
-    if (start_open) {
+    if (locked) {
+        copy_string(title, "the lock screen", sizeof title);
+    } else if (menu.choices != NULL) {
+        copy_string(title, "a menu", sizeof title);
+    } else if (quick_open) {
+        copy_string(title, "the quick settings", sizeof title);
+    } else if (start_open) {
         copy_string(title, "Start", sizeof title);
     } else if (front() != NULL) {
         title_of(front(), title, sizeof title);
@@ -1215,6 +1532,13 @@ static void redraw(void)
     }
     canvas.clip = damage;
     damage.w = 0;
+    if (locked) { /* nothing else is seen */
+        draw_background();
+        draw_lock();
+        show(canvas.clip);
+        say_front();
+        return;
+    }
     /* Nothing is seen under a window that fills the screen. */
     int lowest = 0;
     for (int i = 0; i < open_count; i++) {
@@ -1236,7 +1560,10 @@ static void redraw(void)
     }
     draw_bar();
     draw_start();
+    draw_quick();
     draw_switcher();
+    draw_note();
+    draw_menu();
     show(canvas.clip);
     if (canvas_common(pointer_place(), canvas.clip).w != 0) {
         show_pointer();
@@ -1482,11 +1809,82 @@ static struct window *new_window(void)
     return w;
 }
 
+/* What was copied last, in any window. */
+static char copied[WINDOW_CLIP_MAX];
+static unsigned int copied_length;
+
+/* Not for a shell's window: what runs there may have fewer rights than desk. */
+static void give_copied(struct window *w)
+{
+    if (w->memory == NULL || !w->hold || w->ended) {
+        return;
+    }
+    for (unsigned int i = 0; i < copied_length; i++) {
+        w->memory->clip[i] = copied[i];
+    }
+    w->memory->clip_length = copied_length;
+}
+
+static void give_copied_to_all(void)
+{
+    for (int i = 0; i < open_count; i++) {
+        give_copied(stack[i]);
+    }
+}
+
+/* What the program put in its memory to copy. Control characters, which a
+ * terminal would take for keys, are left out. */
+static void take_copied(const struct window *w)
+{
+    const unsigned int length = *(volatile unsigned int *)&w->memory->clip_length;
+    copied_length = 0;
+    for (unsigned int i = 0; i < length && i < WINDOW_CLIP_MAX; i++) {
+        const char c = *(volatile char *)&w->memory->clip[i];
+        if (c == '\n' || c == '\t' || ((unsigned char)c >= ' ' && c != 127)) {
+            copied[copied_length++] = c;
+        }
+    }
+    give_copied_to_all();
+}
+
+/* The text seen in a terminal, without the empty ends of its lines. */
+static void copy_terminal(const struct window *w)
+{
+    copied_length = 0;
+    unsigned int end = 0; /* of the last line with something in it */
+    for (int row = 0; row < w->rows; row++) {
+        int length = w->columns;
+        while (length > 0 && w->text[row][length - 1] == ' ') {
+            length--;
+        }
+        for (int i = 0; i < length; i++) {
+            copied[copied_length++] = w->text[row][i];
+        }
+        end = length > 0 ? copied_length : end;
+        copied[copied_length++] = '\n';
+    }
+    copied_length = end;
+    give_copied_to_all();
+    notify("The terminal's text was copied", "");
+}
+
+/* Typed into the terminal, as far as its program takes it. */
+static void paste_terminal(const struct window *w)
+{
+    for (unsigned int i = 0; i < copied_length && ready(1ul << w->to) > 0; i++) {
+        write_fd(w->to, &copied[i], 1);
+    }
+}
+
 /* Start the program, with an argument unless that is NULL, in a window. */
 static void open_program(const char *path, const char *argument)
 {
     long in[2], out[2];
-    if (open_count == WINDOWS_MAX || pipe(in) != 0) {
+    if (open_count == WINDOWS_MAX) {
+        notify("Six windows are open: close one first", "");
+        return;
+    }
+    if (pipe(in) != 0) {
         return;
     }
     if (pipe(out) != 0) {
@@ -1510,6 +1908,7 @@ static void open_program(const char *path, const char *argument)
     close(out[1]);
     struct window *w = id < 0 ? NULL : new_window();
     if (w == NULL) {
+        notify(path, ": it could not be started");
         close(in[1]);
         close(out[0]);
         if (memory >= 0) {
@@ -1528,6 +1927,7 @@ static void open_program(const char *path, const char *argument)
         name = *c == '/' ? c + 1 : name;
     }
     copy_string(w->name, name, sizeof w->name);
+    give_copied(w);
 }
 
 static void end_program(struct window *w)
@@ -1558,6 +1958,7 @@ static void send_input(struct window *w, struct window_input input)
 
 static void close_window(int i)
 {
+    close_menu(); /* it may be this one's */
     hovered_window = NULL;
     dragging = 0;
     target = FREE;
@@ -1751,6 +2152,8 @@ static void do_request(struct window *w)
     } else if (strcmp(text, "stay") == 0) {
         w->close_asked = 0;
         leaving = STAY;
+    } else if (strcmp(text, "copy") == 0) {
+        take_copied(w);
     }
 }
 
@@ -1937,9 +2340,19 @@ static int hover(int x, int y)
     if (dragging != 0) {
         return dragging == 2 ? dragged_sides : 0;
     }
+    if (menu.choices != NULL) {
+        const int on = menu_at(x, y);
+        if (on >= 0 && on != menu.chosen) {
+            menu.chosen = on;
+            menu_changed_place();
+        }
+        return 0;
+    }
     int now = item_at(x, y), sides = 0;
     const struct window *w = NULL;
-    if (now < 0 && start_open) {
+    if (now < 0 && quick_open) {
+        now = quick_at(x, y);
+    } else if (now < 0 && start_open) {
         now = thing_at(x, y);
     } else if (now < 0 && window_at(x, y) >= 0) {
         w = stack[window_at(x, y)];
@@ -1959,6 +2372,9 @@ static int hover(int x, int y)
     if (start_open && (now >= 20 || hovered >= 20)) {
         menu_changed();
     }
+    if (now != hovered) {
+        quick_changed();
+    }
     if ((now >= 0 && now < 20) || (hovered >= 0 && hovered < 20)) {
         bar_changed();
     }
@@ -1968,6 +2384,215 @@ static int hover(int x, int y)
 }
 
 /* ---- Input ----------------------------------------------------------------------- */
+
+static void open_program(const char *path, const char *argument);
+static void open_shortcut(int i);
+
+static void lock(void)
+{
+    unsigned long size[2];
+    if (take_screen_keys(size, CTRL_C_NEVER) != 0) {
+        notify("The screen could not be locked", "");
+        return;
+    }
+    close_menu();
+    show_start(0);
+    show_quick(0);
+    drop();
+    switching = -1;
+    leaving = STAY; /* else it could end here, with the shell open to anyone */
+    asks_password = check_password(NULL) != 0;
+    lock_message = "";
+    secret_length = 0;
+    locked = 1;
+    changed(0, 0, width, height);
+}
+
+static void unlock(void)
+{
+    unsigned long size[2];
+    (void)take_screen_keys(size, CTRL_C_IS_KEY);
+    locked = 0;
+    changed(0, 0, width, height);
+}
+
+static void lock_key(int key)
+{
+    if (!asks_password) {
+        unlock();
+        return;
+    }
+    if (key == '\n' || key == '\r') {
+        lock_message = "...";
+        changed(0, 0, width, height);
+        redraw();
+        secret[secret_length] = '\0';
+        const int right = check_password(secret) == 1;
+        for (size_t i = 0; i < sizeof secret; i++) {
+            *(volatile char *)&secret[i] = '\0';
+        }
+        secret_length = 0;
+        lock_message = "That is not the password";
+        if (right) {
+            unlock();
+        }
+    } else if (key == '\b') {
+        secret_length -= secret_length > 0;
+    } else if (key == 27) {
+        secret_length = 0;
+    } else if (key >= ' ' && key < 127 && secret_length + 1 < sizeof secret) {
+        secret[secret_length++] = (char)key;
+        lock_message = "";
+    }
+    changed(0, 0, width, height);
+}
+
+static void do_choice(enum act act)
+{
+    struct window *w = menu.window;
+    int i = open_count - 1;
+    close_menu();
+    while (w != NULL && i >= 0 && stack[i] != w) {
+        i--;
+    }
+    if (w != NULL && i < 0) {
+        return; /* it is gone */
+    }
+    switch (act) {
+    case ACT_OPEN:
+        open_shortcut(selected);
+        break;
+    case ACT_TERMINAL:
+        open_program("/bin/sh", NULL);
+        break;
+    case ACT_FILES:
+        run_app(app_named("files"));
+        break;
+    case ACT_THEME:
+        choose_look(dark, (wallpaper_kind + 1) % AURORA_THEMES);
+        break;
+    case ACT_SETTINGS:
+        run_app(app_named("settings"));
+        break;
+    case ACT_SHOW:
+        show_desktop();
+        break;
+    case ACT_LOCK:
+        lock();
+        break;
+    case ACT_FILL:
+        to_front(i);
+        put_at(w, w->place == MAXIMIZED ? FREE : MAXIMIZED);
+        break;
+    case ACT_HIDE:
+        minimize(i);
+        break;
+    case ACT_CLOSE:
+        ask_to_close(i);
+        break;
+    case ACT_COPY:
+        copy_terminal(w);
+        break;
+    case ACT_PASTE:
+        paste_terminal(w);
+        break;
+    }
+}
+
+static void menu_key(int key)
+{
+    if (key == KEY_CODE_DOWN || key == KEY_CODE_UP) {
+        menu.chosen = key == KEY_CODE_DOWN ? (menu.chosen + 1) % menu.count
+                                           : (menu.chosen <= 0 ? menu.count : menu.chosen) - 1;
+        menu_changed_place();
+    } else if ((key == '\n' || key == '\r') && menu.chosen >= 0) {
+        do_choice(menu.choices[menu.chosen].act);
+    } else {
+        close_menu();
+    }
+}
+
+static int shortcut_at(int x, int y)
+{
+    int i = SHORTCUTS - 1;
+    while (i >= 0 && !is_in(slot_place(i), x, y)) {
+        i--;
+    }
+    return i;
+}
+
+static void select_shortcut(int i);
+
+/* The right button, but not in what a program drew: that has menus of its own. */
+static void right_click(int x, int y)
+{
+    static const struct choice desktop[] = {
+        {"New terminal", ACT_TERMINAL}, {"Files", ACT_FILES},       {"Next theme", ACT_THEME},
+        {"Settings", ACT_SETTINGS},     {"Show windows", ACT_SHOW}, {"Lock", ACT_LOCK}};
+    static const struct choice icon[] = {{"Open", ACT_OPEN}};
+    static const struct choice title[] = {
+        {"Maximize or restore", ACT_FILL}, {"Minimize", ACT_HIDE}, {"Close", ACT_CLOSE}};
+    static const struct choice terminal[] = {{"Copy the text", ACT_COPY}, {"Paste", ACT_PASTE}};
+    show_start(0);
+    show_quick(0);
+    close_menu();
+    if (dragging != 0 || switching >= 0) {
+        return;
+    }
+    if (y < BAR_H) {
+        struct item items[ITEMS_MAX];
+        const int i = item_at(x, y);
+        (void)bar_items(items);
+        if (i > 0) {
+            open_menu(title, 3, stack[items[i].window], x, BAR_H);
+        }
+        return;
+    }
+    const int i = window_at(x, y);
+    if (i < 0) {
+        const int on = shortcut_at(x, y);
+        select_shortcut(on);
+        open_menu(on >= 0 ? icon : desktop, on >= 0 ? 1 : 6, NULL, x, y);
+        return;
+    }
+    struct window *w = stack[i];
+    if (w != front()) {
+        to_front(i);
+    }
+    if (y < w->y + TITLE_H) {
+        open_menu(title, 3, w, x, y);
+    } else if (!w->picture && !w->ended) {
+        open_menu(terminal, 2, w, x, y);
+    }
+}
+
+static void quick_click(int x, int y)
+{
+    switch (is_in(quick_place(), x, y) ? quick_at(x, y) : QUICK_END) {
+    case QUICK_DARK:
+        choose_look(!dark, wallpaper_kind);
+        break;
+    case QUICK_THEME:
+        choose_look(dark, (wallpaper_kind + 1) % AURORA_THEMES);
+        break;
+    case QUICK_LOCK:
+        lock();
+        break;
+    case QUICK_SETTINGS:
+        show_quick(0);
+        run_app(app_named("settings"));
+        break;
+    case QUICK_CLEAR:
+        note_count = 0;
+        quick_changed();
+        break;
+    case QUICK_END:
+        show_quick(0);
+        break;
+    default:
+        break;
+    }
+}
 
 static int handle_key(int key);
 
@@ -2055,6 +2680,7 @@ static int bar_click(int x, int y)
         }
         return 1;
     }
+    show_quick(i < 0 && x >= status_left && !quick_open);
     if (i == 0) {
         show_start(!start_open);
     }
@@ -2115,10 +2741,7 @@ static void shortcut_click(int x, int y)
         ask_weather();
         return;
     }
-    int i = SHORTCUTS - 1;
-    while (i >= 0 && !is_in(slot_place(i), x, y)) {
-        i--;
-    }
+    const int i = shortcut_at(x, y);
     const unsigned long now = time_ms();
     const int twice = i >= 0 && i == last && now - last_time < 500;
     last = twice ? -1 : i;
@@ -2129,9 +2752,27 @@ static void shortcut_click(int x, int y)
     }
 }
 
-/* 0: leave. */
-static int handle_key(int key)
+/* 0: leave. `typed` can be an arrow or the like with Shift, which only an
+ * application is told. */
+static int handle_key(int typed)
 {
+    const int key = typed >= KEY_CODE_SHIFT && typed <= KEY_CODE_SHIFT_LAST
+                        ? typed - KEY_CODE_SHIFT + KEY_CODE_UP
+                        : typed;
+    if (locked) {
+        lock_key(key);
+        return 1;
+    }
+    if (menu.choices != NULL) {
+        menu_key(key);
+        return 1;
+    }
+    if (quick_open && key != KEY_CODE_SUPER_A) {
+        show_quick(0);
+        if (key == 27) {
+            return 1;
+        }
+    }
     if (key == KEY_CODE_ALT_TAB || key == KEY_CODE_ALT_TAB_BACK || key == KEY_CODE_ALT_TAB_END ||
         switching >= 0) {
         show_start(0);
@@ -2145,8 +2786,9 @@ static int handle_key(int key)
         return start_key(key);
     }
     struct window *w = front();
-    if (key < ' ' && w != NULL && w->picture && w->hold && (w->memory->opened & WINDOW_APP) != 0) {
-        send_input(w, (struct window_input){.key = key});
+    if ((key < ' ' || key != typed) && w != NULL && w->picture && w->hold &&
+        (w->memory->opened & WINDOW_APP) != 0) {
+        send_input(w, (struct window_input){.key = typed});
         return 1;
     }
     switch (key) {
@@ -2161,6 +2803,12 @@ static int handle_key(int key)
     case KEY_CODE_SUPER_LEFT:
     case KEY_CODE_SUPER_RIGHT:
         move_place(key);
+        return 1;
+    case KEY_CODE_SUPER_A:
+        show_quick(!quick_open);
+        return 1;
+    case KEY_CODE_SUPER_A + 'l' - 'a':
+        lock();
         return 1;
     case KEY_CODE_SUPER_A + 'd' - 'a':
         show_desktop();
@@ -2211,6 +2859,8 @@ static int handle_key(int key)
         close_window(open_count - 1);
     } else if (w->picture) {
         send_input(w, (struct window_input){.key = key});
+    } else if (key == 'V' - '@') {
+        paste_terminal(w);
     } else if (ready(1ul << w->to) > 0) {
         const char c = (char)key; /* dropped if the program reads nothing */
         write_fd(w->to, &c, 1);
@@ -2222,11 +2872,34 @@ static int handle_click(int x, int y)
 {
     static const struct window *last; /* whose title was clicked, and when */
     static unsigned long last_time;
+    if (locked) {
+        if (!asks_password) {
+            unlock();
+        }
+        return 1;
+    }
+    if (menu.choices != NULL) {
+        const int on = menu_at(x, y);
+        if (on >= 0) {
+            do_choice(menu.choices[on].act);
+        } else {
+            close_menu();
+        }
+        return 1;
+    }
+    if (note_until != 0 && is_in(note_place(), x, y)) {
+        hide_note();
+        return 1;
+    }
     if (switching >= 0) {
         switch_key(27);
     }
     if (y < BAR_H) {
         return bar_click(x, y);
+    }
+    if (quick_open) {
+        quick_click(x, y);
+        return 1;
     }
     if (start_open) {
         return start_click(x, y);
@@ -2281,9 +2954,10 @@ static void send_mouse(const struct event *e)
     struct window *w = front();
     const struct rectangle in = w == NULL ? (struct rectangle){0, 0, 0, 0} : inside_of(w);
     const int x = pointer_x - in.x, y = pointer_y - in.y;
-    const int inside = w != NULL && w->picture && dragging == 0 && !start_open && switching < 0 &&
-                       pointer_sides == 0 && x >= 0 && x < least(in.w, WINDOW_WIDTH_MAX) &&
-                       y >= 0 && y < least(in.h, WINDOW_HEIGHT_MAX) && pointer_y >= BAR_H;
+    const int inside = w != NULL && w->picture && dragging == 0 && !start_open && !quick_open &&
+                       menu.choices == NULL && !locked && switching < 0 && pointer_sides == 0 &&
+                       x >= 0 && x < least(in.w, WINDOW_WIDTH_MAX) && y >= 0 &&
+                       y < least(in.h, WINDOW_HEIGHT_MAX) && pointer_y >= BAR_H;
     if (!inside) {
         if (w != NULL && w == over && w->picture) { /* it left: no button is held there */
             last.buttons = last.wheel = 0;
@@ -2337,6 +3011,13 @@ static void read_programs(void)
     }
 }
 
+/* Whether what is seen at (x, y) is a program's picture. */
+static int on_picture(int x, int y)
+{
+    const int i = menu.choices == NULL && !quick_open && !start_open ? window_at(x, y) : -1;
+    return i >= 0 && stack[i]->picture && is_in(inside_of(stack[i]), x, y);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 2) {
@@ -2347,7 +3028,7 @@ int main(int argc, char **argv)
         program = argv[1];
     }
     unsigned long size[2];
-    const long error = take_screen(size);
+    const long error = take_screen_keys(size, CTRL_C_IS_KEY);
     if (error != 0) {
         print_error("desk", "the screen", error);
         return 1;
@@ -2372,7 +3053,7 @@ int main(int argc, char **argv)
     load_look();
     getuser(user_name);
     open_program(program, NULL);
-    unsigned long next_look = 0;
+    unsigned long next_look = 0, buttons = 0;
     for (int going = 1; going;) {
         redraw();
         struct event e = {.timeout_ms = 1000};
@@ -2389,7 +3070,16 @@ int main(int argc, char **argv)
         }
         read_programs();
         look_at_weather();
-        move_pointer((int)e.x, (int)e.y, hover((int)e.x, (int)e.y));
+        if (!locked) {
+            move_pointer((int)e.x, (int)e.y, hover((int)e.x, (int)e.y));
+        }
+        if ((e.buttons & ~buttons & 2) != 0 && !locked && !on_picture(pointer_x, pointer_y)) {
+            right_click(pointer_x, pointer_y);
+        }
+        buttons = e.buttons;
+        if (note_until != 0 && time_ms() >= note_until) {
+            hide_note();
+        }
         if (e.clicks > 0) {
             going = handle_click(pointer_x, pointer_y);
         }
