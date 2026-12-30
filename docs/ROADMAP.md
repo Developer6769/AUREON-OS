@@ -128,7 +128,8 @@ Dependencies are in brackets.
    editor, a calculator, a task manager and settings as programs of their own
    (`user/apps`). A program started from it can have a window of its own, in memory
    the two share (`user/lib/window.h`, `paint`). One started in a terminal covers the
-   terminal with its picture. Windows have any size, and tell their program. Left: what the kernel desktop has beyond
+   terminal with its picture. Windows have any size, and tell their program. Copy and paste, menus,
+   notifications and a locked screen are there. Left: what the kernel desktop has beyond
    that, and then the kernel desktop out of the kernel. [P1.2, 2.1]
 
 ### P3: advanced

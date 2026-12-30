@@ -91,7 +91,11 @@ firmware and Limine into its own C kernel, which:
   maximized, and put on a half or a quarter of the screen by dropping them at
   its edge or with the logo key and an arrow; Alt+Tab chooses one, Alt+F4 closes
   it, the logo key with D shows the desktop. A program started from it can have a
-  window to draw in: `paint`, from Files, a terminal, or with `desk /bin/paint`;
+  window to draw in: `paint`, from Files, a terminal, or with `desk /bin/paint`.
+  Text is copied, cut and pasted between applications and terminals, and files
+  in Files; the right button opens menus; quick settings (logo key with A) list
+  the latest notifications; the logo key with L locks the screen until the user's
+  password is typed;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
   done starts a shell of 85 commands (`help`, `echo`, `version`, `uptime`,
   `mem`, `stats`, `pci`, `cpu`, `date`, `history`, `clear`, `about`,

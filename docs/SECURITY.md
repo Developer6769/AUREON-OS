@@ -108,6 +108,14 @@ Each program runs in ring 3, in its own address space, with one thread:
 - **Turning the machine off** (`power`) is for the program that has the screen, which
   the person at the machine sees; not for one in the background or in a window of
   `desk`, nor for one that gave up the screen (`fault power`).
+- **What was copied** in `desk` goes to the programs it started itself, never
+  to a shell's window, which any program may have. Control characters are taken
+  out before it is typed into a terminal.
+- **The locked screen**: `desk` draws nothing else and passes no key or click
+  on. The kernel compares the password (`password`, only for the program that has
+  the screen, a second a wrong guess), and Ctrl+C, on the keyboard or the serial
+  port, does not end the program that has the screen while it is locked, or the
+  shell would be open behind it. Programs that already run go on.
 - **The last page of the lower half** (`0x7ffffffff000`) is never mapped. A
   system call in its last two bytes would have to return to
   `0x800000000000`; that is not an address, and `iretq` would fault in the
