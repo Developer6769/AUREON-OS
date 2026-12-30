@@ -280,6 +280,10 @@ int main(int argc, char **argv)
          * then: it runs in the background, beside the shell's prompt, while the
          * test types two more lines (2 s, more on a busy machine). */
         sleep_ms(6000);
+        const int kept = syscall3(SYS_CLEAR, 0, 0, 0) == ERR_DENIED &&
+                         syscall3(SYS_MOVE_CURSOR, 0, 0, 0) == ERR_DENIED;
+        print(kept ? "fault: the screen is not a background program's\n"
+                   : "fault: a background program cleared the screen\n");
         char text[32] = {0};
         const long got = read_file("mark", text, sizeof text - 1);
         print(got > 0 ? "fault: mark in my directory: " : "fault: no mark in my directory\n");

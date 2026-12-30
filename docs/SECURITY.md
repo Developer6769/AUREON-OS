@@ -113,8 +113,9 @@ Each program runs in ring 3, in its own address space, with one thread:
   without `sandbox` has every right.
 - **The screen and the keys** (`kernel/ui/screen.h`, `process_in_front()`): only
   the program the shell waits for, and what it started, gets the keys typed
-  and may take the screen; what runs in the background gets neither, so it
-  cannot imitate a login or read a password. When the program in front
+  and may take the screen, clear it or move its cursor; what runs in the
+  background can only add text, so it cannot imitate a login or read a
+  password. When the program in front
   ends, the screen is taken from whatever it left running. Without the
   screen `draw` and `event` are refused; pixels are copied by the kernel, the
   framebuffer is mapped into no program.

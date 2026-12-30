@@ -1354,10 +1354,15 @@ void syscall_dispatch(struct interrupt_frame *frame)
         result = sys_poll_key();
         break;
     case SYS_CLEAR:
-        console_clear();
-        break;
     case SYS_MOVE_CURSOR:
-        console_move_cursor((uint32_t)frame->rdi, (uint32_t)frame->rsi);
+        /* A background program may add lines, not touch what others wrote. */
+        if (!process_in_front()) {
+            result = SYSCALL_ERROR_DENIED;
+        } else if (frame->rax == SYS_CLEAR) {
+            console_clear();
+        } else {
+            console_move_cursor((uint32_t)frame->rdi, (uint32_t)frame->rsi);
+        }
         break;
     case SYS_SCREEN_SIZE:
         result = sys_screen_size();

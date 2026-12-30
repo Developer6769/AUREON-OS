@@ -917,7 +917,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}fault dir &"), r"\[[0-9]+\] fault started in the background"]),
     (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
     (keys_for("sleep 7") + ("ret",), [
-        lit(f"{PROMPT}sleep 7"), lit("fault: mark in my directory: here")]),
+        lit(f"{PROMPT}sleep 7"), lit("fault: the screen is not a background program's"),
+        lit("fault: mark in my directory: here")]),
     (keys_for("rm /tmp/mark") + ("ret",), [lit(f"{PROMPT}rm /tmp/mark")]),
     # A program starts a child and waits for it: spawn and wait.
     (keys_for("spawn hello x") + ("ret",), [

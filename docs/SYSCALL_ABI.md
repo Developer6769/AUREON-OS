@@ -33,8 +33,8 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 9 | `append_file` | path, data, size | adds to the file's end; `size` |
 | 10 | `list` | path, buffer, size | a directory as `name\n` and `dir/\n` lines; bytes written |
 | 11 | `poll_key` | | a key, or -1 if none is waiting |
-| 12 | `clear` | | clears the screen |
-| 13 | `move_cursor` | x, y | 0 |
+| 12 | `clear` | | 0: the screen is cleared; -12 for a background program |
+| 13 | `move_cursor` | x, y | 0; -12 for a background program |
 | 14 | `screen_size` | | `columns << 16 \| rows` |
 | 15 | `spawn` | path, argv, envp | starts the program file as a child, with environment `envp` (0: none) and the caller's standard input and output; its id |
 | 16 | `wait` | id | waits for a child to end; its exit status, 0 to 255 |
