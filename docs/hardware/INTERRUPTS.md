@@ -21,7 +21,7 @@ interrupts. This document covers what is implemented so far.
 | The NVMe controller's MSI-X (or MSI) on vector 0x36 (IRQ 22) | **Implemented and verified** (`make test-nvme`) |
 | The USB controller's MSI or MSI-X on vector 0x35 (IRQ 21) | **Implemented and verified** (`make test-usb`) |
 | The IOMMU's report of a blocked device access on vector 0x34 (IRQ 20) | **Implemented and verified** (`make test-iommu`) |
-| MSI-X | Planned |
+| virtio-net's MSI-X, received frames | **Implemented and verified** (`make test-virtio`) |
 
 ## The GDT
 

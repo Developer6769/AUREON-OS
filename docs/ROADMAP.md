@@ -8,8 +8,8 @@ done: see [ARCHITECTURE.md](ARCHITECTURE.md) for what exists.
 The strategy up to 1.0 is in
 [BEYOND_WINDOWS_ROADMAP.md](BEYOND_WINDOWS_ROADMAP.md).
 
-The latest audit (2026-12-26) and what it left open are at the end of
-[ENGINEERING_AUDIT.md](history/ENGINEERING_AUDIT.md).
+The latest audit (2026-12-30), its ranked weaknesses and the plan made
+from them are at the end of [ENGINEERING_AUDIT.md](history/ENGINEERING_AUDIT.md).
 
 ## Findings fixed in this audit
 

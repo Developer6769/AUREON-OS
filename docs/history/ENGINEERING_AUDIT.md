@@ -388,3 +388,55 @@ the MSS limit.
 The AML interpreter, the console and the desktop's file, text and window
 handling are now read as well; most of the kernel shell and the desktop's
 drawing are not.
+
+## Audit at `14eb5c2` (2026-12-30)
+
+Read for it: memory management, scheduler, SMP start, system calls and user
+copies, pipes, accounts, the VFS and RAM file system, the network stack, the
+ELF loader and the storage, network, USB and PCI drivers; most of FAT and
+ext2. Not read this time: the AML interpreter, the I/O APIC and IOMMU code,
+the PS/2 drivers, the kernel shell and both desktops.
+
+### Fixed
+
+- **High:** an open file was only a path. Writing through a descriptor whose
+  file had been removed made the file again, or changed whichever file had the
+  name by then; `open` checked, emptied and opened in three steps, so
+  `OPEN_APPEND` could empty a file made in between. An open file now stays the
+  one that was opened (`struct vfs_file`; `filetest`, `filetest disk`,
+  `test_ramfs`).
+- **Low:** any program could read the kernel's table addresses with SIDT and
+  SGDT. UMIP is on where the processor has it (`fault tables`).
+- **Low:** TCP answered segments sent to the broadcast address, or from an
+  address that is no host's: one forged SYN could take a slot, and its answer
+  went to everyone (`test_tcp`). UDP to port 0 filled the queue of a free slot
+  (`test_net`).
+- **Low:** a background program could clear the screen and move the cursor over
+  what the program in front had written (`fault dir &`).
+- **Low:** freed heap memory kept its contents, so a use after free went
+  unnoticed. It is overwritten with an invalid address (`test_heap`).
+
+### The most important weaknesses left
+
+| # | Severity | Weakness | Security impact | Work |
+|---|---|---|---|---|
+| 1 | High | The kernel shell, both consoles and one desktop run in ring 0, on names, files and network data others choose | A bug there is a kernel bug | Large |
+| 2 | Medium | No common inode, mount table or operation table: every VFS function has an `if` per file system, and a removed file on the disk cannot be read on | Each new file system adds unchecked paths | Medium |
+| 3 | Medium | No page-table isolation: the kernel stays mapped in every program | Kernel memory can leak on processors open to Meltdown | Medium |
+| 4 | Medium | The kernel is always loaded at one address | A known address for any other bug | Medium |
+| 5 | Medium | TCP has 8 connections, 4 waiting ones, no SYN cookies and no TIME_WAIT | A host on the network can keep a server's slots busy | Medium |
+| 6 | Medium | One mutex for all files, one for the network; one disk command at a time through one bounce page | None; the limit on speed with several CPUs | Medium |
+| 7 | Medium | Tests run in QEMU only | Unknown behaviour on hardware | Large |
+| 8 | Low | An uncollected exit status is given up for any user's new program when the table of 64 is full | One user can lose another's status | Small |
+| 9 | Low | Every device interrupt goes to CPU 0; unmapping sends one IPI per page | None | Medium |
+
+### Plan
+
+1. VFS steps 2 and 3 ([VFS_DESIGN.md](../io/VFS_DESIGN.md)): operation tables, then
+   the mount table. No change seen from outside, so every test stays.
+2. Small: exit statuses given up per user (8).
+3. TCP: TIME_WAIT and SYN cookies (5).
+4. A request queue under the block layer, then virtio-blk on it (6).
+5. What the kernel desktop has beyond `desk` as programs, then the kernel
+   desktop out of ring 0 (1). Page-table isolation and a random load address
+   (3, 4) can be done at any point.

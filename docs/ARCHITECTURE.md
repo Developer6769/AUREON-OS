@@ -62,7 +62,7 @@ tested in QEMU only, never on real hardware.
 | ACPI | `kernel/power/acpi.c`, `lib/acpi/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/acpi/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
 | Scheduler and threads | `kernel/sched/sched.c` | Implemented on every CPU ([SMP_DESIGN.md](smp/SMP_DESIGN.md), [SMP_MILESTONE_2.md](smp/SMP_MILESTONE_2.md)): 64 threads in one table (identity and lifecycle, under its own lock), a run queue per CPU with its own lock, work stealing by CPUs with nothing to run, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, wait queues (`kernel/sched/waitq.c`: no lost wake-ups; thread end, `wait`, pipes, keyboard and serial input), mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs, statistics in `/proc/sched`. No priorities |
-| Wait queues | `kernel/sched/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), AHCI completion, and the desktop's input loop. Not yet: the network thread |
+| Wait queues | `kernel/sched/waitq.c`, `lib/wait_list.h` | Implemented: register, check, sleep unless woken (a per-thread wake-up flag set by `sched_wake()` and by kill requests), wake all or the oldest; used for thread end, `wait`, pipes, keyboard, mouse and serial input (COM1 on IRQ 4), AHCI completion, and the desktop's input loop; the network thread sleeps until a card's interrupt wakes it |
 | SMP | `arch/x86_64/smp.c`, `smp_entry.asm` | Experimental (four CPUs in QEMU, `make test-smp`): APs started through Limine's MP request, each with its own stacks, TSS and LAPIC; per-CPU data by LAPIC id; IPIs (vector 0x33), TLB shootdowns for kernel pages, a stop on panic; boot stress test (`make test-smp`). Each AP runs threads and programs on its own LAPIC timer tick once the boot CPU's LAPIC timer is in use (with `lapictimer=off` they stay idle); device interrupts all go to CPU 0 |
 | Processes | `kernel/process/process.c` | Partial: one thread per program, own address space; a process table keeps each program's working directory and its exit status until collected; parent/child (only the spawner can wait); 8 open files each |
 | System calls | `kernel/process/syscall.c`, `kernel/process/usercopy.c` | Partial: 55 calls by `int 0x80` (see SYSCALL_ABI.md), every pointer checked; files and directories, `spawn` with an environment and standard I/O, `wait`, `kill`, pipes, `dup`, `mmap`/`munmap` with demand paging, TCP and UDP sockets; no `fork` or signals |
@@ -79,7 +79,7 @@ tested in QEMU only, never on real hardware.
 | Console and shell | `kernel/ui/console.c`, `kernel/ui/shell.c` | Implemented in the kernel (the shell that boots, and the fallback) |
 | User-space shell and init | `user/system/sh.c`, `user/system/init.c`, `user/utils/` | Implemented: `/sbin/init` starts `/bin/sh` (pipes, `<` `>` `>>`, `&`, `;`, quotes, variables, `$?`, built-ins); utilities in `/bin`. Typed as `sh` from the kernel shell, which still boots first |
 | Desktop | `kernel/ui/desktop.c`, `drivers/video/` | Partial: in the kernel; one window of each kind, stacked, moved, resized, minimized and maximized; PS/2 mouse and vmmouse. A second one is a program, `user/system/desk.c`, on the screen it takes through `kernel/ui/screen.c`: terminals and the state of the system |
-| Driver framework | | Missing: each driver is found and started by name from `kmain()` |
+| Driver framework | `drivers/pci/pci.c` | Partial: a PCI driver is an entry in a table, matched by ids or class ([PCI.md](hardware/PCI.md)); no removal, no hot-plug; other devices are started by name from `kmain()` |
 | USB | `drivers/usb/` | Partial ([USB.md](hardware/USB.md)): keyboards and mice on an xHCI controller's own ports; no hubs, no other devices |
 | IOMMU | `drivers/pci/iommu.c`, `lib/acpi/dmar.c` | Implemented for Intel VT-d ([PCI.md](hardware/PCI.md#dma-isolation)): a page table per device; no interrupt remapping, no AMD-Vi |
 | Tests | `tests/`, `Makefile`, `.github/workflows/ci.yml` | Host unit tests with sanitizers (47 suites), mtools interop, QEMU boot tests on two network cards, install, power, the PIC/PIT fallback, four CPUs, 22 fault-injection boots |
@@ -99,7 +99,7 @@ battery, the network receiver thread, then the shell. See [BOOT_PROCESS.md](hard
 
 Today the shell, the desktop, the text editor and every network service
 run in the kernel, as kernel threads. Only the programs in `user/` run in
-ring 3, through 52 system calls; among them a shell (`/bin/sh`, started by
+ring 3, through 55 system calls; among them a shell (`/bin/sh`, started by
 `/sbin/init`) with pipes and redirection, and the basic file utilities. What keeps the rest in the kernel:
 
 | To move to user space | Missing first |
