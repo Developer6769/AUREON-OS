@@ -12,6 +12,7 @@ of it is linked into programs too.
 | `crypto/` | SHA-256, ChaCha20, CRC-32, Base64, the accounts file and its password hashes |
 | `text/` | Line and text editors, terminal input, argument splitting, variables, wildcards, `diff`, `sort` and the like, expressions |
 | `font/` | Outlines of three fonts, drawn at any size with smooth edges (`test_outline`). `fonts.c` is made from Selawik and Cascadia Mono by `tools/make_fonts.py`, under the SIL Open Font License (`OFL.txt`) |
+| `art/` | The desktops' icons, wallpaper and color themes (`test_aurora`) |
 | `number/` | Decimal numbers with 15 digits, without an FPU |
 | `time/` | Calendar and time zones |
 | `acpi/` | The AML interpreter, and the MADT and DMAR tables |

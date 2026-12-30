@@ -147,6 +147,8 @@ KERNEL_SRCS := \
 	lib/text/glob.c \
 	lib/text/diff.c \
 	lib/time/calendar.c \
+	lib/art/aurora.c \
+	lib/art/pixel_art.c \
 	lib/net/weather.c \
 	lib/time/timezone.c \
 	lib/text/term_input.c \
@@ -191,6 +193,7 @@ UNIT_TEST_LINK_test_wait_list :=
 UNIT_TEST_LINK_test_block := kernel/fs/block.c
 UNIT_TEST_LINK_test_mount := kernel/fs/mount.c lib/fs/path.c
 UNIT_TEST_LINK_test_outline := lib/font/font.c lib/font/fonts.c
+UNIT_TEST_LINK_test_aurora := lib/art/aurora.c lib/art/pixel_art.c
 UNIT_TEST_LINK_test_decimal := lib/number/decimal.c
 UNIT_TEST_LINK_test_args := lib/text/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c

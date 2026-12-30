@@ -32,6 +32,8 @@
 #include "kernel/sched/waitq.h"
 #include "kernel/ui/console.h"
 #include "kernel/ui/screen.h"
+#include "lib/art/aurora.h"
+#include "lib/art/pixel_art.h"
 #include "lib/format.h"
 #include "lib/net/dns.h"
 #include "lib/net/http.h"
@@ -45,385 +47,22 @@
 
 #include <stdint.h>
 
-#define BAR_HEIGHT  34 /* the top bar and the bottom (status) bar */
-#define CELL_W      12 /* text cells, as on the console */
-#define CELL_H      18
-#define ICON_SCALE  3 /* 16x16 icon art drawn 48x48 */
-#define ICON_SIZE   (16 * ICON_SCALE)
-#define SLOT_W      120 /* an icon with its label */
-#define SLOT_H      104
-#define ROW_H       22 /* a line in a window */
-#define ESC         0x1b
-#define BACKSPACE   0x08
-#define DELETE_KEY  0x7f
-#define TEXT_MAX    4096
-#define TITLE_H     34 /* a window's title bar */
-#define FILES_MAX   192
-#define NAME_MAX    256 /* all of any name: a cut one would be another file */
-#define PATH_MAX    256
-#define TRANSPARENT 0xffffffffu
-
-/* clang-format off */
-static const char *const ICON_TERMINAL[16] = {
-    "................",
-    ".dddddddddddddd.",
-    ".dkkkkkkkkkkkkd.",
-    ".dkGkkkkkkkkkkd.",
-    ".dkkGkkkkkkkkkd.",
-    ".dkkkGkkkkkkkkd.",
-    ".dkkGkkkkkkkkkd.",
-    ".dkGkkkGGGGkkkd.",
-    ".dkkkkkkkkkkkkd.",
-    ".dkkkkkkkkkkkkd.",
-    ".dddddddddddddd.",
-    "......dggd......",
-    ".....ddggdd.....",
-    "...gggggggggg...",
-    "...dddddddddd...",
-    "................",
-};
-static const char *const ICON_FILES[16] = {
-    "................",
-    "................",
-    "..nnnnn.........",
-    ".nooooon........",
-    ".noooooonnnnnnn.",
-    ".nooooooooooooon",
-    ".nyyyyyyyyyyyyyn",
-    ".nyyyyyyyyyyyyyn",
-    ".nyyyyyyyyyyyyyn",
-    ".nyyyyyyyyyyyyyn",
-    ".nyyyyyyyyyyyyyn",
-    ".nyyyyyyyyyyyyyn",
-    ".nyyyyyyyyyyyyyn",
-    ".nnnnnnnnnnnnnnn",
-    "................",
-    "................",
-};
-static const char *const ICON_EDITOR[16] = {
-    "................",
-    "...ddddddddd....",
-    "...dwwwwwwwdd...",
-    "...dwwwwwwwwdd..",
-    "...dwbbbbbwwwd..",
-    "...dwwwwwwwwwd..",
-    "...dwbbbbbbbwd..",
-    "...dwwwwwwwwwd..",
-    "...dwbbbbbbwwd..",
-    "...dwwwwwwwwwd..",
-    "...dwbbbbbbbwd..",
-    "...dwwwwwwwwwd..",
-    "...dwbbbbwwwwd..",
-    "...dwwwwwwwwwd..",
-    "...ddddddddddd..",
-    "................",
-};
-static const char *const ICON_SYSTEM[16] = {
-    "................",
-    "................",
-    "...y.y.y.y.y....",
-    "..ddddddddddd...",
-    ".ydkkkkkkkkkdy..",
-    "..dkccccccckd...",
-    ".ydkcwwwwwckdy..",
-    "..dkcwwwwwckd...",
-    ".ydkcwwwwwckdy..",
-    "..dkcwwwwwckd...",
-    ".ydkccccccckdy..",
-    "..dkkkkkkkkkd...",
-    "..ddddddddddd...",
-    "...y.y.y.y.y....",
-    "................",
-    "................",
-};
-static const char *const ICON_NETWORK[16] = {
-    "................",
-    ".....dddddd.....",
-    "...ddBbBBbBdd...",
-    "..dbBbbBBbbBbd..",
-    "..dBBBBBBBBBBd..",
-    ".dbbBbbBBbbBbbd.",
-    ".dbBbbbBBbbbBbd.",
-    ".dBBBBBBBBBBBBd.",
-    ".dBBBBBBBBBBBBd.",
-    ".dbBbbbBBbbbBbd.",
-    ".dbbBbbBBbbBbbd.",
-    "..dBBBBBBBBBBd..",
-    "..dbBbbBBbbBbd..",
-    "...ddBbBBbBdd...",
-    ".....dddddd.....",
-    "................",
-};
-static const char *const ICON_CALENDAR[16] = {
-    "................",
-    "...d......d.....",
-    ".rrdrrrrrrdrrrr.",
-    ".rrrrrrrrrrrrrr.",
-    ".rrrrrrrrrrrrrr.",
-    ".wwwwwwwwwwwwww.",
-    ".wkwkwkwkwkwkww.",
-    ".wwwwwwwwwwwwww.",
-    ".wkwkwkwkwkwkww.",
-    ".wwwwwwwwwwwwww.",
-    ".wkwkwkwrrwkwww.",
-    ".wwwwwwwrrwwwww.",
-    ".wkwkwkwkwkwwww.",
-    ".wwwwwwwwwwwwww.",
-    ".gggggggggggggg.",
-    "................",
-};
-static const char *const ICON_CALCULATOR[16] = {
-    "................",
-    "..dddddddddddd..",
-    "..dggggggggggd..",
-    "..dgggggggkggd..",
-    "..dggggggggggd..",
-    "..dddddddddddd..",
-    "..dwwdwwdwwrrd..",
-    "..dwwdwwdwwrrd..",
-    "..dddddddddddd..",
-    "..dwwdwwdwwrrd..",
-    "..dwwdwwdwwrrd..",
-    "..dddddddddddd..",
-    "..dwwdwwdwwrrd..",
-    "..dwwdwwdwwrrd..",
-    "..dddddddddddd..",
-    "................",
-};
-static const char *const ICON_STARFALL[16] = {
-    "................",
-    ".......oo....w..",
-    "......oyyo......",
-    "......oyyo......",
-    ".....oyyyyo.....",
-    "ooooooyyyyoooooo",
-    "oyyyyyyyyyyyyyyo",
-    ".oyyyyyyyyyyyyo.",
-    "..oyyyyyyyyyyo..",
-    "...oyyyyyyyyo...",
-    "...oyyyyyyyyo...",
-    "..oyyyyooyyyyo..",
-    "..oyyyo..oyyyo..",
-    ".oyyo......oyyo.",
-    ".ooo........ooo.",
-    "................",
-};
-static const char *const ICON_WORM[16] = {
-    "................",
-    "................",
-    "..........GGG...",
-    ".........GlllG..",
-    "........GlllkkG.",
-    "........GllllllG",
-    "........GllGGGG.",
-    "..GGGG..GllG....",
-    ".GllllG.GllG....",
-    "GllGGllGGllG....",
-    "GllG.GlllllG....",
-    "GllG..GlllG.....",
-    ".GlG...GGG......",
-    "..GlG...........",
-    "...GG...........",
-    "................",
-};
-static const char *const ICON_LIFE[16] = {
-    "................",
-    ".ddd.ddd.lll.ddd",
-    ".ddd.ddd.lll.ddd",
-    ".ddd.ddd.lll.ddd",
-    "................",
-    ".lll.ddd.lll.ddd",
-    ".lll.ddd.lll.ddd",
-    ".lll.ddd.lll.ddd",
-    "................",
-    ".ddd.lll.lll.ddd",
-    ".ddd.lll.lll.ddd",
-    ".ddd.lll.lll.ddd",
-    "................",
-    ".ddd.ddd.ddd.lll",
-    ".ddd.ddd.ddd.lll",
-    ".ddd.ddd.ddd.lll",
-};
-static const char *const ICON_POWER[16] = {
-    "................",
-    ".......rr.......",
-    ".......rr.......",
-    "...rr..rr..rr...",
-    "..rrr..rr..rrr..",
-    "..rrr..rr..rrr..",
-    ".rrr...rr...rrr.",
-    ".rrr...rr...rrr.",
-    ".rr....rr....rr.",
-    ".rrr........rrr.",
-    ".rrr........rrr.",
-    "..rrr......rrr..",
-    "..rrrr....rrrr..",
-    "...rrrrrrrrrr...",
-    ".....rrrrrr.....",
-    "................",
-};
-static const char *const ICON_NOTES[16] = {
-    "................",
-    "..yyyyyyyyyyy...",
-    "..yyyyyyyyyyy...",
-    "..yynnnnnnnyy...",
-    "..yyyyyyyyyyy...",
-    "..yynnnnnnnyy...",
-    "..yyyyyyyyyyy...",
-    "..yynnnnnyyyy...",
-    "..yyyyyyyyyyy...",
-    "..yynnnnnnnyy...",
-    "..yyyyyyyyyyy...",
-    "..yyyyyyyyyoo...",
-    "..yyyyyyyyoo....",
-    "..yyyyyyyoo.....",
-    "................",
-    "................",
-};
-static const char *const ICON_TASKS[16] = {
-    "................",
-    ".dddddddddddddd.",
-    ".dkkkkkkkkkkkkd.",
-    ".dkkkkkkkkkklkd.",
-    ".dkkkkkkklkklkd.",
-    ".dkkkklkklkklkd.",
-    ".dkkkklkkGkkGkd.",
-    ".dklkkGkkGkkGkd.",
-    ".dkGkkGkkGkkGkd.",
-    ".dkkkkkkkkkkkkd.",
-    ".dddddddddddddd.",
-    "......dggd......",
-    ".....ddggdd.....",
-    "...gggggggggg...",
-    "...dddddddddd...",
-    "................",
-};
-static const char *const ICON_MONITOR[16] = {
-    "................",
-    ".dddddddddddddd.",
-    ".dkkkkkkkkkkkkd.",
-    ".dkkkkckkkkkkkd.",
-    ".dkkkkckkkkkkkd.",
-    ".dkkkcckkkkkkkd.",
-    ".dkkkckckkkkkkd.",
-    ".dccckckcckcccd.",
-    ".dkkkkkckkckkkd.",
-    ".dkkkkkckkkkkkd.",
-    ".dkkkkkkkkkkkkd.",
-    ".dddddddddddddd.",
-    "......dggd......",
-    "...gggggggggg...",
-    "...dddddddddd...",
-    "................",
-};
-static const char *const ICON_THEMES[16] = {
-    "................",
-    ".....nnnnnn.....",
-    "...nnyyyyyynn...",
-    "..nyyrryyyyyyn..",
-    ".nyyyrryyybbyyn.",
-    ".nyyyyyyyybbyyn.",
-    "nyyGGyyyyyyyyyyn",
-    "nyyGGyyyyyyyyyyn",
-    "nyyyyyyyyyyyyyn.",
-    "nyyyyyyyyynnnn..",
-    ".nyyccyyyn......",
-    ".nyyccyyyn......",
-    "..nyyyyyyyn.....",
-    "...nnyyyyyn.....",
-    ".....nnnnn......",
-    "................",
-};
-static const char *const ICON_ABOUT[16] = {
-    "................",
-    ".....bbbbbb.....",
-    "...bbbbbbbbbb...",
-    "..bbbbbwwbbbbb..",
-    "..bbbbbwwbbbbb..",
-    ".bbbbbbbbbbbbbb.",
-    ".bbbbbwwwbbbbbb.",
-    ".bbbbbbwwbbbbbb.",
-    ".bbbbbbwwbbbbbb.",
-    ".bbbbbbwwbbbbbb.",
-    "..bbbbbwwbbbbb..",
-    "..bbbbwwwwbbbb..",
-    "...bbbbbbbbbb...",
-    ".....bbbbbb.....",
-    "................",
-    "................",
-};
-static const char *const ICON_RESTART[16] = {
-    "................",
-    ".....cccccc.....",
-    "...cccccccccc...",
-    "..ccc......ccc..",
-    ".ccc.....ccccccc",
-    ".cc.......ccccc.",
-    ".cc........ccc..",
-    ".cc.........c...",
-    ".cc.............",
-    ".cc..........cc.",
-    ".ccc........ccc.",
-    "..ccc......ccc..",
-    "...cccccccccc...",
-    ".....cccccc.....",
-    "................",
-    "................",
-};
-static const char *const ICON_FILE[16] = {
-    "................",
-    "...ddddddd......",
-    "...dwwwwwdd.....",
-    "...dwwwwwdwd....",
-    "...dwwwwwddddd..",
-    "...dwggggwwwwd..",
-    "...dwwwwwwwwwd..",
-    "...dwgggggggwd..",
-    "...dwwwwwwwwwd..",
-    "...dwggggggwwd..",
-    "...dwwwwwwwwwd..",
-    "...dwgggggggwd..",
-    "...dwwwwwwwwwd..",
-    "...dwwwwwwwwwd..",
-    "...ddddddddddd..",
-    "................",
-};
-/* clang-format on */
-
-/* The colors of the icon art's letters. */
-static uint32_t art_color(char c)
-{
-    switch (c) {
-    case 'k':
-        return 0x10131c;
-    case 'd':
-        return 0x3c4258;
-    case 'g':
-        return 0x9aa0b4;
-    case 'w':
-        return 0xf2f4f8;
-    case 'b':
-        return 0x2f6fd8;
-    case 'B':
-        return 0x8cc4ff;
-    case 'c':
-        return 0x4fd2e8;
-    case 'y':
-        return 0xfacc3c;
-    case 'o':
-        return 0xe8902a;
-    case 'n':
-        return 0xb87418;
-    case 'r':
-        return 0xe84a4a;
-    case 'G':
-        return 0x2f9e52;
-    case 'l':
-        return 0x8af07a;
-    default:
-        return TRANSPARENT;
-    }
-}
+#define BAR_HEIGHT 34 /* the top bar and the bottom (status) bar */
+#define CELL_W     12 /* text cells, as on the console */
+#define CELL_H     18
+#define ICON_SCALE 3 /* 16x16 icon art drawn 48x48 */
+#define ICON_SIZE  (16 * ICON_SCALE)
+#define SLOT_W     120 /* an icon with its label */
+#define SLOT_H     104
+#define ROW_H      22 /* a line in a window */
+#define ESC        0x1b
+#define BACKSPACE  0x08
+#define DELETE_KEY 0x7f
+#define TEXT_MAX   4096
+#define TITLE_H    34 /* a window's title bar */
+#define FILES_MAX  192
+#define NAME_MAX   256 /* all of any name: a cut one would be another file */
+#define PATH_MAX   256
 
 /* What an icon opens. LEAVE to RUN are the windows; LEAVE is none of them. */
 enum action { LEAVE, FILES, SYSTEM, NETWORK, MONITOR, TASKS, CALENDAR, THEMES, CALCULATOR, RUN };
@@ -438,48 +77,33 @@ struct icon {
 };
 
 static const struct icon icons[] = {
-    {"Terminal", ICON_TERMINAL, "Terminal - back to the AUREON shell", LEAVE, NULL, false},
-    {"Files", ICON_FILES, "Files - browse folders and files", FILES, NULL, false},
-    {"Editor", ICON_EDITOR, "Editor - write notes in /home/notes.txt", RUN, "edit /home/notes.txt",
+    {"Terminal", ART_TERMINAL, "Terminal - back to the AUREON shell", LEAVE, NULL, false},
+    {"Files", ART_FILES, "Files - browse folders and files", FILES, NULL, false},
+    {"Editor", ART_EDITOR, "Editor - write notes in /home/notes.txt", RUN, "edit /home/notes.txt",
      false},
-    {"System", ICON_SYSTEM, "System - processor, memory, battery, disk", SYSTEM, NULL, false},
-    {"Network", ICON_NETWORK, "Network - addresses, traffic, ping", NETWORK, NULL, false},
-    {"Calendar", ICON_CALENDAR, "Calendar - month by month", CALENDAR, NULL, false},
-    {"Starfall", ICON_STARFALL, "Starfall - catch the stars, dodge the rocks", RUN, "starfall",
+    {"System", ART_SYSTEM, "System - processor, memory, battery, disk", SYSTEM, NULL, false},
+    {"Network", ART_NETWORK, "Network - addresses, traffic, ping", NETWORK, NULL, false},
+    {"Calendar", ART_CALENDAR, "Calendar - month by month", CALENDAR, NULL, false},
+    {"Starfall", ART_STARFALL, "Starfall - catch the stars, dodge the rocks", RUN, "starfall",
      false},
-    {"Worm", ICON_WORM, "Worm - steer the worm to the food", RUN, "worm", false},
-    {"Life", ICON_LIFE, "Life - Conway's Game of Life", RUN, "life", false},
-    {"Notes", ICON_NOTES, "Notes - the notes in /home/notes.txt", RUN, "note", true},
-    {"Tasks", ICON_TASKS, "Tasks - what runs, its CPU use, and ending it", TASKS, NULL, false},
-    {"Monitor", ICON_MONITOR, "Monitor - processor, memory and network, live", MONITOR, NULL,
-     false},
-    {"Themes", ICON_THEMES, "Themes - the wallpaper and its colors", THEMES, NULL, false},
-    {"Calculator", ICON_CALCULATOR, "Calculator - whole numbers, 64 bits", CALCULATOR, NULL, false},
-    {"About", ICON_ABOUT, "About - this system at a glance", RUN, "neofetch", true},
-    {"Restart", ICON_RESTART, "Restart - restart the computer", RUN, "reboot", false},
-    {"Shut down", ICON_POWER, "Shut down - turn the computer off", RUN, "shutdown", false},
+    {"Worm", ART_WORM, "Worm - steer the worm to the food", RUN, "worm", false},
+    {"Life", ART_LIFE, "Life - Conway's Game of Life", RUN, "life", false},
+    {"Notes", ART_NOTES, "Notes - the notes in /home/notes.txt", RUN, "note", true},
+    {"Tasks", ART_TASKS, "Tasks - what runs, its CPU use, and ending it", TASKS, NULL, false},
+    {"Monitor", ART_MONITOR, "Monitor - processor, memory and network, live", MONITOR, NULL, false},
+    {"Themes", ART_THEMES, "Themes - the wallpaper and its colors", THEMES, NULL, false},
+    {"Calculator", ART_CALCULATOR, "Calculator - whole numbers, 64 bits", CALCULATOR, NULL, false},
+    {"About", ART_ABOUT, "About - this system at a glance", RUN, "neofetch", true},
+    {"Restart", ART_RESTART, "Restart - restart the computer", RUN, "reboot", false},
+    {"Shut down", ART_POWER, "Shut down - turn the computer off", RUN, "shutdown", false},
 };
 #define ICON_COUNT (sizeof icons / sizeof icons[0])
 
 /* ---- Themes ------------------------------------------------------------- */
 
-struct theme {
-    const char *name;
-    uint32_t sky_top, sky_bottom;
-    uint32_t high, high_edge, low; /* the two curtains of light */
-    uint32_t hills;
-    uint32_t accent, accent_text; /* lines, and headings */
-};
-static const struct theme themes[] = {
-    {"Aurora", 0x080b20, 0x2a1748, 0x34e6a0, 0x9cffd0, 0xb45cff, 0x0b0e1e, 0x34e6a0, 0x7ff0c0},
-    {"Sunset", 0x1b1038, 0xc4553f, 0xff9a4a, 0xffe0a0, 0xff4f7a, 0x1a0c1e, 0xff9a4a, 0xffc890},
-    {"Ocean", 0x04121f, 0x0a4a66, 0x2fc4e8, 0xb0f4ff, 0x2f6fd8, 0x03101a, 0x2fc4e8, 0x8ce8ff},
-    {"Rose", 0x160a1c, 0x4a1a3c, 0xff6fb0, 0xffd0e6, 0x8a6cff, 0x12081a, 0xff6fb0, 0xffb0d4},
-    {"Graphite", 0x101216, 0x2a2e36, 0x7a8494, 0xd0d6e0, 0x505a6c, 0x0a0c10, 0x9aa8c0, 0xc8d2e4},
-};
-#define THEME_COUNT (sizeof themes / sizeof themes[0])
+#define THEME_COUNT AURORA_THEMES
 static size_t theme_chosen;
-#define THEME (&themes[theme_chosen])
+#define THEME (&aurora_themes[theme_chosen])
 
 /* ---- Pixels ------------------------------------------------------------- */
 
@@ -600,30 +224,12 @@ static void draw_art(int32_t x, int32_t y, const char *const art[16], int32_t sc
 {
     for (int32_t row = 0; row < 16; row++) {
         for (int32_t column = 0; column < 16; column++) {
-            const uint32_t color = art_color(art[row][column]);
-            if (color != TRANSPARENT) {
+            const uint32_t color = pixel_art_color(art[row][column]);
+            if (color != PIXEL_ART_CLEAR) {
                 fill(x + column * scale, y + row * scale, scale, scale, color);
             }
         }
     }
-}
-
-/* ---- The wallpaper: a night sky with an aurora over dark hills ----------- */
-
-static const int8_t SINE[64] = {
-    0,    12,   25,   37,   49,   60,   71,   81,  90,  98,  106,  112,  117,  122,  125,  126,
-    127,  126,  125,  122,  117,  112,  106,  98,  90,  81,  71,   60,   49,   37,   25,   12,
-    0,    -12,  -25,  -37,  -49,  -60,  -71,  -81, -90, -98, -106, -112, -117, -122, -125, -126,
-    -127, -126, -125, -122, -117, -112, -106, -98, -90, -81, -71,  -60,  -49,  -37,  -25,  -12,
-};
-
-/* The sine of `x` along waves `length` pixels long, times `size` pixels;
- * `shift` is in 64ths of a wave. Between the table's points, a line. */
-static int32_t wave(uint32_t x, uint32_t length, uint32_t shift, int32_t size)
-{
-    const uint32_t phase = x * 64 * 256 / length + shift * 256; /* a full turn is 64 * 256 */
-    const int32_t a = SINE[(phase >> 8) & 63], b = SINE[((phase >> 8) + 1) & 63];
-    return (a * 256 + (b - a) * (int32_t)(phase & 255)) * size / (127 * 256);
 }
 
 static uint32_t lerp(uint32_t a, uint32_t b, uint32_t t, uint32_t range)
@@ -633,41 +239,7 @@ static uint32_t lerp(uint32_t a, uint32_t b, uint32_t t, uint32_t range)
 
 static void draw_wallpaper(void)
 {
-    const struct theme *t = THEME;
-    const int32_t h = (int32_t)height;
-    const int32_t tall = h / 5; /* how far the light reaches up */
-    for (uint32_t x = 0; x < width; x++) {
-        /* Two curtains of light in soft vertical rays, and the hills. */
-        const int32_t high = h * 30 / 100 + wave(x, 760, 0, h / 16) + wave(x, 230, 9, h / 50);
-        const int32_t low = h * 44 / 100 + wave(x, 520, 20, h / 22);
-        const int32_t hills = h * 84 / 100 + wave(x, 610, 5, h / 28) + wave(x, 170, 30, h / 90);
-        const int32_t rays = 128 + wave(x, 61, 3, 20) + wave(x, 23, 11, 12); /* 96..160 */
-        for (int32_t y = 0; y < h; y++) {
-            uint32_t c = lerp(t->sky_top, t->sky_bottom, (uint32_t)y, (uint32_t)h);
-            /* Stars, scattered by a hash of the position. */
-            const uint32_t hash = (x * 73856093u) ^ ((uint32_t)y * 19349663u);
-            if (y < hills && hash % 997u == 0) {
-                c = mix(c, 0xffffff, 120 + hash % 135u);
-            }
-            if (y <= high && y > high - tall) {
-                c = mix(c, y > high - 6 ? t->high_edge : t->high,
-                        (uint32_t)(150 * (tall - (high - y)) / tall * rays / 160));
-            } else if (y > high && y < high + 14) {
-                c = mix(c, t->high, (uint32_t)(150 * (14 - (y - high)) / 14 * rays / 160));
-            }
-            if (y <= low && y > low - tall / 2) {
-                c = mix(c, t->low,
-                        (uint32_t)(90 * (tall / 2 - (low - y)) / (tall / 2) * rays / 160));
-            } else if (y > low && y < low + 40) {
-                c = mix(c, t->low, (uint32_t)(90 * (40 - (y - low)) / 40 * rays / 160));
-            }
-            if (y >= hills) {
-                c = lerp(t->hills, mix(t->hills, 0, 140), (uint32_t)(y - hills),
-                         (uint32_t)(h - hills + 1));
-            }
-            wallpaper[(size_t)y * width + x] = c;
-        }
-    }
+    aurora_draw(wallpaper, width, height, 1, theme_chosen);
 }
 
 /* ---- Showing the back buffer, and the pointer over it ------------------ */
@@ -1344,8 +916,7 @@ static void draw_files(void)
             round_rect(x - 4, row_y - 1, w + 8, ROW_H, 5, 0x2c5aa8, 255);
         }
         const struct entry *e = &entries[i];
-        draw_art(x, row_y + 2, e->directory ? ICON_FILES : (programs ? ICON_TERMINAL : ICON_FILE),
-                 1);
+        draw_art(x, row_y + 2, e->directory ? ART_FILES : (programs ? ART_TERMINAL : ART_FILE), 1);
         draw_text(x + 24, row_y + 1, e->name, e->directory ? 0x8cc4ff : 0xe8ecf4,
                   (size_t)(w - 24 - 130) / CELL_W);
         if (!e->directory) {
@@ -1627,7 +1198,7 @@ static void draw_themes(void)
     int32_t x, y, w;
     draw_window_frame(THEMES, "Themes", &x, &y, &w);
     for (size_t i = 0; i < THEME_COUNT; i++) {
-        const struct theme *t = &themes[i];
+        const struct aurora_theme *t = &aurora_themes[i];
         const int32_t row_y = y + (int32_t)i * THEME_ROW;
         if (i == theme_chosen) {
             round_rect(x - 4, row_y - 2, w + 8, THEME_ROW - 2, 6, 0x2c5aa8, 255);
@@ -2380,7 +1951,7 @@ static void load_theme(void)
     }
     name[size] = '\0';
     for (size_t i = 0; i < THEME_COUNT; i++) {
-        if (strcmp(name, themes[i].name) == 0) {
+        if (strcmp(name, aurora_themes[i].name) == 0) {
             theme_chosen = i;
         }
     }
