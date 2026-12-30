@@ -49,6 +49,13 @@ int canvas_corner(int radius, int x, int y);
 int canvas_text(struct canvas *c, struct text_style style, int x, int y, int room, const char *text,
                 unsigned int color);
 
+/* The same in the console's letters, each of their pixels `scale` pixels
+ * square: a character is 6 of those wide and 9 high. */
+#define PIXEL_TEXT_W 6
+#define PIXEL_TEXT_H 9
+int canvas_pixel_text(struct canvas *c, int scale, int x, int y, int room, const char *text,
+                      unsigned int color);
+
 /* One character, with its top at `y`. */
 void canvas_char(struct canvas *c, struct text_style style, int x, int y, char character,
                  unsigned int color);

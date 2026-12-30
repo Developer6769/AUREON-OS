@@ -3,16 +3,18 @@
  */
 #include "app.h"
 
+#include "lib/art/aurora.h"
 #include "lib/text/key_codes.h"
 
 const struct text_style app_plain = {&font_ui, 14 * 64}, app_bold = {&font_ui_bold, 14 * 64},
                         app_small = {&font_ui, 12 * 64}, app_large = {&font_ui, 24 * 64},
                         app_fixed = {&font_mono, 983}; /* 9 by 18 */
 
-static const struct app_colors light = {0xffffff, 0xf3f5f8, 0xffffff, 0xcdd3dc, 0x1b1b1b,
-                                        0x5f6368, 0x005fb8, 0xffffff, 0xe6edf6, 0xcfe3f8};
-static const struct app_colors night = {0x191919, 0x232323, 0x2c2c2c, 0x444444, 0xf5f5f5,
-                                        0xa0a4ac, 0x60c0ff, 0x08131f, 0x333333, 0x26455f};
+/* The accent of the dark one is the theme's. */
+static const struct app_colors light = {0xffffff, 0xf0f2f8, 0xffffff, 0xc4cad8, 0x161a2a,
+                                        0x5a6280, 0x2f6fd8, 0xffffff, 0xe2e8f6, 0xc4d8f8};
+static struct app_colors night = {0x161a2a, 0x1a1f34, 0x0d1020, 0x363e58, 0xe8ecf4,
+                                  0x8088a8, 0x34e6a0, 0x0b0e1e, 0x242b48, 0x2c5aa8};
 
 /* The compiler calls these for large variables, and there is no C library. */
 void *memset(void *to, int value, size_t size);
@@ -59,6 +61,8 @@ static void take_size(struct app *a)
     const int w = a->window->width, h = a->window->height;
     a->width = w < 1 ? 1 : w > WINDOW_WIDTH_MAX ? WINDOW_WIDTH_MAX : w;
     a->height = h < 1 ? 1 : h > WINDOW_HEIGHT_MAX ? WINDOW_HEIGHT_MAX : h;
+    const int theme = a->window->wallpaper;
+    night.accent = aurora_themes[theme >= 0 && theme < AURORA_THEMES ? theme : 0].accent;
     a->colors = a->window->dark ? &night : &light;
 }
 

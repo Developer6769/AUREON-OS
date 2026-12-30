@@ -3,7 +3,10 @@
  * about itself.
  */
 #include "app.h"
-#include "wallpaper.h"
+#include "lib/art/aurora.h"
+
+#define SMALL_W 128 /* a tenth of the usual screen */
+#define SMALL_H 80
 
 enum section { LOOK, NETWORK, TIME, ABOUT, SECTIONS };
 
@@ -45,46 +48,45 @@ static int show_file(struct app *a, const char *path, int x, int y, int split)
 static void show_look(struct app *a, int x)
 {
     static const char *const names[] = {"Light", "Dark"};
-    static const char *const kinds[WALLPAPERS] = {"0", "1", "2", "3"};
-    static unsigned int small[WALLPAPERS][72 * 112];
-    static int drawn_for = -1;
+    static const char *const kinds[AURORA_THEMES] = {"0", "1", "2", "3", "4"};
+    static unsigned int small[AURORA_THEMES][SMALL_W * SMALL_H];
+    static int drawn;
     const int dark = a->window->dark != 0;
-    if (drawn_for != dark) {
-        for (int i = 0; i < WALLPAPERS; i++) {
-            wallpaper_draw(small[i], 112, 72, i, dark);
-        }
-        drawn_for = dark;
+    for (int i = 0; i < AURORA_THEMES && !drawn; i++) {
+        aurora_draw(small[i], SMALL_W, SMALL_H, 10, (size_t)i);
     }
-    app_text(a, app_bold, x, 74, 300, "Mode", a->colors->text);
-    for (int i = 0; i < 2; i++) {
-        const struct rectangle r = {x + i * 110, 100, 100, 34};
-        if (app_button(a, r, names[i], i == dark ? APP_ACCENT : APP_BUTTON)) {
-            window_ask(a->window, "theme ", i == 1 ? "dark" : "light");
-        }
-    }
-    app_text(a, app_bold, x, 160, 300, "Background", a->colors->text);
-    for (int i = 0; i < WALLPAPERS; i++) {
-        const struct rectangle r = {x + i % 4 * 126, 186, 118, 78};
+    drawn = 1;
+    app_text(a, app_bold, x, 74, 300, "Colors of the theme", a->colors->text);
+    for (int i = 0; i < AURORA_THEMES; i++) {
+        const struct rectangle r = {x + i % 3 * 146, 100 + i / 3 * 114, SMALL_W + 6, SMALL_H + 6};
         const int over = app_over(a, r), chosen = a->window->wallpaper == i;
-        canvas_round(&a->canvas, r, 5,
+        canvas_round(&a->canvas, r, 3,
                      chosen ? a->colors->accent
                      : over ? a->colors->dim
                             : a->colors->border,
                      255);
-        for (int row = 0; row < 72; row++) {
-            for (int column = 0; column < 112; column++) {
+        for (int row = 0; row < SMALL_H; row++) {
+            for (int column = 0; column < SMALL_W; column++) {
                 const int px = r.x + 3 + column, py = r.y + 3 + row;
                 if (px < a->width && py < a->height) {
                     a->canvas.pixels[(long)py * a->canvas.width + px] =
-                        small[i][row * 112 + column];
+                        small[i][row * SMALL_W + column];
                 }
             }
         }
+        app_text(a, app_small, r.x, r.y + r.h + 4, r.w, aurora_themes[i].name, a->colors->dim);
         if (over && a->pressed) {
             window_ask(a->window, "wallpaper ", kinds[i]);
         }
     }
-    app_text(a, app_small, x, 284, a->width - x - 10, "Both are kept in your home folder.",
+    app_text(a, app_bold, x, 334, 120, "Inside windows", a->colors->text);
+    for (int i = 0; i < 2; i++) {
+        const struct rectangle r = {x + 130 + i * 110, 326, 100, 34};
+        if (app_button(a, r, names[i], i == dark ? APP_ACCENT : APP_BUTTON)) {
+            window_ask(a->window, "theme ", i == 1 ? "dark" : "light");
+        }
+    }
+    app_text(a, app_small, x, 368, a->width - x - 10, "Both are kept in your home folder.",
              a->colors->dim);
 }
 
@@ -92,7 +94,7 @@ static void page(struct app *a)
 {
     static const char *const names[SECTIONS] = {"Personalization", "Network", "Date and time",
                                                 "About"};
-    static const enum icon icons[SECTIONS] = {ICON_THEME, ICON_NETWORK, ICON_TEXT, ICON_SYSTEM};
+    static const enum icon icons[SECTIONS] = {ICON_THEME, ICON_NETWORK, ICON_CALENDAR, ICON_ABOUT};
     canvas_fill(&a->canvas, 0, 0, 200, a->height, a->colors->panel);
     for (int i = 0; i < SECTIONS; i++) {
         const struct rectangle r = {8, 16 + 40 * i, 184, 36};

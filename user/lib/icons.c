@@ -3,6 +3,8 @@
  */
 #include "icons.h"
 
+#include "lib/art/pixel_art.h"
+
 /* A picture's own measure: 24 parts across. */
 #define PARTS 24
 
@@ -69,6 +71,30 @@ static void ring(const struct place *p, int middle_x, int middle_y, int outer, i
     }
 }
 
+static const char *const *const arts[ICON_PROGRAM] = {
+    [ICON_FILES] = ART_FILES,   [ICON_TERMINAL] = ART_TERMINAL, [ICON_CALCULATOR] = ART_CALCULATOR,
+    [ICON_TASKS] = ART_TASKS,   [ICON_PAINT] = ART_THEMES,      [ICON_NOTEPAD] = ART_EDITOR,
+    [ICON_SETTINGS] = ART_GEAR, [ICON_TEXT] = ART_FILE,         [ICON_CALENDAR] = ART_CALENDAR,
+    [ICON_ABOUT] = ART_ABOUT,   [ICON_STARFALL] = ART_STARFALL, [ICON_WORM] = ART_WORM,
+    [ICON_LIFE] = ART_LIFE,     [ICON_RESTART] = ART_RESTART,   [ICON_OFF] = ART_POWER,
+};
+
+/* As large as fits with whole pixels, in the middle. */
+static void draw_art(const struct place *p, const char *const art[PIXEL_ART_SIZE])
+{
+    const int scale = p->size < PIXEL_ART_SIZE ? 1 : p->size / PIXEL_ART_SIZE;
+    const int off = (p->size - scale * PIXEL_ART_SIZE) / 2;
+    for (int row = 0; row < PIXEL_ART_SIZE; row++) {
+        for (int column = 0; column < PIXEL_ART_SIZE; column++) {
+            const unsigned int color = pixel_art_color(art[row][column]);
+            if (color != PIXEL_ART_CLEAR) {
+                canvas_fill(p->c, p->x + off + column * scale, p->y + off + row * scale, scale,
+                            scale, color);
+            }
+        }
+    }
+}
+
 void icon_draw(struct canvas *c, enum icon icon, int x, int y, int size, char letter,
                unsigned int color)
 {
@@ -76,62 +102,12 @@ void icon_draw(struct canvas *c, enum icon icon, int x, int y, int size, char le
     if (canvas_common((struct rectangle){x, y, size, size}, c->clip).w == 0) {
         return;
     }
+    if (icon < ICON_PROGRAM) {
+        draw_art(p, arts[icon]);
+        return;
+    }
     switch (icon) {
-    case ICON_START: /* AUREON's A */
-        shade(p, 1, 1, 22, 22, 6, 0x4fd8c0, 0x3b5bdb);
-        letters(p, &font_ui_bold, 17, "A", 0xffffff);
-        break;
-    case ICON_FILES:
-        block(p, 2, 4, 10, 6, 2, 0xd9962a);
-        block(p, 2, 6, 20, 14, 2, 0xe0a030);
-        shade(p, 2, 9, 20, 12, 2, 0xffd968, 0xf5bb3a);
-        break;
-    case ICON_TERMINAL:
-        shade(p, 1, 3, 22, 18, 3, 0x4a5160, 0x23272f);
-        block(p, 1, 3, 22, 3, 1, 0x7b8496);
-        letters(p, &font_mono, 11, ">_", 0xffffff);
-        break;
-    case ICON_CALCULATOR:
-        shade(p, 3, 1, 18, 22, 3, 0x5a6472, 0x3a414c);
-        block(p, 6, 4, 12, 5, 1, 0x9fe3d0);
-        for (int i = 0; i < 9; i++) {
-            block(p, 6 + i % 3 * 5, 11 + i / 3 * 4, 3, 3, 1, i == 8 ? 0x4cc2ff : 0xe8ecf2);
-        }
-        break;
-    case ICON_SYSTEM:
-        shade(p, 1, 2, 22, 20, 4, 0x3aa0e8, 0x1c5fb0);
-        block(p, 5, 13, 3, 5, 1, 0xffffff);
-        block(p, 10, 6, 3, 12, 1, 0xffffff);
-        block(p, 15, 10, 3, 8, 1, 0xffffff);
-        break;
-    case ICON_PAINT:
-        ring(p, 96, 96, 88, 0, 0, 0xf4ead8);
-        ring(p, 68, 60, 18, 0, 0, 0xe04040);
-        ring(p, 118, 56, 18, 0, 0, 0x3070e0);
-        ring(p, 142, 98, 18, 0, 0, 0x40a040);
-        ring(p, 62, 112, 18, 0, 0, 0xe0b020);
-        break;
-    case ICON_NOTEPAD:
-        shade(p, 3, 2, 18, 20, 2, 0x7cc8f5, 0x3a8fd8);
-        block(p, 5, 5, 14, 16, 1, 0xffffff);
-        for (int i = 0; i < 4; i++) {
-            block(p, 7, 8 + 3 * i, i == 3 ? 6 : 10, 1, 0, 0x7a8899);
-        }
-        break;
-    case ICON_SETTINGS:
-        shade(p, 1, 1, 22, 22, 5, 0x8a94a6, 0x566072);
-        for (int i = 0; i < 3; i++) { /* sliders */
-            static const int knobs[] = {13, 6, 11};
-            block(p, 5, 6 + 5 * i, 14, 2, 1, 0xc8d0dc);
-            block(p, knobs[i], 5 + 5 * i, 4, 4, 2, 0xffffff);
-        }
-        break;
-    case ICON_TEXT:
-        block(p, 4, 2, 16, 20, 2, 0x9aa6b6);
-        block(p, 5, 3, 14, 18, 1, 0xffffff);
-        for (int i = 0; i < 4; i++) {
-            block(p, 7, 7 + 3 * i, i == 3 ? 6 : 10, 1, 0, 0x7a8899);
-        }
+    default:
         break;
     case ICON_PROGRAM: {
         static const unsigned int colors[] = {0x7a5cd0, 0x2f8f6f, 0xb8543a, 0x3a6fc0, 0x9a4a90};
@@ -160,18 +136,11 @@ void icon_draw(struct canvas *c, enum icon icon, int x, int y, int size, char le
         }
         break;
     case ICON_NETWORK:
-    case ICON_NO_NETWORK:
         /* A screen with a cable. */
         block(p, 3, 4, 18, 12, 2, color);
         block(p, 5, 6, 14, 8, 1, canvas_mix(color, 0x808080, 200));
         block(p, 11, 16, 2, 3, 0, color);
         block(p, 6, 19, 12, 2, 1, color);
-        if (icon == ICON_NO_NETWORK) {
-            for (int i = 0; i < 9; i++) {
-                block(p, 14 + i, 13 + i, 2, 2, 1, 0xff6b6b);
-                block(p, 22 - i, 13 + i, 2, 2, 1, 0xff6b6b);
-            }
-        }
         break;
     }
 }

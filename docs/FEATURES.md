@@ -82,10 +82,11 @@ firmware and Limine into its own C kernel, which:
   and shows up to six windows, each with a program: terminals with a shell
   (Ctrl+T) and the applications Files (go through folders, open, make, delete),
   Notepad (asks before changes are lost), Calculator (decimals of 15 digits),
-  Task Manager (load of each program, graphs, End task) and Settings (light or
-  dark, the background, both kept; network, time, about the system). Its bar has the open
-  programs, the network and the clock, and Start, which finds programs by name
-  and turns the machine off. Windows are moved, resized by any edge, minimized,
+  Task Manager (load of each program, graphs, End task) and Settings (five color
+  themes, light or dark windows, both kept; network, time, about the system).
+  It looks like the kernel's desktop: icons, the aurora, the time in a panel, and a
+  bar with the open programs, the network and the clock, and Start, which finds
+  programs by name and turns the machine off. Windows are moved, resized by any edge, minimized,
   maximized, and put on a half or a quarter of the screen by dropping them at
   its edge or with the logo key and an arrow; Alt+Tab chooses one, Alt+F4 closes
   it, the logo key with D shows the desktop. A program started from it can have a

@@ -1918,25 +1918,33 @@ APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("cat b.txt") + ("ret",), [lit(f"{PROMPT}cat b.txt"), lit("new old")]),
     (keys_for("cat a") + ("ret",), [lit(f"{PROMPT}cat a"), r".*(not found|no such).*"]),
     (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
-    # Settings: light and the second background with the mouse, seen at once in
-    # the title, kept for the next start. Task Manager: it ends a program of the
-    # desktop, and not one that desk did not start (the kernel's shell).
+    # Settings: light windows and the second theme with the mouse, seen at once
+    # and kept for the next start. Task Manager: it ends a program of the
+    # desktop, and not one that desk did not start (the kernel's shell). The
+    # icons: one opened with the keys, one with a double click.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((FrontCheck("sh 1"), "ctrl-s", FrontCheck("Settings"), PixelCheck(600, 107, 0x202020))
-     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 2
-     + ("mouse_move 100 41", "mouse_move 100 0", "mouse_move 20 0", "mouse_button 1",
-        "mouse_button 0", PixelCheck(600, 107, 0xf3f3f3), "mouse_move 100 100",
-        "mouse_move 30 8", "mouse_button 1", "mouse_button 0", "alt-f4",
+    ((FrontCheck("sh 1"), "ctrl-s", FrontCheck("Settings"), PixelCheck(900, 520, 0x161a2a),
+      PixelCheck(600, 143, 0x34e6a0))
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 4
+     + ("mouse_move 100 87", "mouse_move 100 0", "mouse_move 61 0", "mouse_button 1",
+        "mouse_button 0", PixelCheck(900, 520, 0xffffff), "mouse_move 33 -100",
+        "mouse_move 0 -100", "mouse_button 1", "mouse_button 0",
+        PixelCheck(600, 143, 0xff9a4a), "alt-f4",
         FrontCheck("sh 1"), "ctrl-q"), [lit("desk: 2 programs were open")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((FrontCheck("sh 1"), PixelCheck(600, 45, 0xf3f3f3), "ctrl-s", FrontCheck("Settings"))
-     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 2
-     + ("mouse_move 100 41", "mouse_move 100 0", "mouse_move 100 0", "mouse_move 30 0",
-        "mouse_button 1", "mouse_button 0", PixelCheck(600, 107, 0x202020), "alt-f4",
+    ((FrontCheck("sh 1"), PixelCheck(600, 93, 0xff9a4a), "ctrl-s", FrontCheck("Settings"),
+      PixelCheck(900, 520, 0xffffff))
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 4
+     + ("mouse_move 100 87", "mouse_move 100 0", "mouse_move 100 0", "mouse_move 71 0",
+        "mouse_button 1", "mouse_button 0", PixelCheck(900, 520, 0x161a2a), "alt-f4",
         FrontCheck("sh 1"), "meta_l", FrontCheck("Start")) + keys_for("task")
      + ("ret", FrontCheck("Task Manager")) + ("up",) * 3 + ("delete", "ret",
         FrontCheck("Task Manager")) + ("down",) * 12 + ("up", "delete", "ret", "alt-f4",
-        FrontCheck("the desktop"), "ctrl-q"), [lit("desk: 3 programs were open")]),
+        FrontCheck("the desktop"), "down", "ret", FrontCheck("Files - /"), "alt-f4",
+        FrontCheck("the desktop"))
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 86 100",) + ("mouse_move 0 100",) * 2
+     + mouse_double_click() + (FrontCheck("Untitled - Notepad"), "alt-f4",
+        FrontCheck("the desktop"), "ctrl-q"), [lit("desk: 5 programs were open")]),
     (keys_for("shutdown") + ("ret",), [
         lit(f"{PROMPT}shutdown"), lit("[power] powering off")]),
 ]
@@ -1947,8 +1955,8 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("sandbox desk") + ("ret",), [
         lit(f"{PROMPT}sandbox desk"), lit("desk: the screen: not allowed")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    # The title bar and, at the window's corner, the screen behind it.
-    ((FrontCheck("sh 1"), PixelCheck(600, 45, 0x202020), PixelCheck(700, 440, 0x0c0c0c))
+    # The line under its title, and its inside.
+    ((FrontCheck("sh 1"), PixelCheck(600, 93, 0x34e6a0), PixelCheck(700, 440, 0x0c0c0c))
      + keys_for("echo from the window > /tmp/w") + ("ret", "ctrl-s",
       FrontCheck("Settings"), "alt-f4", FrontCheck("sh 1"), "ctrl-t",
       FrontCheck("sh 3"), "ctrl-n",
@@ -1970,14 +1978,14 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
           r"process ended"] * 8,
         lit("memtest: shared memory: seen by both, kept for the last, then freed")]),
     (keys_for("desk /bin/paint") + ("ret",), [lit(f"{PROMPT}desk /bin/paint")]),
-    ((FrontCheck("paint 1"), PixelCheck(60, 100, 0xf4f4f0), "2", "f",
-      PixelCheck(60, 100, 0xe04040), "ctrl-t",
+    ((FrontCheck("paint 1"), PixelCheck(200, 130, 0xf4f4f0), "2", "f",
+      PixelCheck(200, 130, 0xe04040), "ctrl-t",
       FrontCheck("paint 2"), "3", "f",
-      PixelCheck(400, 300, 0x40a040), PixelCheck(60, 100, 0xe04040), "5")
+      PixelCheck(510, 320, 0x40a040), PixelCheck(200, 130, 0xe04040), "5")
      + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 3
-     + ("mouse_button 1", "mouse_move 60 0", "mouse_button 0", PixelCheck(330, 300, 0x3070e0),
-        PixelCheck(330, 320, 0x40a040), "ctrl-w",
-        FrontCheck("paint 1"), PixelCheck(330, 300, 0xe04040), "q",
+     + ("mouse_move 100 20", "mouse_move 10 0", "mouse_button 1", "mouse_move 60 0",
+        "mouse_button 0", PixelCheck(440, 320, 0x3070e0), PixelCheck(440, 340, 0x40a040), "ctrl-w",
+        FrontCheck("paint 1"), PixelCheck(440, 320, 0xe04040), "q",
         FrontCheck("the desktop"), "ctrl-q"), [
          lit("desk: 2 programs were open")]),
     # Started in a terminal, its picture covers the terminal until it ends, and
@@ -1985,7 +1993,7 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # lot and hangs does not stop desk: another terminal works beside it.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
     ((FrontCheck("sh 1"),) + keys_for("paint") + ("ret",
-      PixelCheck(60, 100, 0xf4f4f0), "4", "f", PixelCheck(60, 100, 0xe0b020), "q",
+      PixelCheck(200, 130, 0xf4f4f0), "4", "f", PixelCheck(200, 130, 0xe0b020), "q",
       PixelCheck(730, 440, 0x0c0c0c)) + keys_for("echo after paint > /tmp/w1") + ("ret",)
      + keys_for("fault window") + ("ret", FrontCheck("sh 1"),
       "a 100", "mouse_move 5 5", "ctrl-t", FrontCheck("sh 2"))
@@ -2013,20 +2021,20 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # from the pixels, a program's picture too.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
     ((FrontCheck("sh 1"), "meta_l-right", PixelCheck(1000, 700, 0x0c0c0c), "ctrl-f",
-      FrontCheck("Files - /"), "meta_l-left", "meta_l-up", PixelCheck(600, 360, 0x191919),
-      "meta_l-up", PixelCheck(1000, 700, 0x191919), "meta_l-down", "alt-tab",
+      FrontCheck("Files - /"), "meta_l-left", "meta_l-up", PixelCheck(600, 360, 0x161a2a),
+      "meta_l-up", PixelCheck(1000, 700, 0x161a2a), PixelCheck(1000, 797, 0x161a2a), "meta_l-down", "alt-tab",
       FrontCheck("sh 1")) + keys_for("paint")
      + ("ret", PixelCheck(1000, 740, 0xf4f4f0), "2", "f", PixelCheck(1000, 740, 0xe04040),
         "meta_l-up", "meta_l-up", PixelCheck(100, 740, 0xe04040))
      # The button that restores it, then its right edge 100 pixels on.
      + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 0",) * 12
-     + ("mouse_move 10 16", "mouse_button 1", "mouse_button 0", PixelCheck(60, 420, 0xe04040),
-        PixelCheck(800, 500, 0x191919))
-     + ("mouse_move -100 0",) * 4 + ("mouse_move -25 100", "mouse_move 0 84", "mouse_button 1",
-        "mouse_move 100 0", "mouse_button 0", PixelCheck(880, 200, 0xe04040), "q")
+     + ("mouse_move 34 50", "mouse_button 1", "mouse_button 0", PixelCheck(200, 420, 0xe04040),
+        PixelCheck(980, 520, 0x161a2a))
+     + ("mouse_move -100 0",) * 3 + ("mouse_move -9 100", "mouse_move 0 84", "mouse_button 1",
+        "mouse_move 100 0", "mouse_button 0", PixelCheck(1000, 250, 0xe04040), "q")
      # Its button on the bar minimizes it.
-     + ("mouse_move -100 100",) * 2 + ("mouse_move -45 100",) + ("mouse_move 0 100",) * 2
-     + ("mouse_move 0 76", "mouse_button 1", "mouse_button 0", FrontCheck("Files - /"),
+     + ("mouse_move -100 0",) * 8 + ("mouse_move -62 -100", "mouse_move 0 -100")
+     + ("mouse_move 0 -17", "mouse_button 1", "mouse_button 0", FrontCheck("Files - /"),
         "meta_l-d", FrontCheck("the desktop"), "alt-tab", FrontCheck("Files - /"), "alt-f4",
         FrontCheck("the desktop"), "meta_l-d", FrontCheck("sh 1"), "alt-f4",
         FrontCheck("the desktop"), "ctrl-q"), [
@@ -2036,10 +2044,10 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
     ((FrontCheck("sh 1"), "meta_l", FrontCheck("Start"), "esc", FrontCheck("sh 1"), "meta_l",
       FrontCheck("Start"), "p", "a", "ret", FrontCheck("paint 2"))
-     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 6 + ("mouse_move 18 100",)
-     + ("mouse_move 0 77", "mouse_button 1", "mouse_button 0", FrontCheck("sh 1"), "meta_l",
-        FrontCheck("Start")) + ("mouse_move 100 0",) * 2 + ("mouse_move 56 -67",)
-     + ("mouse_button 1", "mouse_button 0", "mouse_move -64 -100", "mouse_move 0 -30",
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 17",)
+     + ("mouse_move 63 0", "mouse_button 1", "mouse_button 0", FrontCheck("sh 1"), "meta_l",
+        FrontCheck("Start")) + ("mouse_move 100 100",) * 3 + ("mouse_move 59 100", "mouse_move 0 65")
+     + ("mouse_button 1", "mouse_button 0", "mouse_move -63 -100", "mouse_move 0 -30",
         "mouse_button 1"), [lit("[power] powering off")]),  # QEMU is gone before a release
 ]
 INSTALL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [

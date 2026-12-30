@@ -23,7 +23,7 @@
 #define WINDOW_WIDTH      744 /* pixels, of a new window; it can change at any time, */
 #define WINDOW_HEIGHT     396
 #define WINDOW_WIDTH_MAX  1280 /* up to this; a larger window is empty past it */
-#define WINDOW_HEIGHT_MAX 720
+#define WINDOW_HEIGHT_MAX 736
 #define WINDOW_INPUTS     64 /* a power of 2 */
 
 #define WINDOW_MOUSE   (-1) /* window_input.key, when it is no key */

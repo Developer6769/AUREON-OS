@@ -3,6 +3,8 @@
  */
 #include "canvas.h"
 
+#include "drivers/video/font.h"
+
 #include <stddef.h>
 
 /* ---- Rectangles --------------------------------------------------------------- */
@@ -204,6 +206,25 @@ int canvas_text(struct canvas *c, struct text_style style, int x, int y, int roo
         at = next;
     }
     return x + (at + 32) / 64;
+}
+
+int canvas_pixel_text(struct canvas *c, int scale, int x, int y, int room, const char *text,
+                      unsigned int color)
+{
+    const int end = x + room;
+    for (; *text != '\0' && x + (PIXEL_TEXT_W - 1) * scale <= end; text++) {
+        for (unsigned int row = 0; row < FONT_GLYPH_HEIGHT; row++) {
+            const unsigned int bits = font_glyph_row(*text, row);
+            for (int column = 0; column < FONT_GLYPH_WIDTH; column++) {
+                if ((bits & 1u << (FONT_GLYPH_WIDTH - 1 - column)) != 0) {
+                    canvas_fill(c, x + column * scale, y + ((int)row + 1) * scale, scale, scale,
+                                color);
+                }
+            }
+        }
+        x += PIXEL_TEXT_W * scale;
+    }
+    return x;
 }
 
 int canvas_text_width(struct text_style style, const char *text)
