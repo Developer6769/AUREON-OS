@@ -31,7 +31,9 @@ its authors, and it should not be trusted with anything valuable.
   from its address and size. `kfree` panics on a pointer that is not from
   the heap, a corrupted header (as an overflow from the block before
   leaves it), or a double free (`heap-bad-free`, `heap-overflow`,
-  `heap-double-free`). The physical page allocator panics on a double
+  `heap-double-free`). Freed memory is overwritten with an invalid address, so
+  a stale pointer read from it faults, and old contents do not linger
+  (`test_heap`). The physical page allocator panics on a double
   free (`pmm-double-free`).
 - **SMEP:** where the processor has it, ring 0 cannot run code in user
   pages (`smep`).

@@ -74,7 +74,8 @@ void *heap_alloc(struct heap *heap, size_t size);
 
 /*
  * Free an allocation. NULL is ignored. On any result other than HEAP_OK,
- * nothing was changed.
+ * nothing was changed. What it held is overwritten with 0xdf bytes, so that a
+ * pointer read from it later is invalid.
  */
 enum heap_result heap_free(struct heap *heap, void *pointer);
 

@@ -11,6 +11,7 @@
 /* Header, two free-list links and a footer, rounded up to the alignment. */
 #define MIN_BLOCK_SIZE 48u
 #define CHECK_MAGIC    0x4155524548454150ull /* "AUREHEAP" */
+#define FREED          0xdfdfdfdfdfdfdfdfull /* no valid address, so using one faults */
 
 struct heap_chunk {
     struct heap_chunk *next;
@@ -287,12 +288,19 @@ enum heap_result heap_free(struct heap *heap, void *pointer)
         start = previous;
         previous_flag = prev_used(previous);
     }
+    const bool whole_chunk = heap->release != NULL && heap->chunk_count > 1 &&
+                             (uintptr_t)start == first_block_address(chunk) &&
+                             (uintptr_t)start + merged == end_marker_address(chunk);
+    if (!whole_chunk) { /* one that goes back is no longer mapped */
+        uint64_t *payload = pointer;
+        for (uint64_t i = 0; i < (size - HEADER_SIZE) / sizeof *payload; i++) {
+            payload[i] = FREED;
+        }
+    }
     make_free(heap, start, merged, previous_flag);
     set_prev_used(next_block(start), false);
 
-    if (heap->release != NULL && heap->chunk_count > 1 &&
-        (uintptr_t)start == first_block_address(chunk) &&
-        (uintptr_t)start + merged == end_marker_address(chunk)) {
+    if (whole_chunk) {
         free_list_remove(heap, start);
         release_chunk(heap, chunk);
     }

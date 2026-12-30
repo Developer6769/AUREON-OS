@@ -231,6 +231,29 @@ static void test_growth_and_release(void)
     release_all(&memory);
 }
 
+static void test_freed_memory_is_overwritten(void)
+{
+    struct heap heap;
+    struct test_memory memory;
+    setup(&heap, &memory, 1);
+    unsigned char *a = heap_alloc(&heap, 200);
+    unsigned char *b = heap_alloc(&heap, 200);
+    unsigned char *c = heap_alloc(&heap, 200);
+    memset(a, 1, 200);
+    memset(b, 2, 200);
+    memset(c, 3, 200);
+    CHECK_EQ(heap_free(&heap, b), HEAP_OK); /* alone, then merged with it */
+    CHECK_EQ(heap_free(&heap, a), HEAP_OK);
+    size_t left = 0;
+    for (size_t i = 16; i < 200; i++) { /* the first 16 bytes are list links */
+        left += (a[i] != 0xdf) + (b[i] != 0xdf);
+    }
+    CHECK_EQ(left, 0);
+    CHECK_EQ(c[0] == 3 && c[199] == 3, true);
+    CHECK_EQ(heap_check(&heap), true);
+    release_all(&memory);
+}
+
 static void test_random_operations(void)
 {
     /* A deterministic random mix of sizes, with up to 128 live blocks. */
@@ -292,6 +315,7 @@ int main(void)
     test_merging_in_every_order();
     test_bad_frees_change_nothing();
     test_growth_and_release();
+    test_freed_memory_is_overwritten();
     test_random_operations();
     CHECK_EQ(heap_result_name(HEAP_DOUBLE_FREE)[0] != '\0', true);
     UNIT_TEST_MAIN_END("heap");
