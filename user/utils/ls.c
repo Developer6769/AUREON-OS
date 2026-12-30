@@ -1,6 +1,6 @@
 /*
  * user/utils/ls.c - A directory's entries, one a line ("dir/" for directories),
- * read through readdir.
+ * read through readdir. A file is listed as its name.
  */
 #include "aureon.h"
 
@@ -32,6 +32,12 @@ int main(int argc, char **argv)
     }
     int status = 0;
     for (int i = 1; i < argc; i++) {
+        struct file_stat info;
+        if (stat(argv[i], &info) == 0 && !info.directory) {
+            print(argv[i]);
+            print("\n");
+            continue;
+        }
         if (argc > 2) {
             print(argv[i]);
             print(":\n");
