@@ -102,7 +102,7 @@ working directory. It starts with argc in RDI and argv in RSI; envp
 follows argv's NULL on its stack (`user/lib/crt0.c` sets `environ`).
 
 Standard input and output: each program has one of each, apart from its
-8 descriptors: the console, a file, or a pipe's end. `write` writes to
+16 descriptors: the console, a file, or a pipe's end. `write` writes to
 standard output and `read_key`, `poll_key` and `read_in` read standard
 input (`read_key` and `poll_key` return -1 at its end). The keyboard is at
 its end for a program that is not in front (see `screen`). A child gets the
@@ -118,7 +118,7 @@ is open; a write waits for room and fails with -8 once no read end is
 open. Only standard input and output pass to a child, never other
 descriptors, so a pipe's reader sees the end when its writers exit.
 
-Open files: each program has 8 descriptors, all closed at its start (none
+Open files: each program has 16 descriptors, all closed at its start (none
 is inherited); its standard input and output may be a parent's
 descriptors (`spawn_io`). Descriptors point to open-file descriptions, as
 in POSIX: `dup` and a child's standard input and output share the
@@ -148,7 +148,7 @@ one stopped with Ctrl+C with 130, one killed with 137.
 | -4 | `spawn`: not an ELF file, or no memory or program slot |
 | -5 | `wait`: not a child of the caller, or already waited for |
 | -6 | not an open descriptor, or one opened the other way (`read` on a file opened to write, `read` on a directory, `readdir` on a file) |
-| -7 | `open`, `pipe`, `dup`: all 8 descriptors in use |
+| -7 | `open`, `pipe`, `dup`: all 16 descriptors in use |
 | -8 | a write to a pipe that no one reads |
 | -9 | `mmap`: all 16 regions in use |
 | -10 | network: none, no such host, timed out, or the port is in use |

@@ -94,11 +94,11 @@ static int bad_files(void)
     wrong += expect_error("chdir to a file", chdir("/bin/hello"), ERR_NOT_DIR);
     wrong += expect_error("getcwd into 1 byte", getcwd(small, 1), ERR_ARGUMENTS);
     long last = 0;
-    for (int i = 0; i < 9 && last >= 0; i++) {
+    for (int i = 0; i < 17 && last >= 0; i++) {
         last = open("/bin/hello", OPEN_READ);
     }
-    wrong += expect_error("a ninth open file", last, ERR_NO_FD);
-    for (long fd = 0; fd < 8; fd++) {
+    wrong += expect_error("a file too many", last, ERR_NO_FD);
+    for (long fd = 0; fd < 16; fd++) {
         close(fd);
     }
     /* chdir is the program's own: a relative open follows it. */

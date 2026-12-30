@@ -26,7 +26,7 @@
 #define PROCESS_ARGC_MAX    31   /* arguments, argv[0] included */
 #define PROCESS_ENVC_MAX    32   /* environment strings, NAME=value */
 #define PROCESS_MAX         64   /* programs running, or ended and not yet waited for */
-#define PROCESS_FILES       8    /* open files per program */
+#define PROCESS_FILES       16   /* open files per program */
 /* Memory from mmap: up to 16 regions a program, each in its own 64 MiB
  * slot from a base a random number of pages (below 2^24) above
  * PROCESS_MMAP_BASE, pages given on first touch; at most 32 MiB of them
