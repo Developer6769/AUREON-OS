@@ -1932,6 +1932,19 @@ APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         FrontCheck("sh 4"), "ctrl-q"), [lit("desk: 4 programs were open")]),
     (keys_for('cat "copy of b.txt"') + ("ret",), [
         lit(f'{PROMPT}cat "copy of b.txt"'), lit("new old"), lit("new old")]),
+    # Sheets: a formula filled down two rows, added up, one cell taken back; the
+    # file has the formulas, and Files opens it with Sheets.
+    (keys_for("desk /bin/sheets") + ("ret",), [lit(f"{PROMPT}desk /bin/sheets")]),
+    ((FrontCheck("Untitled - Sheets"),) + keys_for("2") + ("tab",) + keys_for("=A1*1.5")
+     + ("ret", "home") + keys_for("4") + ("ret",) + keys_for("6") + ("ret", "up", "up", "up",
+      "right", "ctrl-c", "shift-down", "shift-down", "ctrl-v", "ret")
+     + keys_for("=SUM(B1:B3)") + ("ret",) + keys_for("x,y") + ("ret",) + keys_for("no")
+     + ("ret", "ctrl-z", FrontCheck("* Untitled - Sheets"), "ctrl-s")
+     + ("backspace",) * 20 + keys_for("/tmp/dk/s") + ("ret", FrontCheck("s.csv - Sheets"),
+      "alt-f4", FrontCheck("the desktop"), "ctrl-q"), [lit("desk: 1 program was open")]),
+    (keys_for("cat s.csv") + ("ret",), [
+        lit(f"{PROMPT}cat s.csv"), lit("2,=A1*1.5"), lit("4,=A2*1.5"), lit("6,=A3*1.5"),
+        lit(',=SUM(B1:B3)'), lit(',"x,y"')]),
     (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
     # Settings: light windows and the second theme with the mouse, seen at once
     # and kept for the next start. Task Manager: it ends a program of the

@@ -58,6 +58,24 @@ const char *const ART_EDITOR[16] = {
     "...ddddddddddd..",
     "................",
 };
+const char *const ART_SHEETS[16] = {
+    "................",
+    ".GGGGGGGGGGGGGG.",
+    ".GGGGGGGGGGGGGG.",
+    ".GwwwGwwwwGwwwG.",
+    ".GwwwGwwwwGwwwG.",
+    ".GGGGGGGGGGGGGG.",
+    ".GwwwGllllGwwwG.",
+    ".GwwwGllllGwwwG.",
+    ".GGGGGGGGGGGGGG.",
+    ".GwwwGwwwwGwwwG.",
+    ".GwwwGwwwwGwwwG.",
+    ".GGGGGGGGGGGGGG.",
+    ".GwwwGwwwwGlllG.",
+    ".GwwwGwwwwGlllG.",
+    ".GGGGGGGGGGGGGG.",
+    "................",
+};
 const char *const ART_SYSTEM[16] = {
     "................",
     "................",

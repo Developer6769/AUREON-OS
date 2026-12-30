@@ -454,7 +454,7 @@ static char battery[24]; /* as /proc/battery has it: "87 charging" or "none" */
 
 /* What Start lists: these first, then what else is in /bin. */
 #define APPS_MAX 80
-#define PINNED   8
+#define PINNED   9
 static struct app {
     char label[24], name[24]; /* what it is called; in /bin */
     enum icon icon;
@@ -463,7 +463,8 @@ static struct app {
     {"Files", "files", ICON_FILES, 0},          {"Terminal", "sh", ICON_TERMINAL, 0},
     {"Notepad", "notepad", ICON_NOTEPAD, 0},    {"Calculator", "calculator", ICON_CALCULATOR, 0},
     {"Paint", "paint", ICON_PAINT, 0},          {"Task Manager", "tasks", ICON_TASKS, 1},
-    {"Settings", "settings", ICON_SETTINGS, 1}, {"Calendar", "calendar", ICON_CALENDAR, 1}};
+    {"Settings", "settings", ICON_SETTINGS, 1}, {"Calendar", "calendar", ICON_CALENDAR, 1},
+    {"Sheets", "sheets", ICON_SHEETS, 0}};
 static int app_count = PINNED;
 
 static const struct app *app_named(const char *name)
@@ -491,6 +492,7 @@ static const struct shortcut {
     {"Tasks", "tasks", ICON_TASKS, NULL},
     {"Monitor", "tasks", ICON_MONITOR, "monitor"},
     {"Settings", "settings", ICON_SETTINGS, NULL},
+    {"Sheets", "sheets", ICON_SHEETS, NULL},
     {"Starfall", "starfall", ICON_STARFALL, NULL},
     {"Worm", "worm", ICON_WORM, NULL},
     {"Life", "life", ICON_LIFE, NULL},
@@ -2086,6 +2088,12 @@ static void run_app(const struct app *app)
     }
 }
 
+static int ends_with(const char *text, const char *end)
+{
+    const size_t length = strlen(text), n = strlen(end);
+    return length >= n && strcmp(text + length - n, end) == 0;
+}
+
 /* What is at `path`, in a window that suits it. */
 static void open_path(const char *path)
 {
@@ -2099,7 +2107,10 @@ static void open_path(const char *path)
     if (runs) {
         open_program(path, NULL);
     } else {
-        open_program(info.directory ? "/bin/files" : "/bin/notepad", path);
+        open_program(info.directory            ? "/bin/files"
+                     : ends_with(path, ".csv") ? "/bin/sheets"
+                                               : "/bin/notepad",
+                     path);
     }
 }
 

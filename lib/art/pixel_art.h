@@ -29,6 +29,7 @@ extern const char *const ART_ABOUT[PIXEL_ART_SIZE];
 extern const char *const ART_RESTART[PIXEL_ART_SIZE];
 extern const char *const ART_FILE[PIXEL_ART_SIZE];
 extern const char *const ART_GEAR[PIXEL_ART_SIZE];
+extern const char *const ART_SHEETS[PIXEL_ART_SIZE];
 
 /* A letter's color, 0xRRGGBB; PIXEL_ART_CLEAR: what is behind shows. */
 uint32_t pixel_art_color(char letter);

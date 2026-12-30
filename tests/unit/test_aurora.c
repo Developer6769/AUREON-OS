@@ -31,7 +31,7 @@ int main(void)
     const char *const *const arts[] = {
         ART_TERMINAL, ART_FILES, ART_EDITOR,  ART_SYSTEM, ART_NETWORK, ART_CALENDAR, ART_CALCULATOR,
         ART_STARFALL, ART_WORM,  ART_LIFE,    ART_POWER,  ART_NOTES,   ART_TASKS,    ART_MONITOR,
-        ART_THEMES,   ART_ABOUT, ART_RESTART, ART_FILE,   ART_GEAR};
+        ART_THEMES,   ART_ABOUT, ART_RESTART, ART_FILE,   ART_GEAR,    ART_SHEETS};
     for (size_t i = 0; i < sizeof arts / sizeof arts[0]; i++) {
         for (size_t row = 0; row < PIXEL_ART_SIZE; row++) {
             CHECK_EQ(strlen(arts[i][row]), PIXEL_ART_SIZE);

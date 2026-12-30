@@ -195,6 +195,7 @@ UNIT_TEST_LINK_test_mount := kernel/fs/mount.c lib/fs/path.c
 UNIT_TEST_LINK_test_outline := lib/font/font.c lib/font/fonts.c
 UNIT_TEST_LINK_test_aurora := lib/art/aurora.c lib/art/pixel_art.c
 UNIT_TEST_LINK_test_decimal := lib/number/decimal.c
+UNIT_TEST_LINK_test_sheet := lib/office/sheet.c lib/number/decimal.c
 UNIT_TEST_LINK_test_args := lib/text/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
@@ -361,7 +362,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
                  filetest fputest waitbench chmod whoami fuzz httpd udp ping nc desk paint \
-                 files notepad calculator tasks settings calendar
+                 files notepad calculator tasks settings calendar sheets
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -406,13 +407,19 @@ $(USER_DIR)/desk.o: user/lib/window.h user/lib/icons.h user/lib/canvas.h lib/fon
 $(USER_DIR)/desk.elf: $(CANVAS_OBJS) $(USER_DIR)/icons.o $(USER_DIR)/lib/fs/path.o $(USER_DIR)/lib/time/calendar.o $(USER_DIR)/lib/net/weather.o
 
 # The applications: a window, and what each works with.
-APP_ELFS := $(USER_DIR)/files.elf $(USER_DIR)/notepad.elf $(USER_DIR)/calculator.elf \
-            $(USER_DIR)/tasks.elf $(USER_DIR)/settings.elf $(USER_DIR)/calendar.elf
-$(USER_DIR)/app.o $(APP_ELFS:.elf=.o): USER_CFLAGS += -I.
-$(USER_DIR)/app.o $(APP_ELFS:.elf=.o): user/lib/app.h user/lib/window.h user/lib/canvas.h \
+DOCUMENT_ELFS := $(USER_DIR)/notepad.elf $(USER_DIR)/sheets.elf
+APP_ELFS := $(USER_DIR)/files.elf $(USER_DIR)/calculator.elf \
+            $(USER_DIR)/tasks.elf $(USER_DIR)/settings.elf $(USER_DIR)/calendar.elf \
+            $(DOCUMENT_ELFS)
+$(USER_DIR)/app.o $(USER_DIR)/document.o $(APP_ELFS:.elf=.o): USER_CFLAGS += -I.
+$(USER_DIR)/app.o $(USER_DIR)/document.o $(APP_ELFS:.elf=.o): user/lib/app.h user/lib/window.h user/lib/canvas.h \
 	user/lib/icons.h lib/font/font.h lib/art/aurora.h lib/text/key_codes.h
 $(APP_ELFS): $(USER_DIR)/app.o $(USER_DIR)/icons.o $(CANVAS_OBJS)
-$(USER_DIR)/files.elf $(USER_DIR)/notepad.elf: $(USER_DIR)/lib/fs/path.o
+$(DOCUMENT_ELFS:.elf=.o): user/lib/document.h
+$(DOCUMENT_ELFS): $(USER_DIR)/document.o
+$(USER_DIR)/files.elf $(DOCUMENT_ELFS): $(USER_DIR)/lib/fs/path.o
+$(USER_DIR)/sheets.o: lib/office/sheet.h lib/number/decimal.h
+$(USER_DIR)/sheets.elf: $(USER_DIR)/lib/office/sheet.o $(USER_DIR)/lib/number/decimal.o
 $(USER_DIR)/notepad.elf: $(USER_DIR)/lib/text/text_editor.o
 $(USER_DIR)/calculator.elf: $(USER_DIR)/lib/number/decimal.o
 $(USER_DIR)/calendar.elf: $(USER_DIR)/lib/time/calendar.o

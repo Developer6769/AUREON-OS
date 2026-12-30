@@ -38,6 +38,7 @@ PROGRAM calculator
 PROGRAM tasks
 PROGRAM settings
 PROGRAM calendar
+PROGRAM sheets
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy
