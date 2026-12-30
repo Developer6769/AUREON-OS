@@ -172,8 +172,32 @@ static void test_limits(void)
     text_editor_destroy(&e);
 }
 
+static void test_replace(void)
+{
+    struct text_editor e;
+    text_editor_init(&e, test_alloc, free);
+    CHECK_EQ(text_editor_replace(&e, 0, 0, "one\nthree", 9), TEXT_EDITOR_CHANGED);
+    check_cursor(&e, 1, 5);
+    CHECK_EQ(text_editor_replace(&e, 4, 4, "two\n", 4), TEXT_EDITOR_CHANGED); /* longer */
+    CHECK_EQ(text_is(&e, "one\ntwo\nthree"), true);
+    check_cursor(&e, 2, 0);
+    CHECK_EQ(text_editor_replace(&e, 2, 9, "X", 1), TEXT_EDITOR_CHANGED); /* shorter */
+    CHECK_EQ(text_is(&e, "onXhree"), true);
+    check_cursor(&e, 0, 3);
+    CHECK_EQ(text_editor_replace(&e, 5, 99, "", 0), TEXT_EDITOR_CHANGED); /* cut at the end */
+    CHECK_EQ(text_is(&e, "onXhr"), true);
+    CHECK_EQ(e.modified, true);
+    static char big[TEXT_EDITOR_MAX];
+    CHECK_EQ(text_editor_replace(&e, 0, 4, big, sizeof big), TEXT_EDITOR_NO_MEMORY);
+    CHECK_EQ(text_is(&e, "onXhr"), true);
+    CHECK_EQ(text_editor_replace(&e, 0, 5, big, sizeof big), TEXT_EDITOR_CHANGED);
+    CHECK_EQ(e.length, TEXT_EDITOR_MAX);
+    text_editor_destroy(&e);
+}
+
 int main(void)
 {
+    test_replace();
     test_typing();
     test_moving();
     test_limits();

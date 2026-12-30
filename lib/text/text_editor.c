@@ -249,6 +249,35 @@ enum text_editor_result text_editor_key(struct text_editor *editor, uint8_t key,
     return result;
 }
 
+enum text_editor_result text_editor_replace(struct text_editor *editor, size_t from, size_t to,
+                                            const char *bytes, size_t size)
+{
+    to = to > editor->length ? editor->length : to;
+    from = from > to ? to : from;
+    const size_t kept = editor->length - (to - from);
+    if (size > TEXT_EDITOR_MAX - kept || !reserve(editor, kept + size)) {
+        return TEXT_EDITOR_NO_MEMORY;
+    }
+    const size_t after = editor->length - to;
+    if (from + size < to) { /* what comes after moves down, or up */
+        for (size_t i = 0; i < after; i++) {
+            editor->text[from + size + i] = editor->text[to + i];
+        }
+    } else {
+        for (size_t i = after; i > 0; i--) {
+            editor->text[from + size + i - 1] = editor->text[to + i - 1];
+        }
+    }
+    for (size_t i = 0; i < size; i++) {
+        editor->text[from + i] = bytes[i];
+    }
+    editor->length = kept + size;
+    editor->cursor = from + size;
+    editor->goal_column = column_of(editor, editor->cursor);
+    editor->modified = true;
+    return TEXT_EDITOR_CHANGED;
+}
+
 void text_editor_cursor(const struct text_editor *editor, size_t *line, size_t *column)
 {
     size_t lines = 0;

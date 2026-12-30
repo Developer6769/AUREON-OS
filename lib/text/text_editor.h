@@ -55,6 +55,11 @@ void text_editor_destroy(struct text_editor *editor);
 /* Handle one key. `page_rows` is how far PageUp and PageDown move. */
 enum text_editor_result text_editor_key(struct text_editor *editor, uint8_t key, size_t page_rows);
 
+/* Put `size` bytes in place of [from, to), which may be empty, with the cursor
+ * after them. TEXT_EDITOR_NO_MEMORY (nothing changed) if they do not fit. */
+enum text_editor_result text_editor_replace(struct text_editor *editor, size_t from, size_t to,
+                                            const char *bytes, size_t size);
+
 /* The cursor's line and column, from 0. */
 void text_editor_cursor(const struct text_editor *editor, size_t *line, size_t *column);
 
