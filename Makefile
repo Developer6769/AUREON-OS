@@ -191,6 +191,7 @@ UNIT_TEST_LINK_test_wait_list :=
 UNIT_TEST_LINK_test_block := kernel/fs/block.c
 UNIT_TEST_LINK_test_mount := kernel/fs/mount.c lib/fs/path.c
 UNIT_TEST_LINK_test_outline := lib/font/font.c lib/font/fonts.c
+UNIT_TEST_LINK_test_decimal := lib/number/decimal.c
 UNIT_TEST_LINK_test_args := lib/text/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
