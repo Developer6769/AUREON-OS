@@ -11,5 +11,6 @@ of it is linked into programs too.
 | `net/` | Packets, DHCP, DNS, HTTP, TCP congestion control, the weather service's reply |
 | `crypto/` | SHA-256, ChaCha20, CRC-32, Base64, the accounts file and its password hashes |
 | `text/` | Line and text editors, terminal input, argument splitting, variables, wildcards, `diff`, `sort` and the like, expressions |
+| `font/` | Outlines of three fonts, drawn at any size with smooth edges (`test_outline`). `fonts.c` is made from Selawik and Cascadia Mono by `tools/make_fonts.py`, under the SIL Open Font License (`OFL.txt`) |
 | `time/` | Calendar and time zones |
 | `acpi/` | The AML interpreter, and the MADT and DMAR tables |

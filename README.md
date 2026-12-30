@@ -265,4 +265,6 @@ published earlier under the MIT License stay under it.
 
 Third-party components fetched at build time keep their own licenses:
 Limine (BSD-2-Clause) and limine-protocol (0BSD). They are not part of this
-repository.
+repository. The outlines in `lib/font/fonts.c` come from the fonts Selawik and
+Cascadia Mono, which are Microsoft's, under the SIL Open Font License
+([OFL.txt](lib/font/OFL.txt)).
