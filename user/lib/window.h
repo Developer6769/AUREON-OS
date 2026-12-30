@@ -20,12 +20,17 @@
 
 #include "aureon.h"
 
-#define WINDOW_WIDTH  744 /* pixels, of every window */
-#define WINDOW_HEIGHT 396
-#define WINDOW_INPUTS 64 /* a power of 2 */
+#define WINDOW_WIDTH      744 /* pixels, of a new window; it can change at any time, */
+#define WINDOW_HEIGHT     396
+#define WINDOW_WIDTH_MAX  1280 /* up to this; a larger window is empty past it */
+#define WINDOW_HEIGHT_MAX 720
+#define WINDOW_INPUTS     64 /* a power of 2 */
+
+#define WINDOW_MOUSE   (-1) /* window_input.key, when it is no key */
+#define WINDOW_RESIZED (-2) /* `width` and `height` changed: draw again */
 
 struct window_input {
-    int key;     /* -1: the mouse */
+    int key;     /* or WINDOW_MOUSE, WINDOW_RESIZED */
     int x, y;    /* in the window */
     int buttons; /* held: 1 left, 2 right, 4 middle; 0 too when it leaves */
 };
@@ -34,7 +39,8 @@ struct window_memory {
     unsigned int opened;     /* by the program: its picture is to be seen */
     unsigned int head, tail; /* inputs so far: put in, by desk; taken, by the program */
     struct window_input inputs[WINDOW_INPUTS];
-    unsigned int pixels[WINDOW_HEIGHT][WINDOW_WIDTH]; /* 0x00RRGGBB */
+    int width, height; /* of what is to be seen of `pixels`, from their top left; by desk */
+    unsigned int pixels[WINDOW_HEIGHT_MAX][WINDOW_WIDTH_MAX]; /* 0x00RRGGBB */
 };
 
 /* What was drawn is to be seen. Waits while desk is behind. */
@@ -53,8 +59,8 @@ static inline struct window_memory *window_open(void)
     }
     struct window_memory *w = (struct window_memory *)address;
     /* Another program may have had it before: not its picture, nor its input. */
-    for (int y = 0; y < WINDOW_HEIGHT; y++) {
-        for (int x = 0; x < WINDOW_WIDTH; x++) {
+    for (int y = 0; y < WINDOW_HEIGHT_MAX; y++) {
+        for (int x = 0; x < WINDOW_WIDTH_MAX; x++) {
             w->pixels[y][x] = 0;
         }
     }
@@ -71,7 +77,7 @@ static inline void window_close(struct window_memory *w)
     window_show();
 }
 
-/* Wait for a key or the mouse; 0 when the window is closed. */
+/* Wait for a key, the mouse or a new size; 0 when the window is closed. */
 static inline int window_wait(struct window_memory *w, struct window_input *input)
 {
     const unsigned int tail = w->tail;

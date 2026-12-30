@@ -83,7 +83,10 @@ firmware and Limine into its own C kernel, which:
   read, run, delete), a calculator and the system's state, in light or dark
   (Ctrl+T, F, K, S; Ctrl+N, Ctrl+W, Ctrl+Q; or the mouse). Its bar has the open
   programs, the network and the clock, and Start, which finds programs by name
-  and turns the machine off. A program started from it can have a
+  and turns the machine off. Windows are moved, resized by any edge, minimized,
+  maximized, and put on a half or a quarter of the screen by dropping them at
+  its edge or with the logo key and an arrow; Alt+Tab chooses one, Alt+F4 closes
+  it, the logo key with D shows the desktop. A program started from it can have a
   window to draw in: `paint`, from Files, a terminal, or with `desk /bin/paint`;
 - sets up the PS/2 keyboard on IRQ 1 and the framebuffer, and once boot is
   done starts a shell of 85 commands (`help`, `echo`, `version`, `uptime`,

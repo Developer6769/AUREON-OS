@@ -1969,6 +1969,29 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("fault power") + ("ret",), [
         lit(f"{PROMPT}fault power"), lit("fault: about to break the rules (power)"),
         lit("fault: power: not allowed")]),
+    # Places: a half, a quarter, all of the screen, and back; Alt+Tab; the title's
+    # buttons, the bar and an edge, with the mouse. What a window covers is read
+    # from the pixels, a program's picture too.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((FrontCheck("sh 1"), "meta_l-right", PixelCheck(1000, 700, 0x0c0c0c), "ctrl-k",
+      FrontCheck("Calculator"), "meta_l-left", "meta_l-up", PixelCheck(600, 360, 0x191919),
+      "meta_l-up", PixelCheck(1000, 700, 0x191919), "meta_l-down", "alt-tab",
+      FrontCheck("sh 1")) + keys_for("paint")
+     + ("ret", PixelCheck(1000, 740, 0xf4f4f0), "2", "f", PixelCheck(1000, 740, 0xe04040),
+        "meta_l-up", "meta_l-up", PixelCheck(100, 740, 0xe04040))
+     # The button that restores it, then its right edge 100 pixels on.
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 0",) * 12
+     + ("mouse_move 10 16", "mouse_button 1", "mouse_button 0", PixelCheck(60, 420, 0xe04040),
+        PixelCheck(800, 500, 0x191919))
+     + ("mouse_move -100 0",) * 4 + ("mouse_move -25 100", "mouse_move 0 84", "mouse_button 1",
+        "mouse_move 100 0", "mouse_button 0", PixelCheck(880, 200, 0xe04040), "q")
+     # Its button on the bar minimizes it.
+     + ("mouse_move -100 100",) * 2 + ("mouse_move -45 100",) + ("mouse_move 0 100",) * 2
+     + ("mouse_move 0 76", "mouse_button 1", "mouse_button 0", FrontCheck("Calculator"),
+        "meta_l-d", FrontCheck("the desktop"), "alt-tab", FrontCheck("Calculator"), "alt-f4",
+        FrontCheck("the desktop"), "meta_l-d", FrontCheck("sh 1"), "alt-f4",
+        FrontCheck("the desktop"), "ctrl-q"), [
+         lit("desk: 1 terminal was open")]),
     # Start: a program found by its name, a window brought back from the bar, and
     # the machine turned off with the mouse.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),

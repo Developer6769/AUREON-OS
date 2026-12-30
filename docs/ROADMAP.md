@@ -127,7 +127,7 @@ Dependencies are in brackets.
    call, and `desk`, a program with terminals, files and a calculator in
    windows. A program started from it can have a window of its own, in memory
    the two share (`user/lib/window.h`, `paint`). One started in a terminal covers the
-   terminal with its picture. Left: windows of other sizes, what the kernel desktop has beyond
+   terminal with its picture. Windows have any size, and tell their program. Left: what the kernel desktop has beyond
    that, and then the kernel desktop out of the kernel. [P1.2, 2.1]
 
 ### P3: advanced

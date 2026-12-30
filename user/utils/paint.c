@@ -20,8 +20,8 @@ static int color; /* the chosen one */
 
 static void fill(int x, int y, int w, int h, unsigned int c)
 {
-    for (int row = y < 0 ? 0 : y; row < y + h && row < WINDOW_HEIGHT; row++) {
-        for (int column = x < 0 ? 0 : x; column < x + w && column < WINDOW_WIDTH; column++) {
+    for (int row = y < 0 ? 0 : y; row < y + h && row < WINDOW_HEIGHT_MAX; row++) {
+        for (int column = x < 0 ? 0 : x; column < x + w && column < WINDOW_WIDTH_MAX; column++) {
             window->pixels[row][column] = c;
         }
     }
@@ -29,7 +29,8 @@ static void fill(int x, int y, int w, int h, unsigned int c)
 
 static void draw_strip(void)
 {
-    const int w = WINDOW_WIDTH / COLORS;
+    const int w = window->width / COLORS;
+    fill(0, 0, WINDOW_WIDTH_MAX, STRIP, PAPER);
     for (int i = 0; i < COLORS; i++) {
         fill(i * w, 0, w, STRIP, colors[i]);
         fill(i * w, STRIP - 4, w, 4, i == color ? 0xffffffu : 0x343b4du);
@@ -61,16 +62,18 @@ int main(void)
         print("paint: needs a window: start it in desk, from Files or a terminal\n");
         return 1;
     }
-    fill(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, PAPER);
+    fill(0, 0, WINDOW_WIDTH_MAX, WINDOW_HEIGHT_MAX, PAPER); /* also what a larger window shows */
     draw_strip();
     window_show();
     int drawing = 0, x = 0, y = 0;
     struct window_input input;
     while (window_wait(window, &input)) {
-        if (input.key < 0) {
+        if (input.key == WINDOW_RESIZED) {
+            draw_strip();
+        } else if (input.key == WINDOW_MOUSE) {
             const int held = input.buttons & 1;
             if (held && !drawing && input.y < STRIP) {
-                const int chosen = input.x / (WINDOW_WIDTH / COLORS);
+                const int chosen = input.x * COLORS / window->width;
                 color = chosen < COLORS ? chosen : COLORS - 1;
                 draw_strip();
             } else if (held) {
@@ -88,7 +91,7 @@ int main(void)
             color = input.key - '1';
             draw_strip();
         } else if (input.key == 'f' || input.key == 'c') {
-            fill(0, STRIP, WINDOW_WIDTH, WINDOW_HEIGHT - STRIP,
+            fill(0, STRIP, WINDOW_WIDTH_MAX, WINDOW_HEIGHT_MAX - STRIP,
                  input.key == 'f' ? colors[color] : PAPER);
         } else if (input.key == 'q') {
             break;

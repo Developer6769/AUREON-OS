@@ -14,8 +14,11 @@
  *
  * Ctrl+T a terminal, Ctrl+F the files, Ctrl+K the calculator, Ctrl+S the
  * system, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves. A
- * title bar moves its window, the cross in it closes it. Other keys go to the
- * program in front. Ctrl+C ends desk itself, whatever it is doing.
+ * title bar moves its window, an edge resizes it; dropped at the screen's edge
+ * it takes that half, that quarter, or all of it, as with Super and an arrow.
+ * Alt+Tab chooses a window, Alt+F4 closes one, Super+D shows the desktop, Super+E
+ * the files. Other keys go to the program in front. Ctrl+C ends desk itself,
+ * whatever it is doing.
  *
  * It prints the window in front, when that changes, for the tests: the text is
  * on the console when desk has ended.
@@ -29,25 +32,30 @@
 #include "wallpaper.h"
 #include "window.h"
 
-#define CELL_W   9 /* a terminal's character */
-#define CELL_H   18
-#define COLUMNS  82
-#define ROWS     22
-#define BAR_H    48
-#define TITLE_H  34
-#define CLOSE_W  46
-#define EDGE     1
-#define PADDING  3 /* left of a window's text */
-#define RADIUS   8
-#define SHADOW   28 /* how far a window's reaches, */
-#define SHADOW_Y 8  /* and how much lower it is */
-#define WINDOW_W (WINDOW_WIDTH + 2 * EDGE)
-#define WINDOW_H (WINDOW_HEIGHT + TITLE_H + EDGE)
+#define CELL_W      9 /* a terminal's character */
+#define CELL_H      18
+#define COLUMNS     82 /* of a new window */
+#define ROWS        22
+#define COLUMNS_MAX 214 /* a larger window has an empty edge */
+#define ROWS_MAX    56
+#define BAR_H       48
+#define TITLE_H     34
+#define BUTTON_W    46  /* minimize, maximize and close, in the title */
+#define GRIP        5   /* an edge is this wide, to each side, for the mouse */
+#define SMALL_W     330 /* no window is smaller */
+#define SMALL_H     180
+#define EDGE        1
+#define PADDING     3 /* left of a window's text */
+#define RADIUS      8
+#define SHADOW      28 /* how far a window's reaches, */
+#define SHADOW_Y    8  /* and how much lower it is */
+#define WINDOW_W    (WINDOW_WIDTH + 2 * EDGE)
+#define WINDOW_H    (WINDOW_HEIGHT + TITLE_H + EDGE)
 _Static_assert(WINDOW_WIDTH == COLUMNS * CELL_W + 2 * PADDING && WINDOW_HEIGHT == ROWS * CELL_H,
                "a window's text fills it, as a program's picture does");
 #define TERMINALS_MAX 3 /* each takes 2 of the 8 descriptors, and 2 more to start */
 #define WINDOWS_MAX   (TERMINALS_MAX + 3) /* and one of each other kind */
-#define POINTER_W     12
+#define POINTER_W     15
 #define POINTER_H     17
 
 #define COLOR_WHITE   0xffffffu
@@ -74,11 +82,28 @@ static const struct text_style fixed = {&font_mono, 983}; /* CELL_W by CELL_H */
 
 enum kind { TERMINAL, FILES, CALCULATOR, SYSTEM };
 
+/* Where a window is: by itself, or at an edge of the screen. */
+enum place {
+    FREE,
+    MAXIMIZED,
+    LEFT_HALF,
+    RIGHT_HALF,
+    TOP_LEFT,
+    TOP_RIGHT,
+    LOW_LEFT,
+    LOW_RIGHT,
+    HIDDEN, /* only what a key asks for: minimized */
+};
+
 struct window {
     int open;
     enum kind kind;
-    int x, y;
-    long id, to, from; /* a terminal's program, and the ends of its pipes */
+    int x, y, w, h; /* with its title and edges */
+    enum place place;
+    struct rectangle normal; /* where it was before it was put at an edge */
+    int minimized;           /* these are the lowest of the stack */
+    int columns, rows;       /* of its text */
+    long id, to, from;       /* a terminal's program, and the ends of its pipes */
     int number;
     int hold;                     /* a program, not a shell: its window stays when it ends, */
     int ended;                    /* until a key */
@@ -91,8 +116,8 @@ struct window {
     unsigned int color;
     int escape; /* 0; 1: after ESC; 2: in ESC [ */
     int numbers[4], count;
-    char text[ROWS][COLUMNS];
-    unsigned int colors[ROWS][COLUMNS];
+    char text[ROWS_MAX][COLUMNS_MAX];
+    unsigned int colors[ROWS_MAX][COLUMNS_MAX];
 };
 
 static struct window windows[WINDOWS_MAX];
@@ -105,6 +130,12 @@ static struct rectangle damage; /* what of it is out of date */
 static struct canvas canvas;    /* the frame, and what of it is being drawn */
 static int pointer_x, pointer_y;
 static const char *program = "/bin/sh";
+
+/* The window that has the keys; NULL: none, or all are minimized. */
+static struct window *front(void)
+{
+    return open_count > 0 && !stack[open_count - 1]->minimized ? stack[open_count - 1] : NULL;
+}
 
 /* ---- Drawing --------------------------------------------------------------- */
 
@@ -145,36 +176,85 @@ static void show(struct rectangle r)
     draw(&p);
 }
 
+/* What the pointer looks like: an arrow, or what a drag from here resizes. */
+enum { SIDE_LEFT = 1, SIDE_RIGHT = 2, SIDE_TOP = 4, SIDE_LOW = 8 };
+static int pointer_sides;
+
+/* Where its picture starts: an arrow points with its corner, the others with
+ * their middle. */
+static struct rectangle pointer_place(void)
+{
+    const int off = pointer_sides != 0 ? POINTER_W / 2 : 0;
+    const struct rectangle screen = {0, 0, width, height};
+    return canvas_common((struct rectangle){pointer_x - off, pointer_y - off, POINTER_W, POINTER_H},
+                         screen);
+}
+
+/* Whether an arrow with two heads, along what `sides` resizes, covers the spot. */
+static int on_double_arrow(int sides, int x, int y)
+{
+    const int across = (sides & (SIDE_LEFT | SIDE_RIGHT)) != 0;
+    const int down = (sides & (SIDE_TOP | SIDE_LOW)) != 0;
+    const int falls = sides == (SIDE_LEFT | SIDE_TOP) || sides == (SIDE_RIGHT | SIDE_LOW);
+    const int other = falls ? y : -y;
+    /* Along the arrow and off it. On a slope a step is two. */
+    const int along = across && down ? x + other : across ? x : y;
+    const int off = across && down ? x - other : across ? y : x;
+    const int a = along < 0 ? -along : along, b = off < 0 ? -off : off;
+    const int length = across && down ? 9 : 6;
+    return (b <= (across && down) && a <= length) || (a >= length - 3 && a + b <= length);
+}
+
 static void show_pointer(void)
 {
     static const char *const shape[POINTER_H] = {
+        /* the arrow */
         "k...........", "kk..........", "kwk.........", "kwwk........", "kwwwk.......",
         "kwwwwk......", "kwwwwwk.....", "kwwwwwwk....", "kwwwwwwwk...", "kwwwwwwwwk..",
         "kwwwwwkkkkk.", "kwwkwwk.....", "kwk.kwwk....", "kk..kwwk....", "k....kwwk...",
         ".....kwwk...", "......kk....",
     };
     static unsigned int image[POINTER_H][POINTER_W];
-    const int w = least(POINTER_W, width - pointer_x), h = least(POINTER_H, height - pointer_y);
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            const char c = shape[y][x];
-            image[y][x] = c == 'k'   ? 0x101010u
-                          : c == 'w' ? COLOR_WHITE
-                                     : frame[(long)(pointer_y + y) * width + pointer_x + x];
+    const struct rectangle r = pointer_place();
+    const int off = pointer_sides != 0 ? POINTER_W / 2 : 0;
+    if (r.w == 0) {
+        return;
+    }
+    for (int row = 0; row < r.h; row++) {
+        for (int column = 0; column < r.w; column++) {
+            const int x = r.x + column - pointer_x, y = r.y + row - pointer_y;
+            char c = '.';
+            if (off == 0) {
+                c = x < 12 ? shape[y][x] : '.';
+            } else if (on_double_arrow(pointer_sides, x, y)) {
+                c = 'w';
+            } else {
+                for (int i = 0; i < 9; i++) { /* a dark edge around it */
+                    c = on_double_arrow(pointer_sides, x + i % 3 - 1, y + i / 3 - 1) ? 'k' : c;
+                }
+            }
+            image[row][column] = c == 'k'   ? 0x101010u
+                                 : c == 'w' ? COLOR_WHITE
+                                            : frame[(long)(r.y + row) * width + r.x + column];
         }
     }
-    const struct picture p = {
-        &image[0][0],     POINTER_W,       (unsigned long)pointer_x, (unsigned long)pointer_y,
-        (unsigned long)w, (unsigned long)h};
+    const struct picture p = {&image[0][0],       POINTER_W,          (unsigned long)r.x,
+                              (unsigned long)r.y, (unsigned long)r.w, (unsigned long)r.h};
     draw(&p);
 }
 
-static void move_pointer(int x, int y)
+static void move_pointer(int x, int y, int sides)
 {
-    const struct rectangle screen = {0, 0, width, height};
-    show(canvas_common((struct rectangle){pointer_x, pointer_y, POINTER_W, POINTER_H}, screen));
+    if (x == pointer_x && y == pointer_y && sides == pointer_sides) {
+        return;
+    }
+    const struct rectangle before = pointer_place();
+    if (before.w > 0) {
+        show(before);
+    }
     pointer_x = x;
     pointer_y = y;
+    pointer_sides = sides;
     show_pointer();
 }
 
@@ -214,13 +294,23 @@ static unsigned int text_color(unsigned int color)
                              : color;
 }
 
-/* What is in a window, under its title. */
+/* Where the inside of a window is, under its title. */
+static struct rectangle inside_of(const struct window *w)
+{
+    const int edge = w->place == MAXIMIZED ? 0 : EDGE;
+    return (struct rectangle){w->x + edge, w->y + TITLE_H, w->w - 2 * edge, w->h - TITLE_H - edge};
+}
+
 static void draw_inside(const struct window *w, int front)
 {
-    const int left = w->x + EDGE, top = w->y + TITLE_H;
+    const struct rectangle in = inside_of(w);
+    const int left = in.x, top = in.y;
+    canvas_fill(&canvas, left, top, in.w, in.h,
+                w->kind == TERMINAL ? TERMINAL_BODY : themes[dark].body);
     if (w->picture) {
-        const struct rectangle r =
-            canvas_common((struct rectangle){left, top, WINDOW_WIDTH, WINDOW_HEIGHT}, canvas.clip);
+        const struct rectangle seen = {left, top, least(in.w, WINDOW_WIDTH_MAX),
+                                       least(in.h, WINDOW_HEIGHT_MAX)};
+        const struct rectangle r = canvas_common(seen, canvas.clip);
         for (int y = r.y; y < r.y + r.h; y++) {
             for (int x = r.x; x < r.x + r.w; x++) {
                 frame[(long)y * width + x] = w->memory->pixels[y - top][x - left];
@@ -228,10 +318,8 @@ static void draw_inside(const struct window *w, int front)
         }
         return;
     }
-    canvas_fill(&canvas, left, top, WINDOW_WIDTH, WINDOW_HEIGHT,
-                w->kind == TERMINAL ? TERMINAL_BODY : themes[dark].body);
-    for (int row = 0; row < ROWS; row++) {
-        for (int column = 0; column < COLUMNS; column++) {
+    for (int row = 0; row < w->rows; row++) {
+        for (int column = 0; column < w->columns; column++) {
             if (w->text[row][column] != ' ') {
                 canvas_char(&canvas, fixed, left + PADDING + column * CELL_W, top + row * CELL_H,
                             w->text[row][column], text_color(w->colors[row][column]));
@@ -259,12 +347,57 @@ static void draw_cross(int x, int y, unsigned int color)
     }
 }
 
+/* The three buttons of a title; `hovered` when the pointer is on one. */
+#define BUTTON_HIDE  200
+#define BUTTON_FILL  201
+#define BUTTON_CLOSE 202
+static int hovered =
+    -1; /* what the pointer is on: an item of the bar, a thing of Start, a button */
+static const struct window *hovered_window; /* with that button */
+
+static struct rectangle title_button(const struct window *w, int button)
+{
+    const struct rectangle in = inside_of(w);
+    return (struct rectangle){in.x + in.w - (BUTTON_CLOSE + 1 - button) * BUTTON_W, w->y + 1,
+                              BUTTON_W, TITLE_H - 1};
+}
+
+static void draw_title_buttons(const struct window *w, unsigned int color)
+{
+    for (int button = BUTTON_HIDE; button <= BUTTON_CLOSE; button++) {
+        const struct rectangle r = title_button(w, button);
+        const int on = hovered == button && hovered_window == w;
+        const int x = r.x + BUTTON_W / 2 - 5, y = w->y + TITLE_H / 2 - 5;
+        if (on) {
+            canvas_fill(&canvas, r.x, r.y, r.w, r.h,
+                        button == BUTTON_CLOSE ? 0xc42b1c : themes[dark].hover);
+        }
+        if (button == BUTTON_CLOSE) {
+            draw_cross(x, y, on ? COLOR_WHITE : color);
+        } else if (button == BUTTON_HIDE) {
+            canvas_fill(&canvas, x, y + 5, 10, 1, color);
+        } else {
+            const int back = w->place == MAXIMIZED ? 2 : 0; /* two squares: it goes back */
+            if (back) {
+                canvas_fill(&canvas, x + 2, y, 8, 1, color);
+                canvas_fill(&canvas, x + 9, y, 1, 8, color);
+            }
+            canvas_fill(&canvas, x, y + back, 10 - back, 1, color);
+            canvas_fill(&canvas, x, y + 9, 10 - back, 1, color);
+            canvas_fill(&canvas, x, y + back, 1, 10 - back, color);
+            canvas_fill(&canvas, x + 9 - back, y + back, 1, 10 - back, color);
+        }
+    }
+}
+
 static void draw_window(const struct window *w, int front)
 {
     const struct theme *t = &themes[dark];
-    const struct rectangle all = {w->x, w->y, WINDOW_W, WINDOW_H};
-    canvas_shadow(&canvas, (struct rectangle){all.x, all.y + SHADOW_Y, all.w, all.h}, SHADOW,
-                  front ? t->shadow : t->shadow / 2);
+    const struct rectangle all = {w->x, w->y, w->w, w->h};
+    if (w->place != MAXIMIZED) {
+        canvas_shadow(&canvas, (struct rectangle){all.x, all.y + SHADOW_Y, all.w, all.h}, SHADOW,
+                      front ? t->shadow : t->shadow / 2);
+    }
     if (canvas_common(all, canvas.clip).w == 0) {
         return;
     }
@@ -284,13 +417,17 @@ static void draw_window(const struct window *w, int front)
         }
     }
     canvas_fill(&canvas, all.x, all.y, all.w, all.h, t->border);
-    canvas_fill(&canvas, all.x + EDGE, all.y + EDGE, all.w - 2 * EDGE, TITLE_H - EDGE, t->title);
+    const struct rectangle in = inside_of(w);
+    canvas_fill(&canvas, in.x, all.y + (in.x - all.x), in.w, TITLE_H - (in.x - all.x), t->title);
     char title[COLUMNS];
     title_of(w, title, sizeof title);
-    canvas_text(&canvas, interface, all.x + 14, all.y + 8, all.w - CLOSE_W - 20, title,
+    canvas_text(&canvas, interface, all.x + 14, all.y + 8, all.w - 3 * BUTTON_W - 20, title,
                 front ? t->text : t->dim);
-    draw_cross(all.x + all.w - CLOSE_W / 2 - 5, all.y + TITLE_H / 2 - 5, front ? t->text : t->dim);
+    draw_title_buttons(w, front ? t->text : t->dim);
     draw_inside(w, front);
+    if (w->place == MAXIMIZED) {
+        return;
+    }
     for (int i = 0; i < 4; i++) {
         const struct rectangle r = canvas_common(corners[i], canvas.clip);
         for (int y = r.y; y < r.y + r.h; y++) {
@@ -332,20 +469,24 @@ static void draw_background(void)
  * another one. */
 struct item {
     enum icon icon;
-    int window; /* in the stack; -1: none is open */
+    int window; /* in the stack, the highest of its windows; -1: none is open */
     char letter;
+    int count; /* of its windows */
+    int lowest;
 };
 
 static int start_open;
-static int hovered = -1;                  /* what the pointer is on: an item, then Start's things */
 static char clock_text[2][12] = {"", ""}; /* the time, the date */
 static int connected;
 
-static enum icon icon_of(const char *name)
+static enum icon icon_of(const struct window *w)
 {
-    return strcmp(name, "sh") == 0      ? ICON_TERMINAL
-           : strcmp(name, "paint") == 0 ? ICON_PAINT
-                                        : ICON_PROGRAM;
+    return w->kind == FILES                ? ICON_FILES
+           : w->kind == CALCULATOR         ? ICON_CALCULATOR
+           : w->kind == SYSTEM             ? ICON_SYSTEM
+           : strcmp(w->name, "sh") == 0    ? ICON_TERMINAL
+           : strcmp(w->name, "paint") == 0 ? ICON_PAINT
+                                           : ICON_PROGRAM;
 }
 
 static int bar_items(struct item items[ITEMS_MAX])
@@ -354,26 +495,25 @@ static int bar_items(struct item items[ITEMS_MAX])
                                       ICON_SYSTEM};
     int count = 0;
     for (; count < 5; count++) {
-        items[count] = (struct item){icons[count], -1, ' '};
+        items[count] = (struct item){icons[count], -1, ' ', 0, -1};
     }
     for (int i = 0; i < open_count; i++) {
-        const struct window *w = stack[i];
-        const enum icon icon = w->kind == FILES        ? ICON_FILES
-                               : w->kind == CALCULATOR ? ICON_CALCULATOR
-                               : w->kind == SYSTEM     ? ICON_SYSTEM
-                                                       : icon_of(w->name);
+        const enum icon icon = icon_of(stack[i]);
         if (icon != ICON_PAINT && icon != ICON_PROGRAM) {
             for (int k = 1; k < 5; k++) {
-                items[k].window = items[k].icon == icon ? i : items[k].window;
+                if (items[k].icon == icon) {
+                    items[k].window = i;
+                    items[k].lowest = items[k].count++ == 0 ? i : items[k].lowest;
+                }
             }
         }
     }
     /* In the order of the windows' places, which does not change. */
     for (int k = 0; k < WINDOWS_MAX; k++) {
         for (int i = 0; i < open_count; i++) {
-            if (stack[i] == &windows[k] && stack[i]->kind == TERMINAL &&
-                icon_of(stack[i]->name) != ICON_TERMINAL) {
-                items[count++] = (struct item){icon_of(stack[i]->name), i, stack[i]->name[0]};
+            if (stack[i] == &windows[k] &&
+                (icon_of(stack[i]) == ICON_PAINT || icon_of(stack[i]) == ICON_PROGRAM)) {
+                items[count++] = (struct item){icon_of(stack[i]), i, stack[i]->name[0], 1, i};
             }
         }
     }
@@ -408,7 +548,7 @@ static void draw_bar(void)
         const int x = bar_left(count) + i * ITEM_W;
         const int in_front =
             i == 0 ? start_open
-                   : !start_open && items[i].window >= 0 && items[i].window == open_count - 1;
+                   : !start_open && items[i].window >= 0 && stack[items[i].window] == front();
         if (in_front || i == hovered) {
             canvas_round(&canvas, (struct rectangle){x + 2, top + 4, ITEM_W - 4, BAR_H - 8}, 5,
                          in_front ? t->button : t->hover, 255);
@@ -669,22 +809,74 @@ static void draw_start(void)
     }
 }
 
-/* Show what the pointer is on. */
-static void hover(int x, int y)
+/* ---- Places at the screen's edges, and Alt+Tab ----------------------------------- */
+
+static enum place target;  /* where the window being dragged goes if it is dropped */
+static int dragging;       /* the front window: 1 by its title, 2 by its edges */
+static int switching = -1; /* the window Alt+Tab is on: from the front one, 0 */
+
+static struct rectangle place_of(enum place place)
 {
-    int now = item_at(x, y);
-    if (now < 0 && start_open) {
-        now = thing_at(x, y);
+    const int w = width / 2, h = (height - BAR_H) / 2;
+    const int right = place == RIGHT_HALF || place == TOP_RIGHT || place == LOW_RIGHT;
+    const int low = place == LOW_LEFT || place == LOW_RIGHT;
+    const int half = place == LEFT_HALF || place == RIGHT_HALF;
+    if (place == MAXIMIZED) {
+        return (struct rectangle){0, 0, width, height - BAR_H};
     }
-    if (now == hovered) {
+    return (struct rectangle){right ? w : 0, low ? h : 0, right ? width - w : w,
+                              half || low ? height - BAR_H - (low ? h : 0) : h};
+}
+
+static void draw_target(void)
+{
+    if (target != FREE) {
+        const struct rectangle r = place_of(target);
+        canvas_round(&canvas, (struct rectangle){r.x + 6, r.y + 6, r.w - 12, r.h - 12}, RADIUS,
+                     themes[dark].link, 90);
+    }
+}
+
+static struct rectangle switcher_place(void)
+{
+    const int tile = least(150, (width - 60) / most(open_count, 1));
+    const int w = open_count * tile + 20;
+    return (struct rectangle){(width - w) / 2, (height - 130) / 2, w, 130};
+}
+
+static void switcher_changed(void)
+{
+    const struct rectangle r = switcher_place();
+    changed(r.x - SHADOW, r.y - SHADOW, r.w + 2 * SHADOW, r.h + 2 * SHADOW);
+}
+
+static void draw_switcher(void)
+{
+    if (switching < 0) {
         return;
     }
-    if (now >= 20 || hovered >= 20) {
-        menu_changed();
-    } else {
-        changed(0, height - BAR_H, width, BAR_H);
+    const struct theme *t = &themes[dark];
+    const struct rectangle r = switcher_place();
+    const int tile = (r.w - 20) / open_count;
+    canvas_shadow(&canvas, r, SHADOW, t->shadow);
+    canvas_round(&canvas, r, RADIUS, t->border, 255);
+    canvas_round(&canvas, (struct rectangle){r.x + 1, r.y + 1, r.w - 2, r.h - 2}, RADIUS - 1,
+                 t->menu, 255);
+    for (int i = 0; i < open_count; i++) {
+        const struct window *w = stack[open_count - 1 - i];
+        const int x = r.x + 10 + i * tile;
+        if (i == switching) {
+            canvas_round(&canvas, (struct rectangle){x + 3, r.y + 10, tile - 6, 110}, 6, t->link,
+                         255);
+            canvas_round(&canvas, (struct rectangle){x + 5, r.y + 12, tile - 10, 106}, 5, t->button,
+                         255);
+        }
+        char title[COLUMNS];
+        title_of(w, title, sizeof title);
+        icon_draw(&canvas, icon_of(w), x + (tile - 48) / 2, r.y + 24, 48, w->name[0], t->text);
+        const int wide = least(canvas_text_width(small, title), tile - 20);
+        canvas_text(&canvas, small, x + (tile - wide) / 2, r.y + 86, tile - 20, title, t->text);
     }
-    hovered = now;
 }
 
 /* Say which window is in front, if it was not said yet. */
@@ -694,8 +886,8 @@ static void say_front(void)
     char title[COLUMNS] = "the desktop";
     if (start_open) {
         copy_string(title, "Start", sizeof title);
-    } else if (open_count > 0) {
-        title_of(stack[open_count - 1], title, sizeof title);
+    } else if (front() != NULL) {
+        title_of(front(), title, sizeof title);
     }
     if (strcmp(title, said) != 0) {
         copy_string(said, title, sizeof said);
@@ -713,15 +905,27 @@ static void redraw(void)
     }
     canvas.clip = damage;
     damage.w = 0;
-    draw_background();
+    /* Nothing is seen under a window that fills the screen. */
+    int lowest = 0;
     for (int i = 0; i < open_count; i++) {
-        draw_window(stack[i], i == open_count - 1);
+        lowest = stack[i]->place == MAXIMIZED && !stack[i]->minimized ? i : lowest;
+    }
+    if (open_count == 0 || stack[lowest]->place != MAXIMIZED || stack[lowest]->minimized) {
+        draw_background();
+    }
+    for (int i = lowest; i < open_count; i++) {
+        if (i == open_count - 1) {
+            draw_target();
+        }
+        if (!stack[i]->minimized) {
+            draw_window(stack[i], stack[i] == front());
+        }
     }
     draw_bar();
     draw_start();
+    draw_switcher();
     show(canvas.clip);
-    const struct rectangle pointer = {pointer_x, pointer_y, POINTER_W, POINTER_H};
-    if (canvas_common(pointer, canvas.clip).w != 0) {
+    if (canvas_common(pointer_place(), canvas.clip).w != 0) {
         show_pointer();
     }
     say_front();
@@ -748,26 +952,52 @@ static void clear_cells(struct window *w, int row, int from, int to)
 
 static void clear_window(struct window *w)
 {
-    for (int row = 0; row < ROWS; row++) {
-        clear_cells(w, row, 0, COLUMNS);
+    for (int row = 0; row < ROWS_MAX; row++) {
+        clear_cells(w, row, 0, COLUMNS_MAX);
     }
     w->row = w->column = 0;
+}
+
+/* The first `lines` are gone, and the others move up. */
+static void scroll(struct window *w, int lines)
+{
+    for (int row = 0; row < w->rows; row++) {
+        for (int column = 0; row + lines < w->rows && column < COLUMNS_MAX; column++) {
+            w->text[row][column] = w->text[row + lines][column];
+            w->colors[row][column] = w->colors[row + lines][column];
+        }
+        if (row + lines >= w->rows) {
+            clear_cells(w, row, 0, COLUMNS_MAX);
+        }
+    }
 }
 
 static void new_line(struct window *w)
 {
     w->column = 0;
-    if (w->row + 1 < ROWS) {
+    if (w->row + 1 < w->rows) {
         w->row++;
-        return;
+    } else {
+        scroll(w, 1);
     }
-    for (int row = 0; row + 1 < ROWS; row++) {
-        for (int column = 0; column < COLUMNS; column++) {
-            w->text[row][column] = w->text[row + 1][column];
-            w->colors[row][column] = w->colors[row + 1][column];
-        }
+}
+
+/* The text of a window whose size changed: the line with the cursor stays in
+ * it. Longer lines are cut, and whole again in a larger one. */
+static void fit_text(struct window *w)
+{
+    const struct rectangle in = inside_of(w);
+    const int rows = most(least(in.h / CELL_H, ROWS_MAX), 1);
+    if (w->row >= rows) {
+        scroll(w, w->row - rows + 1);
+        w->row = rows - 1;
     }
-    clear_cells(w, ROWS - 1, 0, COLUMNS);
+    w->rows = rows;
+    w->columns = least((in.w - 2 * PADDING) / CELL_W, COLUMNS_MAX);
+    w->column = least(w->column, w->columns - 1);
+    for (int row = rows; row < ROWS_MAX; row++) { /* what a larger one shows then */
+        clear_cells(w, row, 0, COLUMNS_MAX);
+    }
 }
 
 /* The end of ESC [ numbers `c`: colors, the cursor's place, clearing. */
@@ -783,15 +1013,15 @@ static void escape_ends(struct window *w, char c)
                    : first >= 90 && first < 98 ? ansi[first - 90 + 8]
                                                : TERMINAL_TEXT;
     } else if (c == 'H') {
-        w->row = least(most(first, 1), ROWS) - 1;
-        w->column = least(most(second, 1), COLUMNS) - 1;
+        w->row = least(most(first, 1), w->rows) - 1;
+        w->column = least(most(second, 1), w->columns) - 1;
     } else if (c == 'J') {
         const int row = w->row, column = w->column;
         clear_window(w);
         w->row = row;
         w->column = column;
     } else if (c == 'K') {
-        clear_cells(w, w->row, w->column, COLUMNS);
+        clear_cells(w, w->row, w->column, COLUMNS_MAX);
     }
 }
 
@@ -821,11 +1051,11 @@ static void put(struct window *w, char c)
     } else if (c == '\b') {
         w->column = most(w->column - 1, 0);
     } else if (c == '\t') {
-        w->column = least((w->column / 8 + 1) * 8, COLUMNS - 1);
+        w->column = least((w->column / 8 + 1) * 8, w->columns - 1);
     } else if ((unsigned char)c >= ' ') {
         w->text[w->row][w->column] = c;
         w->colors[w->row][w->column] = w->color;
-        if (++w->column == COLUMNS) {
+        if (++w->column >= w->columns) {
             new_line(w);
         }
     }
@@ -842,17 +1072,14 @@ static void put_text(struct window *w, const char *text, size_t length)
 
 static void window_changed(const struct window *w)
 {
-    changed(w->x - SHADOW, w->y + SHADOW_Y - SHADOW, WINDOW_W + 2 * SHADOW, WINDOW_H + 2 * SHADOW);
+    if (!w->minimized) {
+        changed(w->x - SHADOW, w->y + SHADOW_Y - SHADOW, w->w + 2 * SHADOW, w->h + 2 * SHADOW);
+    }
 }
 
 static void bar_changed(void)
 {
     changed(0, height - BAR_H, width, BAR_H);
-}
-
-static struct window *front(void)
-{
-    return open_count > 0 ? stack[open_count - 1] : NULL;
 }
 
 /* Take stack[i] out; what is above it moves down. */
@@ -872,9 +1099,34 @@ static void to_front(int i)
         window_changed(front());
     }
     stack[open_count] = unstack(i);
-    open_count++;
+    stack[open_count++]->minimized = 0;
     window_changed(front());
     bar_changed();
+}
+
+static void minimize(int i)
+{
+    window_changed(stack[i]);
+    struct window *w = unstack(i);
+    for (int k = open_count++; k > 0; k--) {
+        stack[k] = stack[k - 1];
+    }
+    stack[0] = w;
+    w->minimized = 1;
+    if (front() != NULL) {
+        window_changed(front());
+    }
+    bar_changed();
+}
+
+/* All windows out of the way; or, if they are, back. */
+static void show_desktop(void)
+{
+    const int hide = front() != NULL;
+    for (int i = 0; i < open_count; i++) {
+        stack[i]->minimized = hide;
+    }
+    changed(0, 0, width, height);
 }
 
 static struct window *new_window(enum kind kind)
@@ -901,7 +1153,12 @@ static struct window *new_window(enum kind kind)
     w->escape = 0;
     w->x = most(least(40 + 100 * step, width - WINDOW_W - 10), 0);
     w->y = most(least(30 + 60 * step, height - BAR_H - WINDOW_H - 10), 0);
+    w->w = WINDOW_W;
+    w->h = WINDOW_H;
+    w->place = FREE;
+    w->minimized = 0;
     clear_window(w);
+    fit_text(w);
     stack[open_count++] = w;
     window_changed(w);
     bar_changed();
@@ -928,6 +1185,10 @@ static void open_terminal(const char *path)
      * the program still runs, with its text. */
     const long memory = share(sizeof(struct window_memory));
     const struct spawn_share s = {{environ, in[0], out[1]}, (void *)memory};
+    if (memory >= 0) {
+        ((struct window_memory *)memory)->width = WINDOW_WIDTH;
+        ((struct window_memory *)memory)->height = WINDOW_HEIGHT;
+    }
     const long id = memory < 0 ? spawn_io(path, args, &s.io) : spawn_shared(path, args, &s);
     close(in[0]); /* the child has these: its end is then the pipes' */
     close(out[1]);
@@ -981,6 +1242,13 @@ static void send_input(struct window *w, struct window_input input)
 
 static void close_window(int i)
 {
+    hovered_window = NULL;
+    dragging = 0;
+    target = FREE;
+    if (switching >= 0) {
+        changed(0, 0, width, height); /* fewer of them */
+        switching = -1;
+    }
     window_changed(stack[i]);
     struct window *w = unstack(i);
     if (w->kind == TERMINAL && !w->ended) {
@@ -1002,12 +1270,12 @@ static void fill_system(struct window *w)
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         const long size = read_file(files[i], text, sizeof text);
         /* As many lines as there is room for, without scrolling. */
-        for (long at = 0; at < size && w->row + 1 < ROWS; at++) {
-            if (text[at] == '\n' || w->column + 1 < COLUMNS) {
+        for (long at = 0; at < size && w->row + 1 < w->rows; at++) {
+            if (text[at] == '\n' || w->column + 1 < w->columns) {
                 put(w, text[at]);
             }
         }
-        if (w->row + 1 < ROWS) {
+        if (w->row + 1 < w->rows) {
             put(w, '\n');
         }
     }
@@ -1017,11 +1285,12 @@ static void fill_system(struct window *w)
 /* ---- Files ----------------------------------------------------------------------- */
 
 #define ENTRIES_MAX 256
-#define LIST_ROWS   (ROWS - 2) /* between the path and the keys */
 
 static char folder[PATH_MAX_LENGTH + 1] = "/";
 static char entries[ENTRIES_MAX][NAME_SIZE]; /* "name", or "name/" for a directory */
 static int entry_count, selected, top_entry;
+static int list_rows = ROWS - 2; /* between the path and the keys */
+static int list_columns = COLUMNS;
 static char viewed[64 * 1024]; /* the text of the file being looked at */
 static long viewed_size = -1;  /* -1: the list is shown */
 static long viewed_from;       /* where the first line shown starts */
@@ -1062,7 +1331,7 @@ static void read_folder(void)
 
 static void put_line(struct window *w, int row, const char *text, unsigned int color)
 {
-    for (int column = 0; column < COLUMNS && text[column] != '\0'; column++) {
+    for (int column = 0; column < w->columns && text[column] != '\0'; column++) {
         w->text[row][column] = text[column];
         w->colors[row][column] = color;
     }
@@ -1071,7 +1340,7 @@ static void put_line(struct window *w, int row, const char *text, unsigned int c
 /* Where the line after the one at `at` starts, as the window wraps them. */
 static long line_after(long at)
 {
-    for (int column = 0; at < viewed_size && column < COLUMNS; column++) {
+    for (int column = 0; at < viewed_size && column < list_columns; column++) {
         if (viewed[at++] == '\n') {
             break;
         }
@@ -1081,13 +1350,15 @@ static long line_after(long at)
 
 static void fill_files(struct window *w)
 {
+    list_rows = w->rows - 2;
+    list_columns = w->columns;
     clear_window(w);
     put_line(w, 0, folder, STRONG);
     const char *keys = "Enter open  Backspace up  Delete";
     if (viewed_size >= 0) {
         keys = "Up, Down, Page Up, Page Down  Backspace back";
         long at = viewed_from;
-        for (int row = 1; row <= LIST_ROWS; row++) {
+        for (int row = 1; row <= list_rows; row++) {
             const long end = line_after(at);
             for (int column = 0; at < end; at++, column++) {
                 const char c = viewed[at];
@@ -1096,20 +1367,19 @@ static void fill_files(struct window *w)
         }
     } else {
         top_entry = least(top_entry, selected);
-        top_entry = most(top_entry, selected - LIST_ROWS + 1);
-        for (int i = top_entry; i < entry_count && i - top_entry < LIST_ROWS; i++) {
+        top_entry = most(top_entry, selected - list_rows + 1);
+        for (int i = top_entry; i < entry_count && i - top_entry < list_rows; i++) {
             const int row = 1 + i - top_entry;
             const int is_directory = entries[i][strlen(entries[i]) - 1] == '/';
             w->text[row][0] = i == selected ? '>' : ' ';
-            char line[COLUMNS - 1];
-            copy_string(line, entries[i], sizeof line);
-            for (int column = 0; line[column] != '\0'; column++) {
+            const char *line = entries[i];
+            for (int column = 0; line[column] != '\0' && column + 2 < w->columns; column++) {
                 w->text[row][column + 2] = line[column];
                 w->colors[row][column + 2] = is_directory ? LINK : i == selected ? STRONG : TEXT;
             }
         }
     }
-    put_line(w, ROWS - 1, files_message[0] != '\0' ? files_message : keys, NOTE);
+    put_line(w, w->rows - 1, files_message[0] != '\0' ? files_message : keys, NOTE);
     window_changed(w);
 }
 
@@ -1177,18 +1447,18 @@ static void go_up(void)
 
 static void view_key(int key)
 {
-    int lines = key == KEY_CODE_DOWN ? 1 : key == KEY_CODE_PAGE_DOWN ? LIST_ROWS - 1 : 0;
+    int lines = key == KEY_CODE_DOWN ? 1 : key == KEY_CODE_PAGE_DOWN ? list_rows - 1 : 0;
     for (; lines > 0 && line_after(viewed_from) < viewed_size; lines--) {
         viewed_from = line_after(viewed_from);
     }
-    lines = key == KEY_CODE_UP ? 1 : key == KEY_CODE_PAGE_UP ? LIST_ROWS - 1 : 0;
+    lines = key == KEY_CODE_UP ? 1 : key == KEY_CODE_PAGE_UP ? list_rows - 1 : 0;
     if (lines > 0) { /* wrapped lines are only known from the start on */
-        static long starts[ROWS];
+        static long starts[ROWS_MAX];
         int count = 0;
         for (long at = 0; at < viewed_from; at = line_after(at)) {
-            starts[count++ % ROWS] = at;
+            starts[count++ % ROWS_MAX] = at;
         }
-        viewed_from = count == 0 ? 0 : starts[most(count - lines, 0) % ROWS];
+        viewed_from = count == 0 ? 0 : starts[most(count - lines, 0) % ROWS_MAX];
     }
     if (key == '\b' || key == 27) {
         viewed_size = -1;
@@ -1213,8 +1483,8 @@ static void files_key(struct window *w, int key)
                key == KEY_CODE_PAGE_DOWN) {
         const int by = key == KEY_CODE_UP        ? -1
                        : key == KEY_CODE_DOWN    ? 1
-                       : key == KEY_CODE_PAGE_UP ? -LIST_ROWS
-                                                 : LIST_ROWS;
+                       : key == KEY_CODE_PAGE_UP ? -list_rows
+                                                 : list_rows;
         selected = most(least(selected + by, entry_count - 1), 0);
     } else if (key == '\n' || key == '\r') {
         open_entry();
@@ -1233,7 +1503,7 @@ static void files_key(struct window *w, int key)
 static void files_click(struct window *w, int row)
 {
     const int i = top_entry + row - 1;
-    if (viewed_size >= 0 || deleting || row < 1 || row > LIST_ROWS || i >= entry_count) {
+    if (viewed_size >= 0 || deleting || row < 1 || row > list_rows || i >= entry_count) {
         return;
     }
     files_message[0] = '\0';
@@ -1327,6 +1597,224 @@ static void open_single(enum kind kind)
     }
 }
 
+/* ---- Moving and resizing ----------------------------------------------------------- */
+
+static void set_rectangle(struct window *w, struct rectangle r)
+{
+    window_changed(w);
+    const int resized = r.w != w->w || r.h != w->h;
+    w->x = r.x;
+    w->y = r.y;
+    w->w = r.w;
+    w->h = r.h;
+    window_changed(w);
+    if (!resized) {
+        return;
+    }
+    fit_text(w);
+    if (w->kind == FILES) {
+        fill_files(w);
+    } else if (w->kind == SYSTEM) {
+        fill_system(w);
+    }
+    if (w->memory != NULL) {
+        const struct rectangle in = inside_of(w);
+        w->memory->width = least(in.w, WINDOW_WIDTH_MAX);
+        w->memory->height = least(in.h, WINDOW_HEIGHT_MAX);
+        if (w->picture) {
+            send_input(w, (struct window_input){.key = WINDOW_RESIZED});
+        }
+    }
+}
+
+static void put_at(struct window *w, enum place place)
+{
+    if (w->place == FREE && place != FREE) {
+        w->normal = (struct rectangle){w->x, w->y, w->w, w->h};
+    }
+    if (w->place != place) {
+        window_changed(w);
+        w->place = place;
+        set_rectangle(w, place == FREE ? w->normal : place_of(place));
+    }
+}
+
+/* Super and an arrow, for the front window. */
+static void move_place(int key)
+{
+    static const unsigned char next[HIDDEN][4] = {
+        /* up, down, left, right */
+        [FREE] = {MAXIMIZED, HIDDEN, LEFT_HALF, RIGHT_HALF},
+        [MAXIMIZED] = {MAXIMIZED, FREE, LEFT_HALF, RIGHT_HALF},
+        [LEFT_HALF] = {TOP_LEFT, LOW_LEFT, LEFT_HALF, FREE},
+        [RIGHT_HALF] = {TOP_RIGHT, LOW_RIGHT, FREE, RIGHT_HALF},
+        [TOP_LEFT] = {MAXIMIZED, LEFT_HALF, TOP_LEFT, TOP_RIGHT},
+        [TOP_RIGHT] = {MAXIMIZED, RIGHT_HALF, TOP_LEFT, TOP_RIGHT},
+        [LOW_LEFT] = {LEFT_HALF, HIDDEN, LOW_LEFT, LOW_RIGHT},
+        [LOW_RIGHT] = {RIGHT_HALF, HIDDEN, LOW_LEFT, LOW_RIGHT},
+    };
+    if (front() == NULL) {
+        return;
+    }
+    const enum place to = next[front()->place][key - KEY_CODE_SUPER_UP];
+    if (to == HIDDEN) {
+        minimize(open_count - 1);
+    } else {
+        put_at(front(), to);
+    }
+}
+
+static int dragged_sides;        /* these */
+static int grab_x, grab_y;       /* the pointer in the window; or where the drag began */
+static struct rectangle grabbed; /* the window then */
+
+/* The place a window dropped at (x, y) takes. */
+static enum place place_at(int x, int y)
+{
+    const int corner = height / 6;
+    if (x <= 2 || x >= width - 3) {
+        const int right = x > 2;
+        return y < corner                    ? (right ? TOP_RIGHT : TOP_LEFT)
+               : y > height - BAR_H - corner ? (right ? LOW_RIGHT : LOW_LEFT)
+                                             : (right ? RIGHT_HALF : LEFT_HALF);
+    }
+    return y <= 2 ? MAXIMIZED : FREE;
+}
+
+/* The pointer moved with the button held. */
+static void drag(int x, int y)
+{
+    struct window *w = front();
+    if (dragging == 1) {
+        if (w->place != FREE) {
+            const int dx = x - w->x - grab_x, dy = y - w->y - grab_y;
+            if (dx * dx + dy * dy < 25) {
+                return; /* not a drag yet */
+            }
+            /* Its own size again, with the pointer as far along the title. */
+            grab_x = grab_x * w->normal.w / w->w;
+            w->normal.x = x - grab_x;
+            w->normal.y = y - grab_y;
+            put_at(w, FREE);
+        }
+        set_rectangle(w, (struct rectangle){least(most(x - grab_x, 60 - w->w), width - 60),
+                                            least(most(y - grab_y, 0), height - BAR_H - TITLE_H),
+                                            w->w, w->h});
+        const enum place now = place_at(x, y);
+        if (now != target) {
+            target = now;
+            changed(0, 0, width, height - BAR_H);
+        }
+        return;
+    }
+    const int dx = x - grab_x, dy = y - grab_y;
+    struct rectangle r = grabbed;
+    if ((dragged_sides & SIDE_LEFT) != 0) {
+        r.w = most(r.w - dx, SMALL_W);
+        r.x = grabbed.x + grabbed.w - r.w;
+    } else if ((dragged_sides & SIDE_RIGHT) != 0) {
+        r.w = most(r.w + dx, SMALL_W);
+    }
+    if ((dragged_sides & SIDE_TOP) != 0) {
+        r.h = least(most(r.h - dy, SMALL_H), grabbed.y + grabbed.h);
+        r.y = grabbed.y + grabbed.h - r.h;
+    } else if ((dragged_sides & SIDE_LOW) != 0) {
+        r.h = most(r.h + dy, SMALL_H);
+    }
+    w->place = FREE;
+    set_rectangle(w, r);
+}
+
+static void drop(void)
+{
+    if (dragging == 1 && target != FREE) {
+        const enum place place = target;
+        target = FREE;
+        changed(0, 0, width, height - BAR_H);
+        put_at(front(), place);
+    }
+    dragging = 0;
+}
+
+/* The window at (x, y), its edges for the mouse too; -1: none. */
+static int window_at(int x, int y)
+{
+    for (int i = open_count - 1; i >= 0 && !stack[i]->minimized && y < height - BAR_H; i--) {
+        const struct window *w = stack[i];
+        const int grip = w->place == MAXIMIZED ? 0 : GRIP;
+        if (is_in((struct rectangle){w->x - grip, w->y - grip, w->w + 2 * grip, w->h + 2 * grip}, x,
+                  y)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Which edges of the window are at (x, y): SIDE_... */
+static int sides_at(const struct window *w, int x, int y)
+{
+    if (w->place == MAXIMIZED) {
+        return 0;
+    }
+    const int left = x < w->x + 2, right = x >= w->x + w->w - 2;
+    const int top = y < w->y + 2, low = y >= w->y + w->h - 2;
+    if (!left && !right && !top && !low) {
+        return 0;
+    }
+    /* Near a corner, both. */
+    const int near = 14;
+    return (left || x < w->x + near ? SIDE_LEFT : 0) |
+           (right || x >= w->x + w->w - near ? SIDE_RIGHT : 0) |
+           (top || y < w->y + near ? SIDE_TOP : 0) |
+           (low || y >= w->y + w->h - near ? SIDE_LOW : 0);
+}
+
+static int button_at(const struct window *w, int x, int y)
+{
+    for (int button = BUTTON_HIDE; button <= BUTTON_CLOSE; button++) {
+        if (is_in(title_button(w, button), x, y)) {
+            return button;
+        }
+    }
+    return -1;
+}
+
+/* Show what the pointer is on; the edges that a drag from there would move. */
+static int hover(int x, int y)
+{
+    if (dragging != 0) {
+        return dragging == 2 ? dragged_sides : 0;
+    }
+    int now = item_at(x, y), sides = 0;
+    const struct window *w = NULL;
+    if (now < 0 && start_open) {
+        now = thing_at(x, y);
+    } else if (now < 0 && window_at(x, y) >= 0) {
+        w = stack[window_at(x, y)];
+        sides = sides_at(w, x, y);
+        now = sides != 0 ? -1 : button_at(w, x, y);
+    }
+    w = now >= BUTTON_HIDE ? w : NULL;
+    if (now == hovered && w == hovered_window) {
+        return sides;
+    }
+    if (hovered_window != NULL) {
+        changed(hovered_window->x, hovered_window->y, hovered_window->w, TITLE_H);
+    }
+    if (w != NULL) {
+        changed(w->x, w->y, w->w, TITLE_H);
+    }
+    if (start_open && (now >= 20 || hovered >= 20)) {
+        menu_changed();
+    }
+    if ((now >= 0 && now < 20) || (hovered >= 0 && hovered < 20)) {
+        bar_changed();
+    }
+    hovered = now;
+    hovered_window = w;
+    return sides;
+}
+
 /* ---- Input ----------------------------------------------------------------------- */
 
 static int handle_key(int key);
@@ -1416,15 +1904,50 @@ static int bar_click(int x, int y)
         show_start(0);
     }
     if (i >= 0 && items[i].window >= 0) {
-        to_front(items[i].window);
+        if (stack[items[i].window] != front()) {
+            to_front(items[i].window);
+        } else if (items[i].count > 1) {
+            to_front(items[i].lowest);
+        } else {
+            minimize(items[i].window);
+        }
         return 1;
     }
     return i < 0 || i >= 5 ? 1 : handle_key(keys[i]);
 }
 
+/* A key of Alt+Tab's, or any other while it shows the windows. */
+static void switch_key(int key)
+{
+    const int by = key == KEY_CODE_ALT_TAB || key == KEY_CODE_RIGHT       ? 1
+                   : key == KEY_CODE_ALT_TAB_BACK || key == KEY_CODE_LEFT ? open_count - 1
+                                                                          : 0;
+    if (by != 0 && open_count > 0) {
+        /* From the desktop, with all minimized, it starts on the first. */
+        switching = switching < 0 && front() == NULL ? 0 : (most(switching, 0) + by) % open_count;
+        switcher_changed();
+    } else if (switching >= 0) {
+        switcher_changed();
+        const int chosen_window = open_count - 1 - switching;
+        switching = -1;
+        if (key != 27 && open_count > 0) {
+            to_front(chosen_window);
+        }
+    }
+}
+
 /* 0: leave. */
 static int handle_key(int key)
 {
+    if (key == KEY_CODE_ALT_TAB || key == KEY_CODE_ALT_TAB_BACK || key == KEY_CODE_ALT_TAB_END ||
+        switching >= 0) {
+        show_start(0);
+        switch_key(key);
+        return 1;
+    }
+    if (key > KEY_CODE_SUPER && key <= KEY_CODE_SUPER_A + 25) {
+        show_start(0);
+    }
     if (start_open && key != KEY_CODE_SUPER && key != 'Q' - '@') {
         return start_key(key);
     }
@@ -1434,6 +1957,16 @@ static int handle_key(int key)
     case 'T' - '@':
         open_terminal(program);
         return 1;
+    case KEY_CODE_SUPER_UP:
+    case KEY_CODE_SUPER_DOWN:
+    case KEY_CODE_SUPER_LEFT:
+    case KEY_CODE_SUPER_RIGHT:
+        move_place(key);
+        return 1;
+    case KEY_CODE_SUPER_A + 'd' - 'a':
+        show_desktop();
+        return 1;
+    case KEY_CODE_SUPER_A + 'e' - 'a':
     case 'F' - '@':
         open_single(FILES);
         return 1;
@@ -1451,12 +1984,16 @@ static int handle_key(int key)
             to_front(0);
         }
         return 1;
+    case KEY_CODE_ALT_F4:
     case 'W' - '@':
-        if (open_count > 0) {
+        if (front() != NULL) {
             close_window(open_count - 1);
         }
         return 1;
     default:
+        if (key > KEY_CODE_SUPER) {
+            return 1; /* a chord that means nothing */
+        }
         break;
     }
     struct window *w = front();
@@ -1475,37 +2012,58 @@ static int handle_key(int key)
     return 1;
 }
 
-static struct window *dragged; /* the front window, by its title */
-static int grab_x, grab_y;
-
 static int handle_click(int x, int y)
 {
+    static const struct window *last; /* whose title was clicked, and when */
+    static unsigned long last_time;
+    if (switching >= 0) {
+        switch_key(27);
+    }
     if (y >= height - BAR_H) {
         return bar_click(x, y);
     }
     if (start_open) {
         return start_click(x, y);
     }
-    for (int i = open_count - 1; i >= 0; i--) {
-        struct window *w = stack[i];
-        if (x < w->x || x >= w->x + WINDOW_W || y < w->y || y >= w->y + WINDOW_H) {
-            continue;
-        }
-        if (y < w->y + TITLE_H && x >= w->x + WINDOW_W - CLOSE_W) {
-            close_window(i);
+    const int i = window_at(x, y);
+    if (i < 0) {
+        return 1;
+    }
+    struct window *w = stack[i];
+    const int sides = sides_at(w, x, y), button = sides != 0 ? -1 : button_at(w, x, y);
+    if (button == BUTTON_CLOSE) {
+        close_window(i);
+        return 1;
+    }
+    if (button == BUTTON_HIDE) {
+        minimize(i);
+        return 1;
+    }
+    if (w != front()) {
+        to_front(i);
+    }
+    if (sides != 0) {
+        dragging = 2;
+        dragged_sides = sides;
+        grab_x = x;
+        grab_y = y;
+        grabbed = (struct rectangle){w->x, w->y, w->w, w->h};
+    } else if (button == BUTTON_FILL) {
+        put_at(w, w->place == MAXIMIZED ? FREE : MAXIMIZED);
+    } else if (y < w->y + TITLE_H) {
+        const unsigned long now = time_ms();
+        if (last == w && now - last_time < 500) {
+            put_at(w, w->place == MAXIMIZED ? FREE : MAXIMIZED);
+            last = NULL;
             return 1;
         }
-        if (i != open_count - 1) {
-            to_front(i);
-        }
-        if (y < w->y + TITLE_H) {
-            dragged = w;
-            grab_x = x - w->x;
-            grab_y = y - w->y;
-        } else if (w->kind == FILES) {
-            files_click(w, (y - w->y - TITLE_H) / CELL_H);
-        }
-        return 1;
+        last = w;
+        last_time = now;
+        dragging = 1;
+        grab_x = x - w->x;
+        grab_y = y - w->y;
+    } else if (w->kind == FILES) {
+        files_click(w, (y - w->y - TITLE_H) / CELL_H);
     }
     return 1;
 }
@@ -1516,10 +2074,11 @@ static void send_mouse(const struct event *e)
     static struct window_input last; /* what it was told */
     static const struct window *over;
     struct window *w = front();
-    const int x = w == NULL ? 0 : pointer_x - w->x - EDGE;
-    const int y = w == NULL ? 0 : pointer_y - w->y - TITLE_H;
-    const int inside = w != NULL && w->picture && dragged == NULL && !start_open && x >= 0 &&
-                       x < WINDOW_WIDTH && y >= 0 && y < WINDOW_HEIGHT;
+    const struct rectangle in = w == NULL ? (struct rectangle){0, 0, 0, 0} : inside_of(w);
+    const int x = pointer_x - in.x, y = pointer_y - in.y;
+    const int inside = w != NULL && w->picture && dragging == 0 && !start_open && switching < 0 &&
+                       pointer_sides == 0 && x >= 0 && x < least(in.w, WINDOW_WIDTH_MAX) &&
+                       y >= 0 && y < least(in.h, WINDOW_HEIGHT_MAX) && pointer_y < height - BAR_H;
     if (!inside) {
         if (w != NULL && w == over && w->picture) { /* it left: no button is held there */
             last.buttons = 0;
@@ -1528,7 +2087,7 @@ static void send_mouse(const struct event *e)
         over = NULL;
         return;
     }
-    struct window_input now = {.key = -1, .x = x, .y = y, .buttons = (int)e->buttons};
+    struct window_input now = {.key = WINDOW_MOUSE, .x = x, .y = y, .buttons = (int)e->buttons};
     if (e->clicks > 0 && (now.buttons & 1) == 0) { /* down and up since the last look */
         now.buttons |= 1;
         send_input(w, now);
@@ -1619,21 +2178,15 @@ int main(int argc, char **argv)
             return 1; /* the screen was taken away: what started this ended */
         }
         read_programs();
-        if ((int)e.x != pointer_x || (int)e.y != pointer_y) {
-            move_pointer((int)e.x, (int)e.y);
-            hover(pointer_x, pointer_y);
-        }
+        move_pointer((int)e.x, (int)e.y, hover((int)e.x, (int)e.y));
         if (e.clicks > 0) {
             going = handle_click(pointer_x, pointer_y);
         }
-        if ((e.buttons & 1) == 0) {
-            dragged = NULL;
+        if (dragging != 0 && front() != NULL) {
+            drag(pointer_x, pointer_y);
         }
-        if (dragged != NULL && dragged == front()) {
-            window_changed(dragged);
-            dragged->x = least(most(pointer_x - grab_x, 60 - WINDOW_W), width - 60);
-            dragged->y = least(most(pointer_y - grab_y, 0), height - BAR_H - TITLE_H);
-            window_changed(dragged);
+        if ((e.buttons & 1) == 0) {
+            drop();
         }
         if (going) {
             send_mouse(&e);
