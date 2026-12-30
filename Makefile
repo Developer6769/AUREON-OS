@@ -61,6 +61,7 @@ KERNEL_SRCS := \
 	kernel/sched/sched.c \
 	kernel/process/users.c \
 	kernel/fs/vfs.c \
+	kernel/fs/mount.c \
 	kernel/fs/procfs.c \
 	kernel/fs/devfs.c \
 	kernel/fs/boot_files.c \
@@ -185,6 +186,7 @@ UNIT_TEST_LINK_test_scancode := drivers/input/scancode.c
 UNIT_TEST_LINK_test_ring_buffer :=
 UNIT_TEST_LINK_test_wait_list :=
 UNIT_TEST_LINK_test_block := kernel/fs/block.c
+UNIT_TEST_LINK_test_mount := kernel/fs/mount.c lib/fs/path.c
 UNIT_TEST_LINK_test_args := lib/text/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
