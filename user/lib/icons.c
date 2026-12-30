@@ -72,11 +72,22 @@ static void ring(const struct place *p, int middle_x, int middle_y, int outer, i
 }
 
 static const char *const *const arts[ICON_PROGRAM] = {
-    [ICON_FILES] = ART_FILES,   [ICON_TERMINAL] = ART_TERMINAL, [ICON_CALCULATOR] = ART_CALCULATOR,
-    [ICON_TASKS] = ART_TASKS,   [ICON_PAINT] = ART_THEMES,      [ICON_NOTEPAD] = ART_EDITOR,
-    [ICON_SETTINGS] = ART_GEAR, [ICON_TEXT] = ART_FILE,         [ICON_CALENDAR] = ART_CALENDAR,
-    [ICON_ABOUT] = ART_ABOUT,   [ICON_STARFALL] = ART_STARFALL, [ICON_WORM] = ART_WORM,
-    [ICON_LIFE] = ART_LIFE,     [ICON_RESTART] = ART_RESTART,   [ICON_OFF] = ART_POWER,
+    [ICON_FILES] = ART_FILES,
+    [ICON_TERMINAL] = ART_TERMINAL,
+    [ICON_CALCULATOR] = ART_CALCULATOR,
+    [ICON_TASKS] = ART_TASKS,
+    [ICON_PAINT] = ART_THEMES,
+    [ICON_NOTEPAD] = ART_EDITOR,
+    [ICON_SETTINGS] = ART_GEAR,
+    [ICON_TEXT] = ART_FILE,
+    [ICON_CALENDAR] = ART_CALENDAR,
+    [ICON_MONITOR] = ART_MONITOR,
+    [ICON_ABOUT] = ART_ABOUT,
+    [ICON_STARFALL] = ART_STARFALL,
+    [ICON_WORM] = ART_WORM,
+    [ICON_LIFE] = ART_LIFE,
+    [ICON_RESTART] = ART_RESTART,
+    [ICON_OFF] = ART_POWER,
 };
 
 /* As large as fits with whole pixels, in the middle. */

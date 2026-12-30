@@ -16,26 +16,6 @@ static const struct app_colors light = {0xffffff, 0xf0f2f8, 0xffffff, 0xc4cad8, 
 static struct app_colors night = {0x161a2a, 0x1a1f34, 0x0d1020, 0x363e58, 0xe8ecf4,
                                   0x8088a8, 0x34e6a0, 0x0b0e1e, 0x242b48, 0x2c5aa8};
 
-/* The compiler calls these for large variables, and there is no C library. */
-void *memset(void *to, int value, size_t size);
-void *memcpy(void *restrict to, const void *restrict from, size_t size);
-
-void *memset(void *to, int value, size_t size)
-{
-    for (size_t i = 0; i < size; i++) {
-        ((unsigned char *)to)[i] = (unsigned char)value;
-    }
-    return to;
-}
-
-void *memcpy(void *restrict to, const void *restrict from, size_t size)
-{
-    for (size_t i = 0; i < size; i++) {
-        ((unsigned char *)to)[i] = ((const unsigned char *)from)[i];
-    }
-    return to;
-}
-
 /* What page() asked app_over() for, so that moving the mouse inside one place
  * needs no drawing. */
 #define PLACES_MAX 160

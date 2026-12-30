@@ -42,3 +42,23 @@ __asm__(".global _start\n"
         "_start:\n"
         "    call start_program\n"
         "    ud2\n");
+
+/* The compiler calls these for large variables, and there is no C library. */
+void *memset(void *to, int value, size_t size);
+void *memcpy(void *restrict to, const void *restrict from, size_t size);
+
+void *memset(void *to, int value, size_t size)
+{
+    for (size_t i = 0; i < size; i++) {
+        ((unsigned char *)to)[i] = (unsigned char)value;
+    }
+    return to;
+}
+
+void *memcpy(void *restrict to, const void *restrict from, size_t size)
+{
+    for (size_t i = 0; i < size; i++) {
+        ((unsigned char *)to)[i] = ((const unsigned char *)from)[i];
+    }
+    return to;
+}

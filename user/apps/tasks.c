@@ -1,7 +1,9 @@
 /*
  * user/apps/tasks.c - Task Manager: what runs and how much of the processors it
- * takes, their load and the memory over the last minutes, and ending a program of
- * this desktop.
+ * takes, the load of the processors, the memory and the network over the last
+ * minutes, and ending a program of this desktop.
+ *
+ *   tasks [monitor]   with the graphs first
  */
 #include "app.h"
 #include "lib/text/key_codes.h"
@@ -19,6 +21,10 @@ static int task_count;
 static long chosen = -1; /* its id */
 static unsigned long all_before, busy_before;
 static int cpu_history[HISTORY], memory_history[HISTORY], history_count;
+static int net_history[HISTORY]; /* frames a second */
+static unsigned long frames_before;
+#define CPUS_MAX 16
+static int cpu_load[CPUS_MAX], cpu_count;       /* percent, of each */
 static unsigned long memory_total, memory_free; /* in KiB */
 static int performance;                         /* that page is shown */
 static struct app_scroll scroll;
@@ -80,15 +86,26 @@ static void remember(int *history, int value)
 static void look(void)
 {
     /* Each processor: number, switches, busy and idle ticks. */
+    static unsigned long cpu_busy[CPUS_MAX], cpu_all[CPUS_MAX];
     unsigned long busy = 0, all = 0;
+    cpu_count = 0;
     for (const char *line = next_line(load_file("/proc/sched")); *line >= '0' && *line <= '9';
          line = next_line(line)) {
         char skipped[24], value[2][24];
         const char *at = word(word(line, skipped, sizeof skipped), skipped, sizeof skipped);
         at = word(at, value[0], sizeof value[0]);
         (void)word(at, value[1], sizeof value[1]);
-        busy += (unsigned long)parse_number(value[0]);
-        all += (unsigned long)parse_number(value[0]) + (unsigned long)parse_number(value[1]);
+        const unsigned long b = (unsigned long)parse_number(value[0]);
+        const unsigned long every = b + (unsigned long)parse_number(value[1]);
+        busy += b;
+        all += every;
+        if (cpu_count < CPUS_MAX) {
+            const int i = cpu_count++;
+            const unsigned long ran = every - cpu_all[i];
+            cpu_load[i] = ran == 0 ? 0 : (int)((b - cpu_busy[i]) * 100 / ran);
+            cpu_busy[i] = b;
+            cpu_all[i] = every;
+        }
     }
     const unsigned long passed = all > all_before ? all - all_before : 1;
     const int first = all_before == 0;
@@ -126,25 +143,28 @@ static void look(void)
     (void)load_file("/proc/meminfo");
     memory_total = number_after("MemTotal:");
     memory_free = number_after("MemFree:");
+    (void)load_file("/proc/net");
+    const unsigned long frames = number_after("frames ");
     if (!first) {
         remember(cpu_history, (int)((busy - busy_before) * 100 / passed));
         remember(memory_history,
                  memory_total == 0 ? 0 : (int)((memory_total - memory_free) * 100 / memory_total));
+        remember(net_history, (int)(frames - frames_before));
         history_count += history_count < HISTORY;
     }
+    frames_before = frames;
     all_before = all;
     busy_before = busy;
 }
 
-static void graph(struct app *a, struct rectangle r, const char *name, const int *history,
-                  const char *detail)
+/* The newest at the right; `top` is the value at the upper edge. */
+static void graph(struct app *a, struct rectangle r, const char *name, const int *history, int top,
+                  const char *value)
 {
-    char value[16], *end = app_number(value, (unsigned long)history[HISTORY - 1]);
-    app_add(end, value + sizeof value, " %");
     app_text(a, app_bold, r.x, r.y, 200, name, a->colors->text);
-    app_text(a, app_plain, r.x + r.w - canvas_text_width(app_plain, value), r.y, 100, value,
+    app_text(a, app_plain, r.x + r.w - canvas_text_width(app_plain, value), r.y, 200, value,
              a->colors->text);
-    const struct rectangle box = {r.x, r.y + 26, r.w, r.h - 50};
+    const struct rectangle box = {r.x, r.y + 24, r.w, r.h - 34};
     canvas_fill(&a->canvas, box.x, box.y, box.w, box.h, a->colors->border);
     canvas_fill(&a->canvas, box.x + 1, box.y + 1, box.w - 2, box.h - 2, a->colors->field);
     for (int i = 1; i < 4; i++) {
@@ -158,27 +178,39 @@ static void graph(struct app *a, struct rectangle r, const char *name, const int
         if (i < HISTORY - history_count) {
             continue;
         }
-        const int tall = history[i] * (box.h - 4) / 100, y = box.y + box.h - 2 - tall;
+        const int tall = (history[i] > top ? top : history[i]) * (box.h - 4) / top,
+                  y = box.y + box.h - 2 - tall;
         const int from = was < 0 || was > y ? y : was, to = was > y ? was : y;
         canvas_fill(&a->canvas, box.x + x, y, 1, tall + 1, area);
         canvas_fill(&a->canvas, box.x + x, from, 1, to - from + 1, a->colors->accent);
         was = y;
     }
-    app_text(a, app_small, r.x, r.y + r.h - 20, r.w, detail, a->colors->dim);
 }
 
 static void show_performance(struct app *a)
 {
-    const int h = (a->height - 70) / 2;
-    char detail[80];
-    const char *limit = detail + sizeof detail;
-    graph(a, (struct rectangle){20, 56, a->width - 40, h}, "Processors", cpu_history,
-          "The last two minutes");
-    char *at = app_number(detail, (memory_total - memory_free) / 1024);
+    const int h = (a->height - 56 - 26) / 3, w = a->width - 40;
+    char value[64];
+    const char *limit = value + sizeof value;
+    app_add(app_number(value, (unsigned long)cpu_history[HISTORY - 1]), limit, " %");
+    graph(a, (struct rectangle){20, 56, w, h}, "Processors", cpu_history, 100, value);
+    char *at = app_number(value, (memory_total - memory_free) / 1024);
     at = app_add(at, limit, " of ");
     at = app_number(at, memory_total / 1024);
-    app_add(at, limit, " MiB in use");
-    graph(a, (struct rectangle){20, 62 + h, a->width - 40, h}, "Memory", memory_history, detail);
+    app_add(at, limit, " MiB");
+    graph(a, (struct rectangle){20, 56 + h, w, h}, "Memory", memory_history, 100, value);
+    int top = 10; /* the scale follows the traffic */
+    for (int i = 0; i < HISTORY; i++) {
+        top = net_history[i] > top ? net_history[i] : top;
+    }
+    app_add(app_number(value, (unsigned long)net_history[HISTORY - 1]), limit, " frames/s");
+    graph(a, (struct rectangle){20, 56 + 2 * h, w, h}, "Network", net_history, top, value);
+    for (int i = 0; i < cpu_count; i++) { /* each processor's load now */
+        const int bar = w / cpu_count, x = 20 + i * bar;
+        canvas_fill(&a->canvas, x, a->height - 20, bar - 4, 10, a->colors->field);
+        canvas_fill(&a->canvas, x, a->height - 20, (bar - 4) * cpu_load[i] / 100, 10,
+                    a->colors->accent);
+    }
 }
 
 static void end_chosen(struct app *a)
@@ -272,8 +304,9 @@ static void page(struct app *a)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    performance = argc > 1 && strcmp(argv[1], "monitor") == 0;
     look();
-    return app_run("Task Manager", page);
+    return app_run(performance ? "Monitor" : "Task Manager", page);
 }

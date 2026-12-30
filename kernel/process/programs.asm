@@ -37,6 +37,7 @@ PROGRAM notepad
 PROGRAM calculator
 PROGRAM tasks
 PROGRAM settings
+PROGRAM calendar
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy

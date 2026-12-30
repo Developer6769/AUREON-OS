@@ -17,6 +17,7 @@ enum icon {
     ICON_SETTINGS,
     ICON_TEXT, /* a file */
     ICON_CALENDAR,
+    ICON_MONITOR,
     ICON_ABOUT,
     ICON_STARFALL,
     ICON_WORM,
