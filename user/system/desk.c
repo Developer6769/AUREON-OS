@@ -11,42 +11,59 @@
  *
  * Ctrl+T a terminal, Ctrl+F the files, Ctrl+K the calculator, Ctrl+S the
  * system, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves. With the mouse: a title
- * bar moves its window, the square in it closes it, the bottom bar has buttons. Other keys go to
+ * bar moves its window, the cross in it closes it, the bottom bar has buttons. Other keys go to
  * the program in front. Ctrl+C ends desk itself, whatever it is doing.
+ *
+ * It prints the window in front, when that changes, for the tests: the text is
+ * on the console when desk has ended.
  */
 #include "aureon.h"
-#include "drivers/video/font.h"
+#include "canvas.h"
+#include "lib/fs/path.h"
 #include "lib/text/expr.h"
 #include "lib/text/key_codes.h"
-#include "lib/fs/path.h"
+#include "wallpaper.h"
 #include "window.h"
 
-#define CELL_W   12 /* as the console's: the font twice its size */
+#define CELL_W   9 /* a terminal's character */
 #define CELL_H   18
-#define COLUMNS  62
+#define COLUMNS  82
 #define ROWS     22
-#define BAR_H    34
-#define TITLE_H  28
-#define EDGE     2
-#define WINDOW_W (COLUMNS * CELL_W + 2 * EDGE)
-#define WINDOW_H (ROWS * CELL_H + TITLE_H + EDGE)
-_Static_assert(WINDOW_WIDTH == COLUMNS * CELL_W && WINDOW_HEIGHT == ROWS * CELL_H,
-               "a program's picture fills its window");
+#define BAR_H    48
+#define TITLE_H  34
+#define CLOSE_W  46
+#define EDGE     1
+#define PADDING  3 /* left of a window's text */
+#define RADIUS   8
+#define SHADOW   28 /* how far a window's reaches, */
+#define SHADOW_Y 8  /* and how much lower it is */
+#define WINDOW_W (WINDOW_WIDTH + 2 * EDGE)
+#define WINDOW_H (WINDOW_HEIGHT + TITLE_H + EDGE)
+_Static_assert(WINDOW_WIDTH == COLUMNS * CELL_W + 2 * PADDING && WINDOW_HEIGHT == ROWS * CELL_H,
+               "a window's text fills it, as a program's picture does");
 #define TERMINALS_MAX 3 /* each takes 2 of the 8 descriptors, and 2 more to start */
 #define WINDOWS_MAX   (TERMINALS_MAX + 3) /* and one of each other kind */
 #define POINTER_W     12
 #define POINTER_H     17
 
-#define COLOR_TEXT   0xd0d0d0u
-#define COLOR_BODY   0x10131cu
-#define COLOR_BAR    0x171c2au
-#define COLOR_FRONT  0x2f6f8fu
-#define COLOR_BEHIND 0x343b4du
-#define COLOR_WHITE  0xffffffu
+#define COLOR_WHITE   0xffffffu
+#define TERMINAL_TEXT 0xd0d0d0u /* a terminal is dark on every desktop */
+#define TERMINAL_BODY 0x0c0c0cu
 
-struct rectangle {
-    int x, y, w, h;
+/* The colors of a window's text that depend on the theme: past all others. */
+enum { TEXT = 1 << 24, STRONG, LINK, NOTE };
+
+static const struct theme {
+    unsigned int bar, title, body, border, button, text, dim, link, note;
+    int shadow;
+} themes[] = {
+    {0xeaf1fa, 0xf3f3f3, 0xffffff, 0xb9c2cf, 0xfbfdff, 0x1b1b1b, 0x5f6368, 0x005fb8, 0x8a5a00, 70},
+    {0x1a2030, 0x202020, 0x191919, 0x454a54, 0x2c3446, 0xf5f5f5, 0xa0a4ac, 0x60c0ff, 0xf5d56e, 130},
 };
+static int dark; /* which of them */
+
+static const struct text_style interface = {&font_ui, 14 * 64};
+static const struct text_style fixed = {&font_mono, 983}; /* CELL_W by CELL_H */
 
 enum kind { TERMINAL, FILES, CALCULATOR, SYSTEM };
 
@@ -74,10 +91,11 @@ struct window {
 static struct window windows[WINDOWS_MAX];
 static struct window *stack[WINDOWS_MAX]; /* the open ones, the front one last */
 static int open_count, terminals_made;
-static unsigned int *frame; /* the whole screen, but the pointer */
+static unsigned int *frame;     /* the whole screen, but the pointer */
+static unsigned int *wallpaper; /* as large; NULL: no memory for it */
 static int width, height;
 static struct rectangle damage; /* what of it is out of date */
-static struct rectangle clip;   /* where drawing has an effect */
+static struct canvas canvas;    /* the frame, and what of it is being drawn */
 static int pointer_x, pointer_y;
 static const char *program = "/bin/sh";
 
@@ -93,53 +111,11 @@ static int most(int a, int b)
     return a > b ? a : b;
 }
 
-static struct rectangle common(struct rectangle a, struct rectangle b)
-{
-    const int x = most(a.x, b.x), y = most(a.y, b.y);
-    const int w = least(a.x + a.w, b.x + b.w) - x, h = least(a.y + a.h, b.y + b.h) - y;
-    return w > 0 && h > 0 ? (struct rectangle){x, y, w, h} : (struct rectangle){0, 0, 0, 0};
-}
-
-static void fill(int x, int y, int w, int h, unsigned int color)
-{
-    const struct rectangle r = common((struct rectangle){x, y, w, h}, clip);
-    for (int row = r.y; row < r.y + r.h; row++) {
-        unsigned int *to = frame + (long)row * width;
-        for (int column = r.x; column < r.x + r.w; column++) {
-            to[column] = color;
-        }
-    }
-}
-
-static void draw_char(int x, int y, char c, unsigned int color)
-{
-    if (c == ' ' || x + CELL_W <= clip.x || x >= clip.x + clip.w || y + CELL_H <= clip.y ||
-        y >= clip.y + clip.h) {
-        return;
-    }
-    for (int row = 0; row < FONT_GLYPH_HEIGHT; row++) {
-        const unsigned int bits = font_glyph_row(c, (unsigned int)row);
-        for (int column = 0; column < FONT_GLYPH_WIDTH; column++) {
-            if ((bits >> (FONT_GLYPH_WIDTH - 1 - column) & 1) != 0) {
-                fill(x + 2 * column, y + 2 + 2 * row, 2, 2, color);
-            }
-        }
-    }
-}
-
-static int draw_text(int x, int y, const char *text, unsigned int color)
-{
-    for (; *text != '\0'; text++, x += CELL_W) {
-        draw_char(x, y, *text, color);
-    }
-    return x;
-}
-
 /* The rectangle has to be drawn again. */
 static void changed(int x, int y, int w, int h)
 {
     const struct rectangle screen = {0, 0, width, height};
-    const struct rectangle r = common((struct rectangle){x, y, w, h}, screen);
+    const struct rectangle r = canvas_common((struct rectangle){x, y, w, h}, screen);
     if (r.w == 0 || damage.w == 0) {
         damage = r.w == 0 ? damage : r;
         return;
@@ -189,7 +165,7 @@ static void show_pointer(void)
 static void move_pointer(int x, int y)
 {
     const struct rectangle screen = {0, 0, width, height};
-    show(common((struct rectangle){pointer_x, pointer_y, POINTER_W, POINTER_H}, screen));
+    show(canvas_common((struct rectangle){pointer_x, pointer_y, POINTER_W, POINTER_H}, screen));
     pointer_x = x;
     pointer_y = y;
     show_pointer();
@@ -197,23 +173,22 @@ static void move_pointer(int x, int y)
 
 /* ---- What there is to see ---------------------------------------------------- */
 
+#define KEY_THEME (1 << 16) /* no key's: a button's */
+
 static const struct button {
     const char *label;
-    char key; /* what it does is what this key does */
-} buttons[] = {{"Terminal", 'T' - '@'},
-               {"Files", 'F' - '@'},
-               {"Calculator", 'K' - '@'},
-               {"System", 'S' - '@'},
-               {"Leave", 'Q' - '@'}};
+    int key; /* what it does is what this key does */
+} buttons[] = {{"Terminal", 'T' - '@'}, {"Files", 'F' - '@'},        {"Calculator", 'K' - '@'},
+               {"System", 'S' - '@'},   {"Light / dark", KEY_THEME}, {"Leave", 'Q' - '@'}};
 #define BUTTONS (int)(sizeof buttons / sizeof buttons[0])
 
 /* Button `i`'s left edge, and its width. */
 static int button_at(int i, int *w)
 {
-    int x = width;
+    int x = width - 4;
     for (int k = BUTTONS - 1; k >= i; k--) {
-        *w = (int)strlen(buttons[k].label) * CELL_W + 16;
-        x -= *w + 8;
+        *w = canvas_text_width(interface, buttons[k].label) + 24;
+        x -= *w + 6;
     }
     return x;
 }
@@ -239,23 +214,23 @@ static void title_of(const struct window *w, char *out, size_t size)
     }
 }
 
-static void draw_window(const struct window *w, int front)
+static unsigned int text_color(unsigned int color)
 {
-    const unsigned int color = front ? COLOR_FRONT : COLOR_BEHIND;
-    const struct rectangle all = {w->x, w->y, WINDOW_W, WINDOW_H};
-    if (common(all, clip).w == 0) {
-        return;
-    }
-    fill(w->x, w->y, WINDOW_W, WINDOW_H, color);
-    fill(w->x + EDGE, w->y + TITLE_H, WINDOW_W - 2 * EDGE, WINDOW_H - TITLE_H - EDGE, COLOR_BODY);
-    char title[COLUMNS];
-    title_of(w, title, sizeof title);
-    draw_text(w->x + 10, w->y + 5, title, COLOR_WHITE);
-    fill(w->x + WINDOW_W - 22, w->y + 8, 12, 12, 0xff6b6bu);
+    const struct theme *t = &themes[dark];
+    return color == TEXT     ? t->text
+           : color == STRONG ? t->text
+           : color == LINK   ? t->link
+           : color == NOTE   ? t->note
+                             : color;
+}
+
+/* What is in a window, under its title. */
+static void draw_inside(const struct window *w, int front)
+{
+    const int left = w->x + EDGE, top = w->y + TITLE_H;
     if (w->picture) {
-        const int left = w->x + EDGE, top = w->y + TITLE_H;
         const struct rectangle r =
-            common((struct rectangle){left, top, WINDOW_WIDTH, WINDOW_HEIGHT}, clip);
+            canvas_common((struct rectangle){left, top, WINDOW_WIDTH, WINDOW_HEIGHT}, canvas.clip);
         for (int y = r.y; y < r.y + r.h; y++) {
             for (int x = r.x; x < r.x + r.w; x++) {
                 frame[(long)y * width + x] = w->memory->pixels[y - top][x - left];
@@ -263,15 +238,138 @@ static void draw_window(const struct window *w, int front)
         }
         return;
     }
+    canvas_fill(&canvas, left, top, WINDOW_WIDTH, WINDOW_HEIGHT,
+                w->kind == TERMINAL ? TERMINAL_BODY : themes[dark].body);
     for (int row = 0; row < ROWS; row++) {
         for (int column = 0; column < COLUMNS; column++) {
-            draw_char(w->x + EDGE + column * CELL_W, w->y + TITLE_H + row * CELL_H,
-                      w->text[row][column], w->colors[row][column]);
+            if (w->text[row][column] != ' ') {
+                canvas_char(&canvas, fixed, left + PADDING + column * CELL_W, top + row * CELL_H,
+                            w->text[row][column], text_color(w->colors[row][column]));
+            }
         }
     }
     if ((w->kind == TERMINAL || w->kind == CALCULATOR) && front) {
-        fill(w->x + EDGE + w->column * CELL_W, w->y + TITLE_H + w->row * CELL_H + CELL_H - 2,
-             CELL_W - 2, 2, COLOR_WHITE);
+        canvas_fill(&canvas, left + PADDING + w->column * CELL_W,
+                    top + w->row * CELL_H + CELL_H - 2, CELL_W, 2,
+                    w->kind == TERMINAL ? COLOR_WHITE : themes[dark].text);
+    }
+}
+
+static void draw_cross(int x, int y, unsigned int color)
+{
+    for (int i = 0; i < 10; i++) {
+        for (int j = 0; j < 10; j++) {
+            const int a = i > j ? i - j : j - i, b = i + j > 9 ? i + j - 9 : 9 - i - j;
+            const int off = least(a, b);
+            if (off <= 1) {
+                canvas_round(&canvas, (struct rectangle){x + i, y + j, 1, 1}, 0, color,
+                             off == 0 ? 255 : 60);
+            }
+        }
+    }
+}
+
+static void draw_window(const struct window *w, int front)
+{
+    const struct theme *t = &themes[dark];
+    const struct rectangle all = {w->x, w->y, WINDOW_W, WINDOW_H};
+    canvas_shadow(&canvas, (struct rectangle){all.x, all.y + SHADOW_Y, all.w, all.h}, SHADOW,
+                  front ? t->shadow : t->shadow / 2);
+    if (canvas_common(all, canvas.clip).w == 0) {
+        return;
+    }
+    /* What shows past the round corners, put back over them at the end. */
+    static unsigned int behind[4][RADIUS][RADIUS];
+    const struct rectangle corners[4] = {
+        {all.x, all.y, RADIUS, RADIUS},
+        {all.x + all.w - RADIUS, all.y, RADIUS, RADIUS},
+        {all.x, all.y + all.h - RADIUS, RADIUS, RADIUS},
+        {all.x + all.w - RADIUS, all.y + all.h - RADIUS, RADIUS, RADIUS}};
+    for (int i = 0; i < 4; i++) {
+        const struct rectangle r = canvas_common(corners[i], canvas.clip);
+        for (int y = r.y; y < r.y + r.h; y++) {
+            for (int x = r.x; x < r.x + r.w; x++) {
+                behind[i][y - corners[i].y][x - corners[i].x] = frame[(long)y * width + x];
+            }
+        }
+    }
+    canvas_fill(&canvas, all.x, all.y, all.w, all.h, t->border);
+    canvas_fill(&canvas, all.x + EDGE, all.y + EDGE, all.w - 2 * EDGE, TITLE_H - EDGE, t->title);
+    char title[COLUMNS];
+    title_of(w, title, sizeof title);
+    canvas_text(&canvas, interface, all.x + 14, all.y + 8, all.w - CLOSE_W - 20, title,
+                front ? t->text : t->dim);
+    draw_cross(all.x + all.w - CLOSE_W / 2 - 5, all.y + TITLE_H / 2 - 5, front ? t->text : t->dim);
+    draw_inside(w, front);
+    for (int i = 0; i < 4; i++) {
+        const struct rectangle r = canvas_common(corners[i], canvas.clip);
+        for (int y = r.y; y < r.y + r.h; y++) {
+            for (int x = r.x; x < r.x + r.w; x++) {
+                const int column = x - corners[i].x, row = y - corners[i].y;
+                const int dx = i % 2 == 0 ? column : RADIUS - 1 - column;
+                const int dy = i < 2 ? row : RADIUS - 1 - row;
+                const int in = canvas_corner(RADIUS, dx, dy);
+                const int deep =
+                    dx < EDGE || dy < EDGE ? 0 : canvas_corner(RADIUS - EDGE, dx - EDGE, dy - EDGE);
+                unsigned int *to = &frame[(long)y * width + x];
+                *to = canvas_mix(behind[i][row][column], canvas_mix(t->border, *to, deep), in);
+            }
+        }
+    }
+}
+
+static void draw_background(void)
+{
+    const struct rectangle r = canvas.clip;
+    if (wallpaper == NULL) {
+        canvas_fill(&canvas, r.x, r.y, r.w, r.h, dark ? 0x10254f : 0xbcd9f7);
+        return;
+    }
+    for (int y = r.y; y < r.y + r.h; y++) {
+        for (int x = r.x; x < r.x + r.w; x++) {
+            frame[(long)y * width + x] = wallpaper[(long)y * width + x];
+        }
+    }
+}
+
+static void draw_bar(void)
+{
+    const struct theme *t = &themes[dark];
+    const int top = height - BAR_H;
+    if (canvas_common((struct rectangle){0, top, width, BAR_H}, canvas.clip).w == 0) {
+        return;
+    }
+    canvas_fill(&canvas, 0, top, width, BAR_H, t->bar);
+    canvas_fill(&canvas, 0, top, width, 1, t->border);
+    char status[COLUMNS] = "Ctrl+T opens a terminal";
+    if (open_count > 0) {
+        title_of(stack[open_count - 1], status, sizeof status);
+        add(status, strlen(status), sizeof status, "  -  Ctrl+N next, Ctrl+W close");
+    }
+    const int text_top = top + (BAR_H - canvas_text_height(interface)) / 2;
+    int ignored;
+    canvas_text(&canvas, interface, 16, text_top, button_at(0, &ignored) - 32, status, t->text);
+    for (int i = 0; i < BUTTONS; i++) {
+        int w;
+        const int x = button_at(i, &w);
+        canvas_round(&canvas, (struct rectangle){x, top + 8, w, BAR_H - 16}, 6, t->button, 255);
+        canvas_text(&canvas, interface, x + 12, text_top, w, buttons[i].label, t->text);
+    }
+}
+
+/* Say which window is in front, if it was not said yet. */
+static void say_front(void)
+{
+    static char said[COLUMNS];
+    char title[COLUMNS] = "the desktop";
+    if (open_count > 0) {
+        title_of(stack[open_count - 1], title, sizeof title);
+    }
+    if (strcmp(title, said) != 0) {
+        copy_string(said, title, sizeof said);
+        print("[desk] in front: ");
+        print(title);
+        print("\n");
     }
 }
 
@@ -281,36 +379,28 @@ static void redraw(void)
     if (damage.w == 0) {
         return;
     }
-    clip = damage;
+    canvas.clip = damage;
     damage.w = 0;
-    for (int y = clip.y; y < clip.y + clip.h; y++) {
-        const unsigned int t = (unsigned int)(y * 64 / height);
-        fill(clip.x, y, clip.w, 1, (0x10u + t / 2) << 16 | (0x20u + t) << 8 | (0x38u + t));
-    }
+    draw_background();
     for (int i = 0; i < open_count; i++) {
         draw_window(stack[i], i == open_count - 1);
     }
-    fill(0, height - BAR_H, width, BAR_H, COLOR_BAR);
-    char status[COLUMNS] = "Ctrl+T opens a terminal";
-    if (open_count > 0) {
-        title_of(stack[open_count - 1], status, sizeof status);
-        add(status, strlen(status), sizeof status, " | Ctrl+N next, Ctrl+W close");
-    }
-    int ignored;
-    const int room = (button_at(0, &ignored) - 24) / CELL_W;
-    status[least(most(room, 0), COLUMNS - 1)] = '\0';
-    draw_text(12, height - BAR_H + 8, status, COLOR_TEXT);
-    for (int i = 0; i < BUTTONS; i++) {
-        int w;
-        const int x = button_at(i, &w);
-        fill(x, height - BAR_H + 4, w, BAR_H - 8, COLOR_BEHIND);
-        draw_text(x + 8, height - BAR_H + 8, buttons[i].label, COLOR_WHITE);
-    }
-    show(clip);
+    draw_bar();
+    show(canvas.clip);
     const struct rectangle pointer = {pointer_x, pointer_y, POINTER_W, POINTER_H};
-    if (common(pointer, clip).w != 0) {
+    if (canvas_common(pointer, canvas.clip).w != 0) {
         show_pointer();
     }
+    say_front();
+}
+
+static void set_theme(int to_dark)
+{
+    dark = to_dark;
+    if (wallpaper != NULL) {
+        wallpaper_draw(wallpaper, width, height, dark);
+    }
+    changed(0, 0, width, height);
 }
 
 /* ---- A terminal's text --------------------------------------------------------- */
@@ -319,7 +409,7 @@ static void clear_cells(struct window *w, int row, int from, int to)
 {
     for (int column = from; column < to; column++) {
         w->text[row][column] = ' ';
-        w->colors[row][column] = COLOR_TEXT;
+        w->colors[row][column] = w->kind == TERMINAL ? TERMINAL_TEXT : TEXT;
     }
 }
 
@@ -358,7 +448,7 @@ static void escape_ends(struct window *w, char c)
     if (c == 'm') {
         w->color = first >= 30 && first < 38   ? ansi[first - 30]
                    : first >= 90 && first < 98 ? ansi[first - 90 + 8]
-                                               : COLOR_TEXT;
+                                               : TERMINAL_TEXT;
     } else if (c == 'H') {
         w->row = least(most(first, 1), ROWS) - 1;
         w->column = least(most(second, 1), COLUMNS) - 1;
@@ -419,7 +509,7 @@ static void put_text(struct window *w, const char *text, size_t length)
 
 static void window_changed(const struct window *w)
 {
-    changed(w->x, w->y, WINDOW_W, WINDOW_H);
+    changed(w->x - SHADOW, w->y + SHADOW_Y - SHADOW, WINDOW_W + 2 * SHADOW, WINDOW_H + 2 * SHADOW);
 }
 
 static void bar_changed(void)
@@ -474,7 +564,7 @@ static struct window *new_window(enum kind kind)
     w->picture = 0;
     w->inputs = 0;
     w->number = 0;
-    w->color = COLOR_TEXT;
+    w->color = kind == TERMINAL ? TERMINAL_TEXT : TEXT;
     w->escape = 0;
     w->x = most(least(40 + 100 * step, width - WINDOW_W - 10), 0);
     w->y = most(least(30 + 60 * step, height - BAR_H - WINDOW_H - 10), 0);
@@ -659,7 +749,7 @@ static long line_after(long at)
 static void fill_files(struct window *w)
 {
     clear_window(w);
-    put_line(w, 0, folder, COLOR_WHITE);
+    put_line(w, 0, folder, STRONG);
     const char *keys = "Enter open  Backspace up  Delete";
     if (viewed_size >= 0) {
         keys = "Up, Down, Page Up, Page Down  Backspace back";
@@ -682,13 +772,11 @@ static void fill_files(struct window *w)
             copy_string(line, entries[i], sizeof line);
             for (int column = 0; line[column] != '\0'; column++) {
                 w->text[row][column + 2] = line[column];
-                w->colors[row][column + 2] = i == selected  ? COLOR_WHITE
-                                             : is_directory ? 0x6ca8ffu
-                                                            : COLOR_TEXT;
+                w->colors[row][column + 2] = is_directory ? LINK : i == selected ? STRONG : TEXT;
             }
         }
     }
-    put_line(w, ROWS - 1, files_message[0] != '\0' ? files_message : keys, 0xf5d56eu);
+    put_line(w, ROWS - 1, files_message[0] != '\0' ? files_message : keys, NOTE);
     window_changed(w);
 }
 
@@ -926,6 +1014,9 @@ static int handle_key(int key)
     case 'S' - '@':
         open_single(SYSTEM);
         return 1;
+    case KEY_THEME:
+        set_theme(!dark);
+        return 1;
     case 'N' - '@':
         if (open_count > 1) {
             to_front(0);
@@ -975,7 +1066,7 @@ static int handle_click(int x, int y)
         if (x < w->x || x >= w->x + WINDOW_W || y < w->y || y >= w->y + WINDOW_H) {
             continue;
         }
-        if (y < w->y + TITLE_H && x >= w->x + WINDOW_W - 28) {
+        if (y < w->y + TITLE_H && x >= w->x + WINDOW_W - CLOSE_W) {
             close_window(i);
             return 1;
         }
@@ -1080,7 +1171,11 @@ int main(int argc, char **argv)
         return 1;
     }
     frame = (unsigned int *)memory;
-    changed(0, 0, width, height);
+    canvas = (struct canvas){.pixels = frame, .width = width, .height = height};
+    /* As much again, if that leaves enough for the terminals. */
+    const long more = 2 * bytes > 24ul << 20 ? -1 : mmap(bytes);
+    wallpaper = more < 0 ? NULL : (unsigned int *)more;
+    set_theme(1);
     getcwd(folder, sizeof folder); /* the files window starts there */
     open_terminal(program);
     unsigned long next_look = 0;

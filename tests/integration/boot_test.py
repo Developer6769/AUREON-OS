@@ -296,6 +296,13 @@ class DesktopCheck:
 
 
 @dataclasses.dataclass(frozen=True)
+class FrontCheck:
+    """Among a session step's keys, with desk showing: the window in front, as
+    desk (user/system/desk.c) said last, is or soon is the one with `title`."""
+    title: str
+
+
+@dataclasses.dataclass(frozen=True)
 class PixelCheck:
     """Among a session step's keys: the screen's pixel at (x, y) has this
     color, 0xRRGGBB."""
@@ -1504,7 +1511,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (("spc",), [r"limoncho: [1-8] shots?(, stopped by a key| fired)"]),
     # The kernel's shell (thread 0) gave the screen back: a program gets it.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-q"), [
+    ((FrontCheck("sh 1"), "ctrl-q"), [
         lit("desk: 1 terminal was open")]),
     (keys_for("life gun") + ("ret", "q"), [lit(f"{PROMPT}life gun"), r"life: [0-9]+ generations?"]),
     (keys_for(f"wget {HTTP_URL}/missing") + ("ret",), [
@@ -1671,6 +1678,27 @@ def check_pixel(monitor: Path, check: PixelCheck) -> str | None:
     red, green, blue = screen_text.read_ppm(dump).color(check.x, check.y)
     shown = red << 16 | green << 8 | blue
     return None if shown == check.color else f"{check}: it is {shown:#08x}"
+
+
+def check_front(title: str, captured: list[str], held: list[str], lines) -> str | None:
+    """Wait until desk says `title` is in front. The lines read meanwhile are
+    added to `held`, to be looked at in their turn."""
+    says = "[desk] in front: "
+    deadline = time.monotonic() + 60
+    while True:
+        front = None  # what it said since the last command
+        for line in captured + held:
+            front = None if PROMPT in line else line[len(says):] if line.startswith(says) else front
+        if front == title:
+            return None
+        try:
+            line = lines.get(timeout=max(deadline - time.monotonic(), 0))
+        except queue.Empty:
+            return f"in front is {front!r}, expected {title!r}"
+        if line is None:
+            lines.put(None)  # for the main loop, which reports it
+            return "QEMU exited"
+        held.append(line)
 
 
 FB_SIZE = re.compile(r"\[fb\] ([0-9]+)x([0-9]+), ")
@@ -1865,17 +1893,18 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("sandbox desk") + ("ret",), [
         lit(f"{PROMPT}sandbox desk"), lit("desk: the screen: not allowed")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),)
+    # The title bar and, at the window's corner, the screen behind it.
+    ((FrontCheck("sh 1"), PixelCheck(600, 45, 0x202020), PixelCheck(700, 440, 0x0c0c0c))
      + keys_for("echo from the window > /tmp/w") + ("ret", "ctrl-s",
-      DesktopCheck("System | Ctrl+N next, Ctrl+W close"), "ctrl-t",
-      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-n",
-      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close")) + keys_for("exit")
-     + ("ret", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-w", "ctrl-w",
-        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
+      FrontCheck("System"), "ctrl-t",
+      FrontCheck("sh 2"), "ctrl-n",
+      FrontCheck("sh 1")) + keys_for("exit")
+     + ("ret", FrontCheck("sh 2"), "ctrl-w", "ctrl-w",
+        FrontCheck("the desktop"), "ctrl-q"), [
         lit("desk: 2 terminals were open")]),
     (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
+    ((FrontCheck("sh 1"), "ctrl-c"), [r"\**\^C"]),
     # Its files window: a program opened from it, a file read, one deleted.
     (keys_for("mkdir /tmp/dk") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/dk")]),
     (keys_for("echo old > /tmp/dk/b.txt") + ("ret",), [lit(f"{PROMPT}echo old > /tmp/dk/b.txt")]),
@@ -1883,10 +1912,10 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("cd /tmp/dk") + ("ret",), [lit(f"{PROMPT}cd /tmp/dk")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
     (("ctrl-k",) + keys_for("(2+3)*4") + ("ret",
-      DesktopCheck("Calculator | Ctrl+N next, Ctrl+W close"), "ctrl-f",
-      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"), "ret",
-      DesktopCheck("a 2 ended - any key closes it | Ctrl+N next, Ctrl+W close"), "x",
-      DesktopCheck("Files | Ctrl+N next, Ctrl+W close"),
+      FrontCheck("Calculator"), "ctrl-f",
+      FrontCheck("Files"), "ret",
+      FrontCheck("a 2 ended - any key closes it"), "x",
+      FrontCheck("Files"),
       "down", "ret", "backspace", "delete", "y", "ctrl-q"), [
         lit("desk: 2 terminals were open")]),
     (keys_for("ls") + ("ret",), [lit(f"{PROMPT}ls"), r"\s*a\b.*"]),
@@ -1902,28 +1931,28 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
           r"process ended"] * 8,
         lit("memtest: shared memory: seen by both, kept for the last, then freed")]),
     (keys_for("desk /bin/paint") + ("ret",), [lit(f"{PROMPT}desk /bin/paint")]),
-    ((DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(60, 100, 0xf4f4f0), "2", "f",
+    ((FrontCheck("paint 1"), PixelCheck(60, 100, 0xf4f4f0), "2", "f",
       PixelCheck(60, 100, 0xe04040), "ctrl-t",
-      DesktopCheck("paint 2 | Ctrl+N next, Ctrl+W close"), "3", "f",
+      FrontCheck("paint 2"), "3", "f",
       PixelCheck(400, 300, 0x40a040), PixelCheck(60, 100, 0xe04040), "5")
      + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 3
      + ("mouse_button 1", "mouse_move 60 0", "mouse_button 0", PixelCheck(330, 300, 0x3070e0),
         PixelCheck(330, 320, 0x40a040), "ctrl-w",
-        DesktopCheck("paint 1 | Ctrl+N next, Ctrl+W close"), PixelCheck(330, 300, 0xe04040), "q",
-        DesktopCheck("Ctrl+T opens a terminal"), "ctrl-q"), [
+        FrontCheck("paint 1"), PixelCheck(330, 300, 0xe04040), "q",
+        FrontCheck("the desktop"), "ctrl-q"), [
          lit("desk: 2 terminals were open")]),
     # Started in a terminal, its picture covers the terminal until it ends, and
     # the shell goes on. A program that writes nonsense to its window, prints a
     # lot and hangs does not stop desk: another terminal works beside it.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),) + keys_for("paint") + ("ret",
+    ((FrontCheck("sh 1"),) + keys_for("paint") + ("ret",
       PixelCheck(60, 100, 0xf4f4f0), "4", "f", PixelCheck(60, 100, 0xe0b020), "q",
-      PixelCheck(730, 440, 0x10131c)) + keys_for("echo after paint > /tmp/w1") + ("ret",)
-     + keys_for("fault window") + ("ret", DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"),
-      "a 100", "mouse_move 5 5", "ctrl-t", DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"))
+      PixelCheck(730, 440, 0x0c0c0c)) + keys_for("echo after paint > /tmp/w1") + ("ret",)
+     + keys_for("fault window") + ("ret", FrontCheck("sh 1"),
+      "a 100", "mouse_move 5 5", "ctrl-t", FrontCheck("sh 2"))
      + keys_for("echo beside it > /tmp/w2") + ("ret", "ctrl-n",
-      DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-w",
-      DesktopCheck("sh 2 | Ctrl+N next, Ctrl+W close"), "ctrl-q"), [
+      FrontCheck("sh 1"), "ctrl-w",
+      FrontCheck("sh 2"), "ctrl-q"), [
          lit("desk: 2 terminals were open")]),
     (keys_for("cat /tmp/w1 /tmp/w2") + ("ret",), [
         lit(f"{PROMPT}cat /tmp/w1 /tmp/w2"), lit("after paint"), lit("beside it")]),
@@ -1933,7 +1962,7 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}desk &"), r"\[[0-9]+\] desk started in the background",
         rf"({re.escape(PROMPT)})?desk: the screen: not allowed"]),
     (("ret",) + keys_for("sh -c desk") + ("ret",), [lit(f"{PROMPT}sh -c desk")]),
-    ((DesktopCheck("sh 1 | Ctrl+N next, Ctrl+W close"), "ctrl-c"), [r"\**\^C"]),
+    ((FrontCheck("sh 1"), "ctrl-c"), [r"\**\^C"]),
     SHUTDOWN_STEP,
 ]
 INSTALL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
@@ -2424,7 +2453,9 @@ def expected_lines(case: str) -> list[str]:
         lines = [*common]
         if case == "installed":
             # Booted from the disk: its filesystem is there from the start.
-            lines.append(r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, 6[0-3] MiB free')
+            # The kernel is on it: what is free depends on its size.
+            lines.append(r'\[fs\] /disk: FAT32 volume "AUREON", 6[0-3] MiB, '
+                         r'(5[5-9]|6[0-3]) MiB free')
         blocked = [
             r"\[iommu\] blocked: device 0x0020 writing 0x[0-9a-f]{16}, reason 0x05",
             lit("[iommu] self-test: a device wrote where it may, and nowhere else"),
@@ -2599,6 +2630,8 @@ def run(args: argparse.Namespace) -> int:
     threading.Thread(target=pump_lines, args=(process.stdout, lines), daemon=True).start()
 
     captured: list[str] = []
+    held: list[str] = []  # read, but not looked at yet
+    checks = (DesktopCheck, FrontCheck, PixelCheck)
     screen_rows: list[str] = []
     next_index = 0
     failure: str | None = None
@@ -2619,13 +2652,15 @@ def run(args: argparse.Namespace) -> int:
                     break
                 keys = keys[1:]
             while keys and failure is None:
-                n = next((i for i, key in enumerate(keys) if isinstance(key, (DesktopCheck, PixelCheck))),
+                n = next((i for i, key in enumerate(keys) if isinstance(key, checks)),
                          len(keys))
                 type_keys(args.monitor, keys[:n])
                 if n < len(keys):
                     time.sleep(2)  # for the drawing to finish
                     failure = (check_pixel(args.monitor, keys[n])
                                if isinstance(keys[n], PixelCheck)
+                               else check_front(keys[n].title, captured, held, lines)
+                               if isinstance(keys[n], FrontCheck)
                                else check_desktop(args.monitor, captured, keys[n].status))
                 keys = keys[n + 1:]
             if failure is not None:
@@ -2637,7 +2672,7 @@ def run(args: argparse.Namespace) -> int:
                        f"{wanted[next_index].pattern!r}")
                 break
             try:
-                line = lines.get(timeout=remaining)
+                line = held.pop(0) if held else lines.get(timeout=remaining)
             except queue.Empty:
                 continue
             if line is None:
