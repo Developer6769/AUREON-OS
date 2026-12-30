@@ -1963,7 +1963,22 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         rf"({re.escape(PROMPT)})?desk: the screen: not allowed"]),
     (("ret",) + keys_for("sh -c desk") + ("ret",), [lit(f"{PROMPT}sh -c desk")]),
     ((FrontCheck("sh 1"), "ctrl-c"), [r"\**\^C"]),
-    SHUTDOWN_STEP,
+    # Only what has the screen may turn the machine off.
+    (keys_for("cat /proc/date") + ("ret",), [
+        lit(f"{PROMPT}cat /proc/date"), r"20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9:]{8} [A-Z+0-9:-]+"]),
+    (keys_for("fault power") + ("ret",), [
+        lit(f"{PROMPT}fault power"), lit("fault: about to break the rules (power)"),
+        lit("fault: power: not allowed")]),
+    # Start: a program found by its name, a window brought back from the bar, and
+    # the machine turned off with the mouse.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((FrontCheck("sh 1"), "meta_l", FrontCheck("Start"), "esc", FrontCheck("sh 1"), "meta_l",
+      FrontCheck("Start"), "p", "a", "ret", FrontCheck("paint 2"))
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 6 + ("mouse_move 18 100",)
+     + ("mouse_move 0 77", "mouse_button 1", "mouse_button 0", FrontCheck("sh 1"), "meta_l",
+        FrontCheck("Start")) + ("mouse_move 100 0",) * 2 + ("mouse_move 56 -67",)
+     + ("mouse_button 1", "mouse_button 0", "mouse_move -64 -100", "mouse_move 0 -30",
+        "mouse_button 1"), [lit("[power] powering off")]),  # QEMU is gone before a release
 ]
 INSTALL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("format disk") + ("ret",), [

@@ -57,6 +57,8 @@
 #define KEY_DELETE       (SCANCODE_EXTENDED | 0x53u)
 #define KEY_PAGE_UP      (SCANCODE_EXTENDED | 0x49u)
 #define KEY_PAGE_DOWN    (SCANCODE_EXTENDED | 0x51u)
+#define KEY_LEFT_SUPER   (SCANCODE_EXTENDED | 0x5bu)
+#define KEY_RIGHT_SUPER  (SCANCODE_EXTENDED | 0x5cu)
 #define KEY_PAUSE        0x100u /* has no make code of its own */
 
 /* Modifier state, in key_event.modifiers. */

@@ -383,16 +383,17 @@ $(USER_DIR)/httpd.elf: $(USER_DIR)/lib/net/http.o $(USER_DIR)/lib/fs/path.o
 
 # For a program that draws: text and shapes.
 CANVAS_OBJS := $(USER_DIR)/canvas.o $(USER_DIR)/lib/font/font.o $(USER_DIR)/lib/font/fonts.o
-$(USER_DIR)/canvas.o $(USER_DIR)/wallpaper.o: USER_CFLAGS += -I.
-$(USER_DIR)/canvas.o $(USER_DIR)/wallpaper.o: user/lib/canvas.h user/lib/wallpaper.h lib/font/font.h
+DRAWING_OBJS := $(USER_DIR)/canvas.o $(USER_DIR)/icons.o $(USER_DIR)/wallpaper.o
+$(DRAWING_OBJS): USER_CFLAGS += -I.
+$(DRAWING_OBJS): user/lib/canvas.h user/lib/icons.h user/lib/wallpaper.h lib/font/font.h
 $(USER_DIR)/lib/font/fonts.o: lib/font/fonts.c lib/font/font.h Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -I. -c $< -o $@
 
 $(USER_DIR)/desk.o: USER_CFLAGS += -I.
 $(USER_DIR)/paint.o $(USER_DIR)/sh.o $(USER_DIR)/fault.o: user/lib/window.h
-$(USER_DIR)/desk.o: user/lib/window.h user/lib/wallpaper.h user/lib/canvas.h lib/font/font.h lib/text/expr.h lib/text/key_codes.h lib/fs/path.h
-$(USER_DIR)/desk.elf: $(CANVAS_OBJS) $(USER_DIR)/wallpaper.o $(USER_DIR)/lib/text/expr.o $(USER_DIR)/lib/fs/path.o
+$(USER_DIR)/desk.o: user/lib/window.h user/lib/icons.h user/lib/wallpaper.h user/lib/canvas.h lib/font/font.h lib/text/expr.h lib/text/key_codes.h lib/fs/path.h
+$(USER_DIR)/desk.elf: $(CANVAS_OBJS) $(USER_DIR)/icons.o $(USER_DIR)/wallpaper.o $(USER_DIR)/lib/text/expr.o $(USER_DIR)/lib/fs/path.o
 
 $(USER_DIR)/%.elf: $(USER_DIR)/%.o $(USER_DIR)/crt0.o user/lib/user.ld Makefile
 	$(LD) -m elf_x86_64 -nostdlib -static -pie --no-dynamic-linker \

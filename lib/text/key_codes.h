@@ -17,5 +17,6 @@
 #define KEY_CODE_DELETE    0x86
 #define KEY_CODE_PAGE_UP   0x87
 #define KEY_CODE_PAGE_DOWN 0x88
+#define KEY_CODE_SUPER     0x89 /* the key with the logo, left or right */
 
 #endif /* AUREON_LIB_KEY_CODES_H */

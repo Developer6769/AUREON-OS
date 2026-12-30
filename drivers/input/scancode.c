@@ -215,6 +215,9 @@ uint8_t scancode_typed_byte(const struct key_event *event)
         return KEY_CODE_PAGE_UP;
     case KEY_PAGE_DOWN:
         return KEY_CODE_PAGE_DOWN;
+    case KEY_LEFT_SUPER:
+    case KEY_RIGHT_SUPER:
+        return KEY_CODE_SUPER;
     default:
         return (uint8_t)event->character;
     }

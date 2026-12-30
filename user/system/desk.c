@@ -9,16 +9,20 @@
  * waits in one place for a key, the mouse or the output of a program. The
  * kernel's own desktop (kernel/ui/desktop.c) is what this is to replace.
  *
+ * The bar at the bottom has Start, the programs and what is open, the network
+ * and the clock. Start (the key with the logo, too) finds programs by name.
+ *
  * Ctrl+T a terminal, Ctrl+F the files, Ctrl+K the calculator, Ctrl+S the
- * system, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves. With the mouse: a title
- * bar moves its window, the cross in it closes it, the bottom bar has buttons. Other keys go to
- * the program in front. Ctrl+C ends desk itself, whatever it is doing.
+ * system, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves. A
+ * title bar moves its window, the cross in it closes it. Other keys go to the
+ * program in front. Ctrl+C ends desk itself, whatever it is doing.
  *
  * It prints the window in front, when that changes, for the tests: the text is
  * on the console when desk has ended.
  */
 #include "aureon.h"
 #include "canvas.h"
+#include "icons.h"
 #include "lib/fs/path.h"
 #include "lib/text/expr.h"
 #include "lib/text/key_codes.h"
@@ -55,10 +59,13 @@ enum { TEXT = 1 << 24, STRONG, LINK, NOTE };
 
 static const struct theme {
     unsigned int bar, title, body, border, button, text, dim, link, note;
+    unsigned int menu, hover; /* Start; what the pointer is on */
     int shadow;
 } themes[] = {
-    {0xeaf1fa, 0xf3f3f3, 0xffffff, 0xb9c2cf, 0xfbfdff, 0x1b1b1b, 0x5f6368, 0x005fb8, 0x8a5a00, 70},
-    {0x1a2030, 0x202020, 0x191919, 0x454a54, 0x2c3446, 0xf5f5f5, 0xa0a4ac, 0x60c0ff, 0xf5d56e, 130},
+    {0xeaf1fa, 0xf3f3f3, 0xffffff, 0xb9c2cf, 0xfbfdff, 0x1b1b1b, 0x5f6368, 0x005fb8, 0x8a5a00,
+     0xf4f7fc, 0xd6e3f5, 70},
+    {0x1a2030, 0x202020, 0x191919, 0x454a54, 0x2c3446, 0xf5f5f5, 0xa0a4ac, 0x60c0ff, 0xf5d56e,
+     0x232a3a, 0x36415a, 130},
 };
 static int dark; /* which of them */
 
@@ -173,25 +180,8 @@ static void move_pointer(int x, int y)
 
 /* ---- What there is to see ---------------------------------------------------- */
 
-#define KEY_THEME (1 << 16) /* no key's: a button's */
-
-static const struct button {
-    const char *label;
-    int key; /* what it does is what this key does */
-} buttons[] = {{"Terminal", 'T' - '@'}, {"Files", 'F' - '@'},        {"Calculator", 'K' - '@'},
-               {"System", 'S' - '@'},   {"Light / dark", KEY_THEME}, {"Leave", 'Q' - '@'}};
-#define BUTTONS (int)(sizeof buttons / sizeof buttons[0])
-
-/* Button `i`'s left edge, and its width. */
-static int button_at(int i, int *w)
-{
-    int x = width - 4;
-    for (int k = BUTTONS - 1; k >= i; k--) {
-        *w = canvas_text_width(interface, buttons[k].label) + 24;
-        x -= *w + 6;
-    }
-    return x;
-}
+static const struct text_style bold = {&font_ui_bold, 14 * 64};
+static const struct text_style small = {&font_ui, 12 * 64};
 
 static size_t add(char *out, size_t n, size_t size, const char *text)
 {
@@ -332,6 +322,77 @@ static void draw_background(void)
     }
 }
 
+/* ---- The bar ------------------------------------------------------------------- */
+
+#define ITEM_W    44
+#define ITEMS_MAX (5 + TERMINALS_MAX)
+#define CLOCK_W   92
+
+/* What is on the bar's middle: Start, a program of desk's own, or the window of
+ * another one. */
+struct item {
+    enum icon icon;
+    int window; /* in the stack; -1: none is open */
+    char letter;
+};
+
+static int start_open;
+static int hovered = -1;                  /* what the pointer is on: an item, then Start's things */
+static char clock_text[2][12] = {"", ""}; /* the time, the date */
+static int connected;
+
+static enum icon icon_of(const char *name)
+{
+    return strcmp(name, "sh") == 0      ? ICON_TERMINAL
+           : strcmp(name, "paint") == 0 ? ICON_PAINT
+                                        : ICON_PROGRAM;
+}
+
+static int bar_items(struct item items[ITEMS_MAX])
+{
+    static const enum icon icons[] = {ICON_START, ICON_FILES, ICON_TERMINAL, ICON_CALCULATOR,
+                                      ICON_SYSTEM};
+    int count = 0;
+    for (; count < 5; count++) {
+        items[count] = (struct item){icons[count], -1, ' '};
+    }
+    for (int i = 0; i < open_count; i++) {
+        const struct window *w = stack[i];
+        const enum icon icon = w->kind == FILES        ? ICON_FILES
+                               : w->kind == CALCULATOR ? ICON_CALCULATOR
+                               : w->kind == SYSTEM     ? ICON_SYSTEM
+                                                       : icon_of(w->name);
+        if (icon != ICON_PAINT && icon != ICON_PROGRAM) {
+            for (int k = 1; k < 5; k++) {
+                items[k].window = items[k].icon == icon ? i : items[k].window;
+            }
+        }
+    }
+    /* In the order of the windows' places, which does not change. */
+    for (int k = 0; k < WINDOWS_MAX; k++) {
+        for (int i = 0; i < open_count; i++) {
+            if (stack[i] == &windows[k] && stack[i]->kind == TERMINAL &&
+                icon_of(stack[i]->name) != ICON_TERMINAL) {
+                items[count++] = (struct item){icon_of(stack[i]->name), i, stack[i]->name[0]};
+            }
+        }
+    }
+    return count;
+}
+
+static int bar_left(int count)
+{
+    return (width - count * ITEM_W) / 2;
+}
+
+/* The bar's item at (x, y); -1: none. */
+static int item_at(int x, int y)
+{
+    struct item items[ITEMS_MAX];
+    const int count = bar_items(items), left = bar_left(count);
+    return y < height - BAR_H || x < left || x >= left + count * ITEM_W ? -1 : (x - left) / ITEM_W;
+}
+
 static void draw_bar(void)
 {
     const struct theme *t = &themes[dark];
@@ -341,20 +402,289 @@ static void draw_bar(void)
     }
     canvas_fill(&canvas, 0, top, width, BAR_H, t->bar);
     canvas_fill(&canvas, 0, top, width, 1, t->border);
-    char status[COLUMNS] = "Ctrl+T opens a terminal";
-    if (open_count > 0) {
-        title_of(stack[open_count - 1], status, sizeof status);
-        add(status, strlen(status), sizeof status, "  -  Ctrl+N next, Ctrl+W close");
+    struct item items[ITEMS_MAX];
+    const int count = bar_items(items);
+    for (int i = 0; i < count; i++) {
+        const int x = bar_left(count) + i * ITEM_W;
+        const int in_front =
+            i == 0 ? start_open
+                   : !start_open && items[i].window >= 0 && items[i].window == open_count - 1;
+        if (in_front || i == hovered) {
+            canvas_round(&canvas, (struct rectangle){x + 2, top + 4, ITEM_W - 4, BAR_H - 8}, 5,
+                         in_front ? t->button : t->hover, 255);
+        }
+        icon_draw(&canvas, items[i].icon, x + 10, top + 11, 24, items[i].letter, t->text);
+        if (items[i].window >= 0) {
+            const int w = in_front ? 16 : 6;
+            canvas_round(&canvas, (struct rectangle){x + (ITEM_W - w) / 2, top + BAR_H - 7, w, 3},
+                         1, in_front ? t->link : t->dim, 255);
+        }
     }
-    const int text_top = top + (BAR_H - canvas_text_height(interface)) / 2;
-    int ignored;
-    canvas_text(&canvas, interface, 16, text_top, button_at(0, &ignored) - 32, status, t->text);
-    for (int i = 0; i < BUTTONS; i++) {
-        int w;
-        const int x = button_at(i, &w);
-        canvas_round(&canvas, (struct rectangle){x, top + 8, w, BAR_H - 16}, 6, t->button, 255);
-        canvas_text(&canvas, interface, x + 12, text_top, w, buttons[i].label, t->text);
+    for (int i = 0; i < 2; i++) {
+        canvas_text(&canvas, small, width - 14 - canvas_text_width(small, clock_text[i]),
+                    top + 7 + 17 * i, CLOCK_W, clock_text[i], t->text);
     }
+    icon_draw(&canvas, connected ? ICON_NETWORK : ICON_NO_NETWORK, width - CLOCK_W - 26, top + 15,
+              18, ' ', t->text);
+}
+
+/* The clock and the network, if they changed. */
+static void look_at_system(void)
+{
+    char text[512];
+    const long size = read_file("/proc/date", text, sizeof text - 1);
+    text[size > 0 ? size : 0] = '\0';
+    char now[2][12] = {"", ""};
+    if (size >= 19) { /* 2026-12-30 20:15:00 EET */
+        copy_string(now[0], text + 11, 6);
+        copy_string(now[1], text, 11);
+    }
+    const long net = read_file("/proc/net", text, sizeof text - 1);
+    text[net > 0 ? net : 0] = '\0';
+    const int up = contains(text, "address  ") && !contains(text, "address  0.0.0.0");
+    if (strcmp(now[0], clock_text[0]) != 0 || strcmp(now[1], clock_text[1]) != 0 ||
+        up != connected) {
+        copy_string(clock_text[0], now[0], sizeof clock_text[0]);
+        copy_string(clock_text[1], now[1], sizeof clock_text[1]);
+        connected = up;
+        changed(width - CLOCK_W - 40, height - BAR_H, CLOCK_W + 40, BAR_H);
+    }
+}
+
+/* ---- Start ----------------------------------------------------------------------- */
+
+#define APPS_MAX    64
+#define PINNED      5 /* desk's own, and paint: first in `apps` */
+#define MENU_W      560
+#define MENU_H      470
+#define COLUMNS_IN  5
+#define CELL_BOX    100
+#define FOUND_MAX   (3 * COLUMNS_IN)
+#define THING_POWER 100 /* `hovered`: 20 and on, the programs shown; then these */
+#define THING_THEME 101
+#define THING_OFF   102 /* what the power button shows: off, restart, leave */
+
+static struct app {
+    char name[24];
+    enum icon icon;
+    int key; /* opens one of desk's own; 0: /bin/`name` is run */
+} apps[APPS_MAX] = {{"Files", ICON_FILES, 'F' - '@'},
+                    {"Terminal", ICON_TERMINAL, 'T' - '@'},
+                    {"Calculator", ICON_CALCULATOR, 'K' - '@'},
+                    {"System", ICON_SYSTEM, 'S' - '@'},
+                    {"paint", ICON_PAINT, 0}};
+static int app_count = PINNED;
+static char searched[24];
+static size_t searched_length;
+static int found[FOUND_MAX], found_count, chosen; /* in `apps`; in `found` */
+static int power_open;
+static char user_name[16];
+
+static struct rectangle menu_place(void)
+{
+    return (struct rectangle){(width - MENU_W) / 2, height - BAR_H - MENU_H - 12, MENU_W, MENU_H};
+}
+
+static void menu_changed(void)
+{
+    const struct rectangle m = menu_place();
+    changed(m.x - SHADOW, m.y - SHADOW, m.w + 2 * SHADOW, m.h + 2 * SHADOW + BAR_H);
+}
+
+static char lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
+}
+
+static int matches(const char *name)
+{
+    for (; *name != '\0' || searched_length == 0; name++) {
+        size_t i = 0;
+        while (i < searched_length && lower(name[i]) == lower(searched[i])) {
+            i++;
+        }
+        if (i == searched_length) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void find_apps(void)
+{
+    found_count = chosen = 0;
+    const int count = searched_length == 0 ? PINNED : app_count;
+    for (int i = 0; i < count && found_count < FOUND_MAX; i++) {
+        if (matches(apps[i].name)) {
+            found[found_count++] = i;
+        }
+    }
+}
+
+/* desk's own programs, then what is in /bin. */
+static void read_apps(void)
+{
+    char name[NAME_SIZE];
+    const long dir = open("/bin", OPEN_DIRECTORY);
+    app_count = PINNED;
+    while (dir >= 0 && app_count < APPS_MAX && readdir(dir, name, sizeof name) > 0) {
+        /* Not those that are there already, nor desk itself. */
+        if (strcmp(name, "desk") != 0 && strcmp(name, "paint") != 0 && strcmp(name, "sh") != 0 &&
+            strlen(name) < sizeof apps[0].name) {
+            struct app *app = &apps[app_count++];
+            copy_string(app->name, name, sizeof app->name);
+            app->icon = ICON_PROGRAM;
+            app->key = 0;
+        }
+    }
+    if (dir >= 0) {
+        close(dir);
+    }
+}
+
+static void show_start(int open)
+{
+    if (open == start_open) {
+        return;
+    }
+    start_open = open;
+    power_open = 0;
+    hovered = hovered >= 20 ? -1 : hovered;
+    searched[searched_length = 0] = '\0';
+    if (open) {
+        read_apps();
+        find_apps();
+    }
+    menu_changed();
+}
+
+static struct rectangle app_place(int i)
+{
+    const struct rectangle m = menu_place();
+    return (struct rectangle){m.x + 30 + i % COLUMNS_IN * CELL_BOX,
+                              m.y + 104 + i / COLUMNS_IN * CELL_BOX, CELL_BOX, CELL_BOX};
+}
+
+static struct rectangle button_place(int thing)
+{
+    const struct rectangle m = menu_place();
+    const int low = m.y + m.h - 48;
+    return thing == THING_POWER ? (struct rectangle){m.x + m.w - 64, low, 36, 36}
+           : thing == THING_THEME
+               ? (struct rectangle){m.x + m.w - 106, low, 36, 36}
+               : (struct rectangle){m.x + m.w - 190, low - 130 + 40 * (thing - THING_OFF), 162, 36};
+}
+
+static int is_in(struct rectangle r, int x, int y)
+{
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+/* What of Start is at (x, y); -1: nothing. */
+static int thing_at(int x, int y)
+{
+    for (int thing = THING_OFF; power_open && thing < THING_OFF + 3; thing++) {
+        if (is_in(button_place(thing), x, y)) {
+            return thing;
+        }
+    }
+    for (int thing = THING_POWER; thing <= THING_THEME; thing++) {
+        if (is_in(button_place(thing), x, y)) {
+            return thing;
+        }
+    }
+    for (int i = 0; i < found_count; i++) {
+        if (is_in(app_place(i), x, y)) {
+            return 20 + i;
+        }
+    }
+    return -1;
+}
+
+static void draw_start(void)
+{
+    if (!start_open) {
+        return;
+    }
+    const struct theme *t = &themes[dark];
+    const struct rectangle m = menu_place();
+    canvas_shadow(&canvas, (struct rectangle){m.x, m.y + SHADOW_Y, m.w, m.h}, SHADOW, t->shadow);
+    canvas_round(&canvas, m, RADIUS, t->border, 255);
+    canvas_round(&canvas, (struct rectangle){m.x + 1, m.y + 1, m.w - 2, m.h - 2}, RADIUS - 1,
+                 t->menu, 255);
+    /* The search box, with a line below it as it has the keys. */
+    const struct rectangle box = {m.x + 30, m.y + 24, m.w - 60, 34};
+    canvas_round(&canvas, box, 5, t->link, 255);
+    canvas_round(&canvas, (struct rectangle){box.x, box.y, box.w, box.h - 2}, 5, t->button, 255);
+    icon_draw(&canvas, ICON_SEARCH, box.x + 10, box.y + 8, 17, ' ', t->dim);
+    const int end = canvas_text(&canvas, interface, box.x + 38, box.y + 8, box.w - 50,
+                                searched_length == 0 ? "Type to search" : searched,
+                                searched_length == 0 ? t->dim : t->text);
+    canvas_fill(&canvas, searched_length == 0 ? box.x + 36 : end + 1, box.y + 8, 1, 18, t->text);
+    canvas_text(&canvas, bold, m.x + 36, m.y + 76, 300,
+                searched_length == 0 ? "Programs"
+                : found_count == 0   ? "Nothing found"
+                                     : "Found",
+                t->text);
+    for (int i = 0; i < found_count; i++) {
+        const struct rectangle r = app_place(i);
+        const struct app *app = &apps[found[i]];
+        if (i == chosen || hovered == 20 + i) {
+            canvas_round(&canvas, (struct rectangle){r.x + 3, r.y + 3, r.w - 6, r.h - 6}, 5,
+                         hovered == 20 + i ? t->hover : t->button, 255);
+        }
+        icon_draw(&canvas, app->icon, r.x + (r.w - 36) / 2, r.y + 16, 36, app->name[0], t->text);
+        const int w = least(canvas_text_width(small, app->name), r.w - 10);
+        canvas_text(&canvas, small, r.x + (r.w - w) / 2, r.y + 62, r.w - 10, app->name, t->text);
+    }
+    if (searched_length == 0) {
+        canvas_text(&canvas, interface, m.x + 36, app_place(COLUMNS_IN).y + 12, m.w - 72,
+                    "The other programs in /bin are found by name.", t->dim);
+    }
+    canvas_fill(&canvas, m.x + 1, m.y + m.h - 60, m.w - 2, 1, t->border);
+    canvas_text(&canvas, interface, m.x + 36, m.y + m.h - 40, 200, user_name, t->text);
+    for (int thing = THING_POWER; thing <= THING_THEME; thing++) {
+        const struct rectangle r = button_place(thing);
+        if (hovered == thing) {
+            canvas_round(&canvas, r, 5, t->hover, 255);
+        }
+        icon_draw(&canvas, thing == THING_POWER ? ICON_POWER : ICON_THEME, r.x + 9, r.y + 9, 18,
+                  ' ', t->text);
+    }
+    if (power_open) {
+        static const char *const labels[] = {"Shut down", "Restart", "Leave the desktop"};
+        const struct rectangle first = button_place(THING_OFF);
+        const struct rectangle all = {first.x - 5, first.y - 5, first.w + 10, 126};
+        canvas_shadow(&canvas, all, SHADOW / 2, t->shadow);
+        canvas_round(&canvas, all, RADIUS, t->border, 255);
+        canvas_round(&canvas, (struct rectangle){all.x + 1, all.y + 1, all.w - 2, all.h - 2},
+                     RADIUS - 1, t->menu, 255);
+        for (int i = 0; i < 3; i++) {
+            const struct rectangle r = button_place(THING_OFF + i);
+            if (hovered == THING_OFF + i) {
+                canvas_round(&canvas, r, 5, t->hover, 255);
+            }
+            canvas_text(&canvas, interface, r.x + 12, r.y + 9, r.w - 20, labels[i], t->text);
+        }
+    }
+}
+
+/* Show what the pointer is on. */
+static void hover(int x, int y)
+{
+    int now = item_at(x, y);
+    if (now < 0 && start_open) {
+        now = thing_at(x, y);
+    }
+    if (now == hovered) {
+        return;
+    }
+    if (now >= 20 || hovered >= 20) {
+        menu_changed();
+    } else {
+        changed(0, height - BAR_H, width, BAR_H);
+    }
+    hovered = now;
 }
 
 /* Say which window is in front, if it was not said yet. */
@@ -362,7 +692,9 @@ static void say_front(void)
 {
     static char said[COLUMNS];
     char title[COLUMNS] = "the desktop";
-    if (open_count > 0) {
+    if (start_open) {
+        copy_string(title, "Start", sizeof title);
+    } else if (open_count > 0) {
         title_of(stack[open_count - 1], title, sizeof title);
     }
     if (strcmp(title, said) != 0) {
@@ -386,6 +718,7 @@ static void redraw(void)
         draw_window(stack[i], i == open_count - 1);
     }
     draw_bar();
+    draw_start();
     show(canvas.clip);
     const struct rectangle pointer = {pointer_x, pointer_y, POINTER_W, POINTER_H};
     if (canvas_common(pointer, canvas.clip).w != 0) {
@@ -996,9 +1329,105 @@ static void open_single(enum kind kind)
 
 /* ---- Input ----------------------------------------------------------------------- */
 
+static int handle_key(int key);
+
+static int open_app(const struct app *app)
+{
+    show_start(0);
+    if (app->key != 0) {
+        return handle_key(app->key);
+    }
+    char path[PATH_MAX_LENGTH + 1];
+    if (path_resolve("/bin", app->name, path, sizeof path)) {
+        open_terminal(path);
+    }
+    return 1;
+}
+
+/* 0: leave. */
+static int start_key(int key)
+{
+    if (key == 27) {
+        show_start(0);
+        return 1;
+    }
+    if (key == '\n' || key == '\r') {
+        return found_count == 0 ? 1 : open_app(&apps[found[chosen]]);
+    }
+    const int by = key == KEY_CODE_LEFT    ? -1
+                   : key == KEY_CODE_RIGHT ? 1
+                   : key == KEY_CODE_UP    ? -COLUMNS_IN
+                   : key == KEY_CODE_DOWN  ? COLUMNS_IN
+                                           : 0;
+    if (by != 0) {
+        chosen = chosen + by >= 0 && chosen + by < found_count ? chosen + by : chosen;
+    } else if (key == '\b' && searched_length > 0) {
+        searched[--searched_length] = '\0';
+        find_apps();
+    } else if (key >= ' ' && key < 127 && searched_length + 1 < sizeof searched) {
+        searched[searched_length++] = (char)key;
+        searched[searched_length] = '\0';
+        find_apps();
+    }
+    menu_changed();
+    return 1;
+}
+
+/* A click while Start is open, not on the bar. 0: leave. */
+static int start_click(int x, int y)
+{
+    const int thing = thing_at(x, y);
+    if (thing >= 20 && thing < 20 + found_count) {
+        return open_app(&apps[found[thing - 20]]);
+    }
+    switch (thing) {
+    case THING_POWER:
+        power_open = !power_open;
+        menu_changed();
+        return 1;
+    case THING_THEME:
+        set_theme(!dark);
+        return 1;
+    case THING_OFF:
+    case THING_OFF + 1:
+        while (open_count > 0) {
+            close_window(open_count - 1);
+        }
+        power(thing != THING_OFF);
+        return 1;
+    case THING_OFF + 2:
+        return 0;
+    default:
+        if (!is_in(menu_place(), x, y)) {
+            show_start(0);
+        }
+        return 1;
+    }
+}
+
+/* A click on the bar: opens a program, or brings its window to the front. */
+static int bar_click(int x, int y)
+{
+    struct item items[ITEMS_MAX];
+    static const int keys[] = {KEY_CODE_SUPER, 'F' - '@', 'T' - '@', 'K' - '@', 'S' - '@'};
+    const int i = item_at(x, y);
+    (void)bar_items(items);
+    if (i != 0) {
+        show_start(0);
+    }
+    if (i >= 0 && items[i].window >= 0) {
+        to_front(items[i].window);
+        return 1;
+    }
+    return i < 0 || i >= 5 ? 1 : handle_key(keys[i]);
+}
+
 /* 0: leave. */
 static int handle_key(int key)
 {
+    if (start_open && key != KEY_CODE_SUPER && key != 'Q' - '@') {
+        return start_key(key);
+    }
     switch (key) {
     case 'Q' - '@':
         return 0;
@@ -1014,8 +1443,8 @@ static int handle_key(int key)
     case 'S' - '@':
         open_single(SYSTEM);
         return 1;
-    case KEY_THEME:
-        set_theme(!dark);
+    case KEY_CODE_SUPER:
+        show_start(!start_open);
         return 1;
     case 'N' - '@':
         if (open_count > 1) {
@@ -1052,14 +1481,10 @@ static int grab_x, grab_y;
 static int handle_click(int x, int y)
 {
     if (y >= height - BAR_H) {
-        for (int i = 0; i < BUTTONS; i++) {
-            int w;
-            const int left = button_at(i, &w);
-            if (x >= left && x < left + w) {
-                return handle_key(buttons[i].key);
-            }
-        }
-        return 1;
+        return bar_click(x, y);
+    }
+    if (start_open) {
+        return start_click(x, y);
     }
     for (int i = open_count - 1; i >= 0; i--) {
         struct window *w = stack[i];
@@ -1093,8 +1518,8 @@ static void send_mouse(const struct event *e)
     struct window *w = front();
     const int x = w == NULL ? 0 : pointer_x - w->x - EDGE;
     const int y = w == NULL ? 0 : pointer_y - w->y - TITLE_H;
-    const int inside = w != NULL && w->picture && dragged == NULL && x >= 0 && x < WINDOW_WIDTH &&
-                       y >= 0 && y < WINDOW_HEIGHT;
+    const int inside = w != NULL && w->picture && dragged == NULL && !start_open && x >= 0 &&
+                       x < WINDOW_WIDTH && y >= 0 && y < WINDOW_HEIGHT;
     if (!inside) {
         if (w != NULL && w == over && w->picture) { /* it left: no button is held there */
             last.buttons = 0;
@@ -1176,6 +1601,7 @@ int main(int argc, char **argv)
     const long more = 2 * bytes > 24ul << 20 ? -1 : mmap(bytes);
     wallpaper = more < 0 ? NULL : (unsigned int *)more;
     set_theme(1);
+    getuser(user_name);
     getcwd(folder, sizeof folder); /* the files window starts there */
     open_terminal(program);
     unsigned long next_look = 0;
@@ -1195,6 +1621,7 @@ int main(int argc, char **argv)
         read_programs();
         if ((int)e.x != pointer_x || (int)e.y != pointer_y) {
             move_pointer((int)e.x, (int)e.y);
+            hover(pointer_x, pointer_y);
         }
         if (e.clicks > 0) {
             going = handle_click(pointer_x, pointer_y);
@@ -1216,6 +1643,7 @@ int main(int argc, char **argv)
         }
         if (time_ms() >= next_look) {
             next_look = time_ms() + 2000;
+            look_at_system();
             for (int i = 0; i < open_count; i++) {
                 if (stack[i]->kind == SYSTEM) {
                     fill_system(stack[i]);
