@@ -16,25 +16,26 @@ working, and comes with tests.
 | `/proc` | generated text files | `kernel/fs/procfs.c` | no |
 | `/dev` | `null`, `zero`, `random`, `console` | `kernel/fs/devfs.c` | some |
 
-- Every operation takes a path and is done whole under one mutex,
-  `tree_mutex`: `vfs_stat`, `vfs_list`, `vfs_read` (at an offset),
-  `vfs_write`/`vfs_write_at`, `vfs_mkdir`, `vfs_remove`. A read re-walks
-  the path every time.
-- There are no inodes, no mount table (the four prefixes are fixed in
-  code), no operation tables (an `if` per prefix in every function), and
-  no reference counts: a file removed while open is simply not found at
-  its next read.
-- A program's open file (`struct process_file`, `kernel/process/process.h`) holds
-  a mode, an offset and the **path**, or a pipe end or a TCP socket. The
+- Every operation is done whole under one mutex, `tree_mutex`, on a path
+  (`vfs_stat`, `vfs_list`, `vfs_read`, `vfs_write`, `vfs_mkdir`,
+  `vfs_remove`) or on an open file (`vfs_open`, `vfs_file_read`,
+  `vfs_file_append`, `vfs_file_write_at`, `vfs_file_list`, `vfs_close`).
+- There are no inodes shared by all filesystems, no mount table (the four
+  prefixes are fixed in code) and no operation tables (an `if` per prefix
+  in every function).
+- An open file (`struct vfs_file`, `kernel/fs/vfs.h`) stays the file that was
+  opened. In memory it holds the RAMFS node, which outlives its name until
+  the last close. On the disk it holds the path, and every open file on it
+  is marked gone when that name is removed, or when the volume is
+  unmounted or formatted: it is then "not found", and never the next file
+  of the same name.
+- A program's descriptor (`struct process_file`, `kernel/process/process.h`) holds
+  a mode, an offset and the open file, or a pipe end or a TCP socket. The
   process has 8 such slots plus its standard input and output.
-- `dup` and handing standard input and output to a child **copy** the
-  slot. So the copy has its own offset: reading through one descriptor
-  does not move the other, and a child writing to an inherited file starts
-  where the parent's offset stood when it was spawned, overwriting what the
-  parent writes after. POSIX shares one offset among descriptors made by
-  `dup` and inheritance (an open-file description).
-- Owners and permission bits are checked by path in every call
-  (`permit()` in `kernel/fs/vfs.c`), not on inodes. Before that, every program could read, write and remove
+- Descriptors made by `dup` and by inheritance share one open-file
+  description, and so one offset, as in POSIX.
+- Owners and permission bits are checked by path (`permit()` in
+  `kernel/fs/vfs.c`), for an open file once, when it is opened. Before that, every program could read, write and remove
   everything (see [SECURITY.md](../SECURITY.md)).
 
 ## 2. Target
@@ -47,7 +48,8 @@ mount table: "/" ramfs, "/disk" fat|ext2, "/proc" procfs, "/dev" devfs
 ```
 
 - **Open-file description:** mode, offset, a reference count, a lock for
-  the offset, and what it is open on (now a path; later an inode).
+  the offset, and what it is open on (now a `struct vfs_file`; later an
+  inode).
 - **Descriptor table:** per process, pointers to descriptions.
 - **Inode:** a reference-counted in-memory object for a file or
   directory: its filesystem, its number there, type, size, owner, mode.
@@ -79,7 +81,11 @@ mount table: "/" ramfs, "/disk" fat|ext2, "/proc" procfs, "/dev" devfs
 4. **Inodes.** Lookups return referenced inodes; descriptions hold an
    inode instead of a path. Rename and remove of an open file keep it
    readable until closed (for RAMFS first, which can keep a removed
-   file's data; FAT and ext2 by their own numbering).
+   file's data; FAT and ext2 by their own numbering). **Done for RAMFS**
+   (`filetest`, `test_ramfs`): opening is one step under the lock (check, create
+   or empty, open), and a removed file stays readable and writable until
+   closed. Left: the same on FAT and ext2, which must keep a removed file's
+   clusters or blocks until the last close, also across a crash.
 5. **Directory handles** become descriptions on directory inodes, with a
    position the filesystem understands (not "the n-th entry").
 6. **Permissions groundwork (done, by path: `kernel/fs/vfs.h`):** owner, group and mode in `vfs_stat`, set to

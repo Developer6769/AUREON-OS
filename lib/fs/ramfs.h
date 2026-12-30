@@ -51,6 +51,7 @@ struct ramfs_node {
     uint32_t uid;    /* the owner; 0, and 0755 or 0644, unless the caller */
     uint16_t mode;   /* sets others: kept here, checked by kernel/fs/vfs.c */
     size_t capacity; /* bytes allocated at data: appends grow it by doubling */
+    uint32_t held;   /* ramfs_hold() calls not yet undone */
 };
 
 struct ramfs {
@@ -59,6 +60,8 @@ struct ramfs {
     void (*free)(void *pointer);
     size_t node_count; /* the root included */
     size_t data_bytes; /* in all files */
+    /* Removed but still held, by next_sibling; their parent is NULL. */
+    struct ramfs_node *removed;
 };
 
 /* Set up an empty filesystem: just the root directory. */
@@ -96,6 +99,11 @@ enum ramfs_error ramfs_write_at(struct ramfs *fs, struct ramfs_node *file, size_
  */
 enum ramfs_error ramfs_remove(struct ramfs *fs, const struct ramfs_node *from, const char *path,
                               const struct ramfs_node *current);
+
+/* Keep `node` while it is open: if it is removed, only its name goes, and
+ * the node with its data once ramfs_release() was called as often. */
+void ramfs_hold(struct ramfs_node *node);
+void ramfs_release(struct ramfs *fs, struct ramfs_node *node);
 
 /* The node's absolute path ("/" for the root) in `out`, truncated to fit
  * `size` bytes, NUL included. Returns its full length. */

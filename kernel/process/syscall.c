@@ -75,7 +75,7 @@ static int64_t stdin_byte(struct process_file *in, uint8_t *byte)
     }
     size_t got = 0;
     mutex_lock(&in->lock);
-    const enum vfs_error error = vfs_read(in->path, in->offset, byte, 1, &got);
+    const enum vfs_error error = vfs_file_read(&in->file, in->offset, byte, 1, &got);
     in->offset += error == VFS_OK ? got : 0;
     mutex_unlock(&in->lock);
     if (error != VFS_OK) {
@@ -123,10 +123,11 @@ static int64_t file_error(enum vfs_error error)
 /* Bytes read_file passes through the kernel at a time. */
 #define READ_CHUNK 16384u
 
-/* Read up to `size` bytes of `path` from `offset` into the program's
+/* Read up to `size` bytes of `file` from `offset` into the program's
  * `buffer` (already checked): only what was asked, a chunk at a time,
  * never the whole file into the kernel heap. Bytes read, or an error. */
-static int64_t read_to_user(const char *path, uint64_t offset, uint64_t buffer, uint64_t size)
+static int64_t read_to_user(const struct vfs_file *file, uint64_t offset, uint64_t buffer,
+                            uint64_t size)
 {
     uint8_t *chunk = kmalloc(READ_CHUNK);
     if (chunk == NULL) {
@@ -137,7 +138,7 @@ static int64_t read_to_user(const char *path, uint64_t offset, uint64_t buffer, 
     for (;;) {
         const size_t want = size - total < READ_CHUNK ? (size_t)(size - total) : READ_CHUNK;
         size_t got = 0;
-        const enum vfs_error error = vfs_read(path, offset + total, chunk, want, &got);
+        const enum vfs_error error = vfs_file_read(file, offset + total, chunk, want, &got);
         if (error != VFS_OK) {
             result = file_error(error);
             break;
@@ -162,12 +163,20 @@ static int64_t sys_read_file(uint64_t path_address, uint64_t buffer, uint64_t si
     if (!user_path(path_address, path) || !user_range(buffer, size, true)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    return read_to_user(path, 0, buffer, size);
+    struct vfs_file file;
+    const enum vfs_error error = vfs_open(&file, path, VFS_OPEN_READ);
+    if (error != VFS_OK) {
+        return file_error(error);
+    }
+    const int64_t got = read_to_user(&file, 0, buffer, size);
+    vfs_close(&file);
+    return got;
 }
 
-/* Replace `path`, or add to it, with `size` bytes of the program's `data`
- * (already checked). `size`, or an error. */
-static int64_t write_from_user(const char *path, uint64_t data, uint64_t size, bool append)
+/* Add `size` bytes of the program's `data` (already checked) to open `file`; or
+ * if that is NULL replace `path`, or add to it. `size`, or an error. */
+static int64_t write_from_user(const struct vfs_file *file, const char *path, uint64_t data,
+                               uint64_t size, bool append)
 {
     /* The file system gets a kernel copy, never the program's memory. */
     void *copy = kmalloc(size == 0 ? 1 : (size_t)size);
@@ -178,7 +187,8 @@ static int64_t write_from_user(const char *path, uint64_t data, uint64_t size, b
         kfree(copy);
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    const enum vfs_error error = vfs_write(path, copy, (size_t)size, append);
+    const enum vfs_error error = file != NULL ? vfs_file_append(file, copy, (size_t)size)
+                                              : vfs_write(path, copy, (size_t)size, append);
     kfree(copy);
     return error == VFS_OK ? (int64_t)size : file_error(error);
 }
@@ -192,7 +202,7 @@ static int64_t sys_write_file(uint64_t path_address, uint64_t data, uint64_t siz
     if (!user_path(path_address, path) || !user_range(data, size, false)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
-    return write_from_user(path, data, size, append);
+    return write_from_user(NULL, path, data, size, append);
 }
 
 struct listing {
@@ -420,42 +430,20 @@ static int64_t sys_open(uint64_t path_address, uint64_t mode)
     if (fd < 0) {
         return SYSCALL_ERROR_NO_FD;
     }
-    struct vfs_stat st;
-    enum vfs_error error = vfs_stat(path, &st);
-    if (error == VFS_OK) {
-        error =
-            vfs_access(path, mode == OPEN_READ || mode == OPEN_DIRECTORY ? VFS_READ : VFS_WRITE);
-    }
-    if (mode == OPEN_DIRECTORY) {
-        if (error != VFS_OK || !st.directory) {
-            return file_error(error != VFS_OK ? error : VFS_NOT_DIRECTORY);
-        }
-        struct process_file *dir = process_file_install(fd);
-        if (dir == NULL) {
-            return file_error(VFS_NO_MEMORY);
-        }
-        dir->mode = PROCESS_FILE_DIRECTORY;
-        memcpy(dir->path, path, sizeof dir->path);
-        return fd;
-    }
-    if (error == VFS_OK && st.directory) {
-        return file_error(VFS_IS_DIRECTORY);
-    }
-    if (error != VFS_OK && (mode == OPEN_READ || error != VFS_NOT_FOUND)) {
-        return file_error(error);
-    }
-    if (mode == OPEN_WRITE || (mode == OPEN_APPEND && error == VFS_NOT_FOUND)) {
-        error = vfs_write(path, "", 0, false);
-        if (error != VFS_OK) {
-            return file_error(error);
-        }
-    }
+    static const enum vfs_open_mode modes[] = {VFS_OPEN_READ, VFS_OPEN_WRITE, VFS_OPEN_APPEND,
+                                               VFS_OPEN_DIRECTORY};
     struct process_file *file = process_file_install(fd);
     if (file == NULL) {
         return file_error(VFS_NO_MEMORY);
     }
-    file->mode = mode == OPEN_READ ? PROCESS_FILE_READ : PROCESS_FILE_WRITE;
-    memcpy(file->path, path, sizeof file->path);
+    file->mode = mode == OPEN_READ        ? PROCESS_FILE_READ
+                 : mode == OPEN_DIRECTORY ? PROCESS_FILE_DIRECTORY
+                                          : PROCESS_FILE_WRITE;
+    const enum vfs_error error = vfs_open(&file->file, path, modes[mode]);
+    if (error != VFS_OK) {
+        process_file_close_fd(fd);
+        return file_error(error);
+    }
     return fd;
 }
 
@@ -755,7 +743,7 @@ static int64_t read_from(struct process_file *f, uint64_t buffer, uint64_t size)
         return copy_to_user(buffer, chunk, (size_t)got) ? got : SYSCALL_ERROR_BAD_ADDRESS;
     }
     mutex_lock(&f->lock);
-    const int64_t got = read_to_user(f->path, f->offset, buffer, size);
+    const int64_t got = read_to_user(&f->file, f->offset, buffer, size);
     if (got > 0) {
         f->offset += (uint64_t)got;
     }
@@ -783,7 +771,7 @@ static int64_t write_to(struct process_file *f, uint64_t data, uint64_t size)
         return (int64_t)size;
     }
     if (f->mode != PROCESS_FILE_PIPE_WRITE) {
-        return write_from_user(f->path, data, size, true);
+        return write_from_user(&f->file, NULL, data, size, true);
     }
     uint8_t chunk[PIPE_CHUNK];
     uint64_t done = 0;
@@ -1016,7 +1004,7 @@ static int64_t sys_write_at(uint64_t fd, uint64_t data, uint64_t size)
         return SYSCALL_ERROR_BAD_ADDRESS;
     }
     mutex_lock(&file->lock);
-    const enum vfs_error error = vfs_write_at(file->path, file->offset, copy, (size_t)size);
+    const enum vfs_error error = vfs_file_write_at(&file->file, file->offset, copy, (size_t)size);
     file->offset += error == VFS_OK ? size : 0;
     mutex_unlock(&file->lock);
     kfree(copy);
@@ -1094,7 +1082,7 @@ static int64_t sys_readdir(uint64_t fd, uint64_t buffer, uint64_t size)
     }
     mutex_lock(&dir->lock);
     e->wanted = dir->offset;
-    const enum vfs_error error = vfs_list(dir->path, find_nth, e);
+    const enum vfs_error error = vfs_file_list(&dir->file, find_nth, e);
     int64_t result = 0;
     if (error != VFS_OK) {
         result = file_error(error);

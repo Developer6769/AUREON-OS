@@ -123,9 +123,11 @@ descriptors (`spawn_io`). Descriptors point to open-file descriptions, as
 in POSIX: `dup` and a child's standard input and output share the
 original's, so they share its offset (a child reading its standard input
 moves the parent's offset too). A description is freed, and its pipe end
-or socket closed, when the last descriptor on it is closed. It names its
-file by path, since the VFS has no inodes: a file renamed or removed while
-open is no longer found through it. `write_fd` adds to the end, `write_at`
+or socket closed, when the last descriptor on it is closed. It stays
+on the file that was opened: in memory, a file removed while open can be
+read and written until it is closed; on the disk it is "not found" (-101)
+from then on. Either way it never reaches a new file of the same name.
+Permissions are checked when a file is opened. `write_fd` adds to the end, `write_at`
 writes at the offset. Everything a program has open is closed when it ends,
 however it ends.
 
@@ -161,7 +163,6 @@ one stopped with Ctrl+C with 130, one killed with 137.
 ## Not there yet
 
 `fork`/`exec`, signals beyond `kill` and file-backed `mmap`; see
-[ROADMAP.md](ROADMAP.md). Open files are kept by path,
-so a file renamed while open is no longer found
-([VFS_DESIGN.md](io/VFS_DESIGN.md)).
+[ROADMAP.md](ROADMAP.md). A file on the disk cannot be read after its name is
+removed, even while open ([VFS_DESIGN.md](io/VFS_DESIGN.md)).
 

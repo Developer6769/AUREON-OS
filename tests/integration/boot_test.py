@@ -1004,6 +1004,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("fault on-disk") + ("ret",), [
         lit(f"{PROMPT}fault on-disk"), lit("fault: about to break the rules (on-disk)"),
         lit("write_at on the disk: the same")]),
+    (keys_for("filetest disk") + ("ret",), [
+        lit(f"{PROMPT}filetest disk"),
+        lit("filetest: on the disk, a removed file is never the next one of its name")]),
     (keys_for("disk") + ("ret",), [
         lit(f"{PROMPT}disk"),
         lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB'),
@@ -1208,7 +1211,8 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # offset with the original (docs/io/VFS_DESIGN.md).
     (keys_for("filetest") + ("ret",), [
         lit(f"{PROMPT}filetest"),
-        lit("filetest: dup and a child share one offset; close leaves the other open")]),
+        lit("filetest: dup and a child share one offset; close leaves the other open"),
+        lit("filetest: a removed file stays itself while it is open")]),
     # FPU and SSE registers are each program's (audit A13).
     (keys_for("fputest") + ("ret",), [
         lit(f"{PROMPT}fputest"),
@@ -2228,6 +2232,8 @@ EXT2_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (type_line("append /disk/d/x more"), [lit(f"{PROMPT}append /disk/d/x more")]),
     (type_line("cat /disk/d/x"), [
         lit(f"{PROMPT}cat /disk/d/x"), lit("from ext2"), lit("more")]),
+    refused(PROMPT, "filetest disk",
+            "filetest: on the disk, a removed file is never the next one of its name"),
     refused(PROMPT, "rm /disk/d", "rm: /disk/d: directory not empty"),
     (type_line("write /disk/hello.txt changed"), [
         lit(f"{PROMPT}write /disk/hello.txt changed")]),

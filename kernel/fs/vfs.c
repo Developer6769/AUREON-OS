@@ -47,6 +47,7 @@ static bool disk_keeps_files; /* it could be written when it was mounted */
 static uint32_t disk_used_uid;
 static uint64_t disk_used;
 static struct mutex tree_mutex = MUTEX_INIT("vfs");
+static struct vfs_file *open_files; /* under tree_mutex */
 
 /* ---- Taking turns -------------------------------------------------------- */
 
@@ -209,6 +210,30 @@ void vfs_init(void)
     memory_ready = true;
 }
 
+static bool same_disk_path(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        const bool letter = !disk_is_ext2 && (*a | 32) >= 'a' && (*a | 32) <= 'z';
+        if (*a != *b && !(letter && (*a | 32) == (*b | 32))) {
+            return false; /* FAT finds a name in any case */
+        }
+        if (*a == '\0') {
+            return true;
+        }
+    }
+}
+
+/* What is open at `path` on the disk (NULL: anywhere on it) is no more: a
+ * later file there is another one. The tree is locked. */
+static void disk_files_gone(const char *path)
+{
+    for (struct vfs_file *f = open_files; f != NULL; f = f->next) {
+        if (f->node == NULL && (path == NULL || same_disk_path(f->path, path))) {
+            f->gone = true;
+        }
+    }
+}
+
 /* The disk is the first block device a driver registered
  * (docs/io/BLOCK_LAYER.md); the file systems reach it through these. */
 static bool disk_read(void *context, uint64_t lba, uint32_t count, void *buffer)
@@ -321,6 +346,7 @@ enum vfs_error vfs_mount_disk(void)
         return VFS_NO_DISK;
     }
     lock();
+    disk_files_gone(NULL);
     disk_mounted = false;
     const enum fat_result r = fat_mount(&disk_fs, &device);
     disk_used_uid = 0;
@@ -349,6 +375,7 @@ enum vfs_error vfs_unmount_disk(void)
     if (!disk_mounted) {
         return unlock(VFS_NO_DISK);
     }
+    disk_files_gone(NULL);
     disk_mounted = false;
     return unlock(VFS_OK);
 }
@@ -397,6 +424,7 @@ enum vfs_error vfs_format_disk(const char *label)
         return VFS_NO_DISK;
     }
     lock();
+    disk_files_gone(NULL);
     disk_mounted = false;
     const enum fat_result r = fat_format(&device, label);
     unlock(VFS_OK);
@@ -706,6 +734,40 @@ enum vfs_error vfs_chown(const char *path, uint32_t uid)
     return sched_current_uid() != 0 ? VFS_DENIED : set_owner(path, &uid, NULL);
 }
 
+/* vfs_stat() for what is in memory or on the disk; the tree is locked. */
+static enum vfs_error stat_locked(const char *path, struct vfs_stat *stat)
+{
+    struct owner owner = {0, 0};
+    (void)owner_of(path, &owner);
+    *stat = (struct vfs_stat){.uid = owner.uid, .mode = owner.mode};
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        struct ext2_stat st;
+        const enum ext2_result r = ext2_stat(&disk_ext2, *disk_path ? disk_path : "/", &st);
+        if (r == EXT2_OK) {
+            stat->directory = st.directory;
+            stat->size = st.size;
+        }
+        return from_ext2(r);
+    }
+    if (disk_path != NULL) {
+        struct fat_stat st;
+        const enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
+        if (r == FAT_OK) {
+            stat->directory = st.directory;
+            stat->size = st.size;
+        }
+        return from_fat(r);
+    }
+    enum ramfs_error e;
+    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+    if (node != NULL) {
+        stat->directory = node->type == RAMFS_DIRECTORY;
+        stat->size = node->size;
+    }
+    return from_ramfs(e);
+}
+
 enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat)
 {
     if (!memory_ready) {
@@ -731,32 +793,7 @@ enum vfs_error vfs_stat(const char *path, struct vfs_stat *stat)
     if (denied != VFS_OK) {
         return unlock(denied);
     }
-    struct owner owner = {0, 0};
-    (void)owner_of(path, &owner);
-    stat->uid = owner.uid;
-    stat->mode = owner.mode;
-    const char *disk_path = on_disk(path);
-    if (disk_path != NULL && disk_is_ext2) {
-        struct ext2_stat st;
-        const enum ext2_result r = ext2_stat(&disk_ext2, *disk_path ? disk_path : "/", &st);
-        stat->directory = st.directory;
-        stat->size = (size_t)st.size;
-        return unlock(from_ext2(r));
-    }
-    if (disk_path != NULL) {
-        struct fat_stat st;
-        const enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
-        stat->directory = st.directory;
-        stat->size = st.size;
-        return unlock(from_fat(r));
-    }
-    enum ramfs_error e;
-    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
-    if (node != NULL) {
-        stat->directory = node->type == RAMFS_DIRECTORY;
-        stat->size = node->size;
-    }
-    return unlock(from_ramfs(e));
+    return unlock(stat_locked(path, stat));
 }
 
 struct list_forward {
@@ -774,6 +811,35 @@ static void forward_fat(void *context, const char *name, bool directory, uint32_
 {
     const struct list_forward *f = context;
     f->callback(f->context, name, directory, size);
+}
+
+/* The entries of a directory: `node`, or if NULL the one at `path`. The tree is
+ * locked. */
+static enum vfs_error list_locked(const char *path, const struct ramfs_node *node,
+                                  vfs_list_fn callback, void *context)
+{
+    const char *disk_path = node != NULL ? NULL : on_disk(path);
+    if (disk_path != NULL) {
+        struct list_forward f = {callback, context};
+        if (disk_is_ext2) {
+            return from_ext2(ext2_list(&disk_ext2, *disk_path ? disk_path : "/", forward_ext2, &f));
+        }
+        return from_fat(fat_list(&disk_fs, disk_path, forward_fat, &f));
+    }
+    enum ramfs_error e = RAMFS_OK;
+    if (node == NULL) {
+        node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+    }
+    if (node == NULL) {
+        return from_ramfs(e);
+    }
+    if (node->type != RAMFS_DIRECTORY) {
+        return VFS_NOT_DIRECTORY;
+    }
+    for (const struct ramfs_node *c = node->first_child; c != NULL; c = c->next_sibling) {
+        callback(context, c->name, c->type == RAMFS_DIRECTORY, c->size);
+    }
+    return VFS_OK;
 }
 
 enum vfs_error vfs_list(const char *path, vfs_list_fn callback, void *context)
@@ -806,27 +872,7 @@ enum vfs_error vfs_list(const char *path, vfs_list_fn callback, void *context)
     if (denied != VFS_OK) {
         return unlock(denied);
     }
-    const char *disk_path = on_disk(path);
-    if (disk_path != NULL) {
-        struct list_forward f = {callback, context};
-        if (disk_is_ext2) {
-            return unlock(
-                from_ext2(ext2_list(&disk_ext2, *disk_path ? disk_path : "/", forward_ext2, &f)));
-        }
-        return unlock(from_fat(fat_list(&disk_fs, disk_path, forward_fat, &f)));
-    }
-    enum ramfs_error e;
-    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
-    if (node == NULL) {
-        return unlock(from_ramfs(e));
-    }
-    if (node->type != RAMFS_DIRECTORY) {
-        return unlock(VFS_NOT_DIRECTORY);
-    }
-    for (const struct ramfs_node *c = node->first_child; c != NULL; c = c->next_sibling) {
-        callback(context, c->name, c->type == RAMFS_DIRECTORY, c->size);
-    }
-    return unlock(VFS_OK);
+    return unlock(list_locked(path, NULL, callback, context));
 }
 
 enum vfs_error vfs_read_all(const char *path, void **data, size_t *size)
@@ -937,6 +983,55 @@ enum vfs_error vfs_read_all(const char *path, void **data, size_t *size)
     return unlock(VFS_OK);
 }
 
+/* vfs_read() of `node`, or if NULL of the file at `path`; the tree is locked. */
+static enum vfs_error read_locked(const char *path, const struct ramfs_node *node, uint64_t offset,
+                                  uint8_t *out, size_t size, size_t *done)
+{
+    const char *disk_path = node != NULL ? NULL : on_disk(path);
+    if (disk_path != NULL && disk_is_ext2) {
+        uint32_t got;
+        const uint32_t n = size < 0x40000000u ? (uint32_t)size : 0x40000000u;
+        const enum ext2_result r = ext2_read(&disk_ext2, disk_path, offset, out, n, &got);
+        *done = got;
+        return from_ext2(r);
+    }
+    if (disk_path != NULL) {
+        struct fat_stat st;
+        enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
+        if (r != FAT_OK) {
+            return from_fat(r);
+        }
+        if (st.directory) {
+            return VFS_IS_DIRECTORY;
+        }
+        /* FAT sizes and offsets are 32-bit. */
+        if (offset >= st.size || size == 0) {
+            return VFS_OK;
+        }
+        const uint32_t n = size < st.size - offset ? (uint32_t)size : st.size - (uint32_t)offset;
+        uint32_t got;
+        r = fat_read(&disk_fs, disk_path, (uint32_t)offset, out, n, &got);
+        *done = got;
+        return from_fat(r);
+    }
+    enum ramfs_error e = RAMFS_OK;
+    if (node == NULL) {
+        node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+    }
+    if (node == NULL) {
+        return from_ramfs(e);
+    }
+    if (node->type != RAMFS_FILE) {
+        return VFS_IS_DIRECTORY;
+    }
+    if (offset < node->size) {
+        const size_t n = node->size - offset < size ? (size_t)(node->size - offset) : size;
+        memcpy(out, node->data + offset, n);
+        *done = n;
+    }
+    return VFS_OK;
+}
+
 enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t size, size_t *done)
 {
     *done = 0;
@@ -965,53 +1060,17 @@ enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t 
     if (denied != VFS_OK) {
         return unlock(denied);
     }
-    const char *disk_path = on_disk(path);
-    if (disk_path != NULL && disk_is_ext2) {
-        uint32_t got;
-        const uint32_t n = size < 0x40000000u ? (uint32_t)size : 0x40000000u;
-        const enum ext2_result r = ext2_read(&disk_ext2, disk_path, offset, out, n, &got);
-        *done = got;
-        return unlock(from_ext2(r));
-    }
-    if (disk_path != NULL) {
-        struct fat_stat st;
-        enum fat_result r = fat_stat(&disk_fs, disk_path, &st);
-        if (r != FAT_OK) {
-            return unlock(from_fat(r));
-        }
-        if (st.directory) {
-            return unlock(VFS_IS_DIRECTORY);
-        }
-        /* FAT sizes and offsets are 32-bit. */
-        if (offset >= st.size || size == 0) {
-            return unlock(VFS_OK);
-        }
-        const uint32_t n = size < st.size - offset ? (uint32_t)size : st.size - (uint32_t)offset;
-        uint32_t got;
-        r = fat_read(&disk_fs, disk_path, (uint32_t)offset, out, n, &got);
-        *done = got;
-        return unlock(from_fat(r));
-    }
-    enum ramfs_error e;
-    const struct ramfs_node *node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
-    if (node == NULL) {
-        return unlock(from_ramfs(e));
-    }
-    if (node->type != RAMFS_FILE) {
-        return unlock(VFS_IS_DIRECTORY);
-    }
-    if (offset < node->size) {
-        const size_t n = node->size - offset < size ? (size_t)(node->size - offset) : size;
-        memcpy(out, node->data + offset, n);
-        *done = n;
-    }
-    return unlock(VFS_OK);
+    return unlock(read_locked(path, NULL, offset, out, size, done));
 }
 
 /* What the user's files and directories in memory take, in bytes. */
 static size_t memory_used_by(uint32_t uid)
 {
     size_t used = 0;
+    /* Removed ones that a program still has open, too. */
+    for (const struct ramfs_node *r = memory_fs.removed; r != NULL; r = r->next_sibling) {
+        used += r->uid == uid ? USER_NODE_BYTES + r->capacity : 0;
+    }
     const struct ramfs_node *n = memory_fs.root;
     for (;;) {
         if (n->uid == uid) {
@@ -1120,6 +1179,40 @@ static bool disk_may_grow(const char *path, uint64_t size, uint64_t added, uint3
     return disk_share_allows(uid, grows, disk_fs.cluster_count);
 }
 
+/* vfs_write() to what is in memory or on the disk; the tree is locked. */
+static enum vfs_error write_locked(const char *path, const void *data, size_t size, bool append)
+{
+    const char *disk_path = on_disk(path);
+    if (disk_path != NULL && size > 0xffffffffu) {
+        return VFS_TOO_BIG;
+    }
+    if (disk_path != NULL && disk_is_ext2) {
+        if (!ext2_may_grow(size)) {
+            return VFS_FULL;
+        }
+        return from_ext2(ext2_write(changing_ext2(), disk_path, data, (uint32_t)size, append,
+                                    sched_current_uid()));
+    }
+    if (disk_path != NULL) {
+        if (!disk_may_grow(disk_path, append ? 0 : size, append ? size : 0, 1)) {
+            return VFS_FULL;
+        }
+        return from_fat(fat_write(&disk_fs, disk_path, data, (uint32_t)size, append));
+    }
+    struct ramfs_node *file;
+    const struct ramfs_node *old = ramfs_lookup(&memory_fs, memory_fs.root, path, NULL);
+    const bool made = old == NULL;
+    if (!may_grow(old, size + (made ? USER_NODE_BYTES : 0))) {
+        return VFS_FULL;
+    }
+    enum ramfs_error e = ramfs_create(&memory_fs, memory_fs.root, path, &file);
+    if (e == RAMFS_OK) {
+        file->uid = made ? sched_current_uid() : file->uid;
+        e = ramfs_write(&memory_fs, file, data, size, append);
+    }
+    return from_ramfs(e);
+}
+
 enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append)
 {
     if (!memory_ready) {
@@ -1140,46 +1233,27 @@ enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool a
     if (denied != VFS_OK) {
         return unlock(denied);
     }
-    const char *disk_path = on_disk(path);
-    if (disk_path != NULL && disk_is_ext2) {
-        if (size > 0xffffffffu) {
-            return unlock(VFS_TOO_BIG);
-        }
-        if (!ext2_may_grow(size)) {
-            return unlock(VFS_FULL);
-        }
-        return unlock(from_ext2(ext2_write(changing_ext2(), disk_path, data, (uint32_t)size, append,
-                                           sched_current_uid())));
-    }
-    if (disk_path != NULL) {
-        if (size > 0xffffffffu) {
-            return unlock(VFS_TOO_BIG);
-        }
-        if (!disk_may_grow(disk_path, append ? 0 : size, append ? size : 0, 1)) {
-            return unlock(VFS_FULL);
-        }
-        return unlock(from_fat(fat_write(&disk_fs, disk_path, data, (uint32_t)size, append)));
-    }
-    struct ramfs_node *file;
-    const struct ramfs_node *old = ramfs_lookup(&memory_fs, memory_fs.root, path, NULL);
-    const bool made = old == NULL;
-    if (!may_grow(old, size + (made ? USER_NODE_BYTES : 0))) {
-        return unlock(VFS_FULL);
-    }
-    enum ramfs_error e = ramfs_create(&memory_fs, memory_fs.root, path, &file);
-    if (e == RAMFS_OK) {
-        file->uid = made ? sched_current_uid() : file->uid;
-        e = ramfs_write(&memory_fs, file, data, size, append);
-    }
-    return unlock(from_ramfs(e));
+    return unlock(write_locked(path, data, size, append));
 }
 
-static enum vfs_error disk_write_at(const char *path, uint32_t offset, const void *data,
-                                    uint32_t size)
+/* vfs_write_at() to `node`, or if NULL to the file at `path`; the tree is locked. */
+static enum vfs_error write_at_locked(const char *path, struct ramfs_node *node, uint32_t offset,
+                                      const void *data, uint32_t size)
 {
-    const enum vfs_error denied = permit(path, VFS_WRITE);
-    if (denied != VFS_OK) {
-        return denied;
+    if (node != NULL || on_disk(path) == NULL) {
+        enum ramfs_error e = RAMFS_OK;
+        if (node == NULL) {
+            node = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
+        }
+        if (node == NULL) {
+            return from_ramfs(e);
+        }
+        /* What it grows by: a write past its end fills the gap too. */
+        const size_t end = (size_t)offset + size;
+        if (!may_grow(node, end > node->size ? end - node->size : 0)) {
+            return VFS_FULL;
+        }
+        return from_ramfs(ramfs_write_at(&memory_fs, node, offset, data, size));
     }
     if (disk_is_ext2) {
         if (!ext2_may_grow(size)) {
@@ -1200,27 +1274,137 @@ enum vfs_error vfs_write_at(const char *path, uint64_t offset, const void *data,
     }
     if (memory_ready && !path_within(path, PROCFS_PATH) && !path_within(path, DEVFS_PATH)) {
         lock();
-        if (on_disk(path) == NULL) {
-            /* A file in memory: written in place, in one turn. */
-            const enum vfs_error denied = permit(path, VFS_WRITE);
-            if (denied != VFS_OK) {
-                return unlock(denied);
-            }
-            enum ramfs_error e;
-            struct ramfs_node *file = ramfs_lookup(&memory_fs, memory_fs.root, path, &e);
-            /* What it grows by: a write past its end fills the gap too. */
-            const size_t end = (size_t)offset + size;
-            if (file != NULL && !may_grow(file, end > file->size ? end - file->size : 0)) {
-                return unlock(VFS_FULL);
-            }
-            if (file != NULL) {
-                e = ramfs_write_at(&memory_fs, file, (size_t)offset, data, size);
-            }
-            return unlock(from_ramfs(e));
+        const enum vfs_error denied = permit(path, VFS_WRITE);
+        if (denied != VFS_OK) {
+            return unlock(denied);
         }
-        return unlock(disk_write_at(path, (uint32_t)offset, data, (uint32_t)size));
+        return unlock(write_at_locked(path, NULL, (uint32_t)offset, data, (uint32_t)size));
     }
     return vfs_write(path, data, size, false); /* /proc refuses; a device has no offset */
+}
+
+/* ---- Open files ------------------------------------------------------------ */
+
+/* vfs_open(), all of it in one turn: what is checked is what is opened. */
+static enum vfs_error open_locked(struct vfs_file *file, enum vfs_open_mode mode)
+{
+    const char *path = file->path;
+    const bool writing = mode == VFS_OPEN_WRITE || mode == VFS_OPEN_APPEND;
+    enum vfs_error error = permit(path, writing ? VFS_WRITE : VFS_READ);
+    if (error != VFS_OK) {
+        return error;
+    }
+    const char *proc = in_proc(path), *dev = in_dev(path);
+    if (proc != NULL || dev != NULL) {
+        if (proc != NULL ? !procfs_exists(proc) : !devfs_exists(dev)) {
+            return VFS_NOT_FOUND;
+        }
+        file->made_on_read = true;
+        return mode == VFS_OPEN_DIRECTORY ? VFS_NOT_DIRECTORY
+               : proc != NULL && writing  ? VFS_READ_ONLY
+                                          : VFS_OK;
+    }
+    struct vfs_stat st;
+    error = stat_locked(path, &st);
+    if (error == VFS_OK && st.directory != (mode == VFS_OPEN_DIRECTORY)) {
+        return st.directory ? VFS_IS_DIRECTORY : VFS_NOT_DIRECTORY;
+    }
+    if (mode == VFS_OPEN_WRITE ? error == VFS_OK || error == VFS_NOT_FOUND
+                               : mode == VFS_OPEN_APPEND && error == VFS_NOT_FOUND) {
+        error = write_locked(path, "", 0, false);
+    }
+    if (error == VFS_OK && on_disk(path) == NULL) {
+        file->node = ramfs_lookup(&memory_fs, memory_fs.root, path, NULL);
+        ramfs_hold(file->node);
+    }
+    return error;
+}
+
+enum vfs_error vfs_open(struct vfs_file *file, const char *path, enum vfs_open_mode mode)
+{
+    if (!memory_ready) {
+        return VFS_NO_MEMORY;
+    }
+    *file = (struct vfs_file){.path = ""};
+    memcpy(file->path, path, strlen(path) + 1);
+    lock();
+    const enum vfs_error error = open_locked(file, mode);
+    if (error == VFS_OK) {
+        file->next = open_files;
+        open_files = file;
+    } else {
+        file->path[0] = '\0';
+    }
+    return unlock(error);
+}
+
+void vfs_close(struct vfs_file *file)
+{
+    lock();
+    struct vfs_file **link = &open_files;
+    while (*link != file) {
+        link = &(*link)->next;
+    }
+    *link = file->next;
+    if (file->node != NULL) {
+        ramfs_release(&memory_fs, file->node);
+    }
+    unlock(VFS_OK);
+}
+
+enum vfs_error vfs_file_read(const struct vfs_file *file, uint64_t offset, void *buffer,
+                             size_t size, size_t *done)
+{
+    if (file->made_on_read) {
+        return vfs_read(file->path, offset, buffer, size, done);
+    }
+    *done = 0;
+    lock();
+    return unlock(file->gone ? VFS_NOT_FOUND
+                             : read_locked(file->path, file->node, offset, buffer, size, done));
+}
+
+enum vfs_error vfs_file_append(const struct vfs_file *file, const void *data, size_t size)
+{
+    if (file->made_on_read) {
+        return vfs_write(file->path, data, size, true);
+    }
+    lock();
+    if (file->gone) {
+        return unlock(VFS_NOT_FOUND);
+    }
+    if (file->node == NULL) {
+        return unlock(write_locked(file->path, data, size, true));
+    }
+    if (!may_grow(file->node, size)) {
+        return unlock(VFS_FULL);
+    }
+    return unlock(from_ramfs(ramfs_write(&memory_fs, file->node, data, size, true)));
+}
+
+enum vfs_error vfs_file_write_at(const struct vfs_file *file, uint64_t offset, const void *data,
+                                 size_t size)
+{
+    if (file->made_on_read) {
+        return vfs_write_at(file->path, offset, data, size);
+    }
+    if (offset > VFS_WRITE_AT_MAX || size > VFS_WRITE_AT_MAX - offset) {
+        return VFS_TOO_BIG;
+    }
+    lock();
+    return unlock(file->gone ? VFS_NOT_FOUND
+                             : write_at_locked(file->path, file->node, (uint32_t)offset, data,
+                                               (uint32_t)size));
+}
+
+enum vfs_error vfs_file_list(const struct vfs_file *file, vfs_list_fn callback, void *context)
+{
+    if (strcmp(file->path, PROCFS_PATH) == 0 || strcmp(file->path, DEVFS_PATH) == 0) {
+        return vfs_list(file->path, callback, context);
+    }
+    lock();
+    return unlock(file->gone ? VFS_NOT_FOUND
+                             : list_locked(file->path, file->node, callback, context));
 }
 
 enum vfs_error vfs_mkdir(const char *path)
@@ -1281,11 +1465,14 @@ enum vfs_error vfs_remove(const char *path, const char *cwd)
         return unlock(VFS_BUSY);
     }
     const char *disk_path = on_disk(path);
-    if (disk_path != NULL && disk_is_ext2) {
-        return unlock(from_ext2(ext2_remove(changing_ext2(), disk_path)));
-    }
     if (disk_path != NULL) {
-        return unlock(from_fat(fat_remove(&disk_fs, disk_path)));
+        const enum vfs_error error = disk_is_ext2
+                                         ? from_ext2(ext2_remove(changing_ext2(), disk_path))
+                                         : from_fat(fat_remove(&disk_fs, disk_path));
+        if (error == VFS_OK) {
+            disk_files_gone(path);
+        }
+        return unlock(error);
     }
     return unlock(from_ramfs(ramfs_remove(&memory_fs, memory_fs.root, path, memory_fs.root)));
 }

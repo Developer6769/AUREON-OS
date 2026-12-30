@@ -12,6 +12,7 @@
 #ifndef AUREON_KERNEL_PROCESS_H
 #define AUREON_KERNEL_PROCESS_H
 
+#include "kernel/fs/vfs.h"
 #include "kernel/sched/sched.h"
 #include "lib/fs/path.h"
 
@@ -94,9 +95,8 @@ bool process_is_child(uint32_t id);
  * An open-file description: what a descriptor is open on, with its mode
  * and offset. dup() and a child's standard input and output share one, so
  * they share its offset (as POSIX has it); it is freed, and its pipe end
- * or socket closed, when the last descriptor on it is closed. A file is
- * kept by path, not by inode (the VFS has none: docs/io/VFS_DESIGN.md), so a
- * file renamed or removed while open is no longer found.
+ * or socket closed, when the last descriptor on it is closed. A file stays the
+ * one that was opened, also when its name is removed (struct vfs_file).
  */
 enum process_file_mode {
     PROCESS_FILE_READ,
@@ -114,9 +114,9 @@ struct process_file {
     enum process_file_mode mode;
     uint64_t offset; /* where the next read starts; a directory's next entry */
     struct pipe *pipe;
-    int socket;       /* the TCP connection or listener's number, or the UDP port */
-    uint64_t read_ms; /* how long a read of the connection waits; 0: no limit */
-    char path[PATH_MAX_LENGTH + 1];
+    int socket;                   /* the TCP connection or listener's number, or the UDP port */
+    uint64_t read_ms;             /* how long a read of the connection waits; 0: no limit */
+    struct vfs_file file;         /* open if it is a file or directory */
     volatile uint32_t references; /* descriptors on it, in every process */
     struct mutex lock;            /* held while its offset is read and moved */
 };

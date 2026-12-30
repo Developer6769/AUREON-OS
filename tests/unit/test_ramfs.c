@@ -248,8 +248,45 @@ static void test_write_at(void)
     ramfs_destroy(&fs);
 }
 
+/* A removed file that is held keeps its data, apart from a new one of the
+ * same name, until it was released as often as it was held. */
+static void test_held(void)
+{
+    struct ramfs fs;
+    CHECK_EQ(ramfs_init(&fs, test_alloc, free), RAMFS_OK);
+    struct ramfs_node *old, *new;
+    CHECK_EQ(ramfs_create(&fs, fs.root, "f", &old), RAMFS_OK);
+    CHECK_EQ(ramfs_write(&fs, old, "old", 3, false), RAMFS_OK);
+    ramfs_hold(old);
+    ramfs_hold(old);
+    CHECK_EQ(ramfs_remove(&fs, fs.root, "f", fs.root), RAMFS_OK);
+    CHECK_EQ(ramfs_lookup(&fs, fs.root, "f", NULL) == NULL, true);
+    CHECK_EQ(ramfs_create(&fs, fs.root, "f", &new), RAMFS_OK);
+    CHECK_EQ(new != old, true);
+    CHECK_EQ(ramfs_write(&fs, old, "er", 2, true), RAMFS_OK);
+    CHECK_EQ(new->size, 0u);
+    CHECK_EQ(fs.node_count, 3u);
+    CHECK_EQ(fs.data_bytes, 5u);
+    ramfs_release(&fs, old);
+    CHECK_EQ(memcmp(old->data, "older", 5), 0);
+    ramfs_release(&fs, old);
+    CHECK_EQ(fs.node_count, 2u);
+    CHECK_EQ(fs.data_bytes, 0u);
+    CHECK_EQ(fs.removed == NULL, true);
+    /* Held but never removed: releasing it leaves it there. */
+    ramfs_hold(new);
+    ramfs_release(&fs, new);
+    CHECK_EQ(ramfs_lookup(&fs, fs.root, "f", NULL) == new, true);
+    /* Still held when everything goes. */
+    ramfs_hold(new);
+    CHECK_EQ(ramfs_remove(&fs, fs.root, "f", fs.root), RAMFS_OK);
+    ramfs_destroy(&fs);
+    CHECK_EQ(fs.node_count, 0u);
+}
+
 int main(void)
 {
+    test_held();
     test_appends();
     test_write_at();
     test_tree();

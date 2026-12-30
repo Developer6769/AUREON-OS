@@ -9,7 +9,7 @@
  * Calls from different threads take turns.
  *
  * Every file has an owner and permission bits, checked in every call here
- * against the user the calling thread runs as (sched_current_uid()); root
+ * that takes a path against the user the calling thread runs as (sched_current_uid()); root
  * may do anything. A path needs search permission (x) on each directory
  * above it; making or removing an entry needs write permission on its
  * directory, and in one with the sticky bit (/tmp) only the entry's or the
@@ -26,6 +26,8 @@
 #define AUREON_KERNEL_VFS_H
 
 #include "lib/fs/fat.h"
+#include "lib/fs/path.h"
+#include "lib/fs/ramfs.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -130,6 +132,41 @@ enum vfs_error vfs_read_all(const char *path, void **data, size_t *size);
  * vfs_read_all(), it allocates nothing for a file on the disk or in
  * memory, and works on files of any size. */
 enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t size, size_t *done);
+
+/*
+ * An open file or directory: the one that was at the path when it was opened,
+ * whatever is there later. In memory it outlives its name: removed, it can
+ * be used until it is closed. On the disk, whose file systems free a file
+ * with its name, it is VFS_NOT_FOUND once it was removed or the disk
+ * unmounted. The permissions are checked when it is opened.
+ */
+struct vfs_file {
+    char path[PATH_MAX_LENGTH + 1]; /* "": not open */
+    struct ramfs_node *node;        /* held, if it is in memory */
+    bool made_on_read;              /* in /proc or /dev: by name alone */
+    bool gone;                      /* removed from the disk */
+    struct vfs_file *next;          /* all that are open */
+};
+
+enum vfs_open_mode {
+    VFS_OPEN_READ,
+    VFS_OPEN_WRITE,  /* made if missing, emptied */
+    VFS_OPEN_APPEND, /* made if missing, kept */
+    VFS_OPEN_DIRECTORY,
+};
+
+/* Open `path` into *file, which stays where it is until vfs_close(). After
+ * an error there is nothing to close. */
+enum vfs_error vfs_open(struct vfs_file *file, const char *path, enum vfs_open_mode mode);
+void vfs_close(struct vfs_file *file);
+
+/* As vfs_read(), vfs_write() with `append`, vfs_write_at() and vfs_list(). */
+enum vfs_error vfs_file_read(const struct vfs_file *file, uint64_t offset, void *buffer,
+                             size_t size, size_t *done);
+enum vfs_error vfs_file_append(const struct vfs_file *file, const void *data, size_t size);
+enum vfs_error vfs_file_write_at(const struct vfs_file *file, uint64_t offset, const void *data,
+                                 size_t size);
+enum vfs_error vfs_file_list(const struct vfs_file *file, vfs_list_fn callback, void *context);
 
 /* Replace a file's contents, or add to its end; made if missing. */
 enum vfs_error vfs_write(const char *path, const void *data, size_t size, bool append);

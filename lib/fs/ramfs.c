@@ -81,6 +81,11 @@ void ramfs_destroy(struct ramfs *fs)
         free_tree(fs, fs->root);
         fs->root = NULL;
     }
+    while (fs->removed != NULL) {
+        struct ramfs_node *node = fs->removed;
+        fs->removed = node->next_sibling;
+        free_tree(fs, node);
+    }
 }
 
 static struct ramfs_node *find_child(const struct ramfs_node *directory, const char *component,
@@ -384,8 +389,32 @@ enum ramfs_error ramfs_remove(struct ramfs *fs, const struct ramfs_node *from, c
     }
     *link = node->next_sibling;
     node->next_sibling = NULL;
-    free_tree(fs, node);
+    if (node->held > 0) {
+        node->parent = NULL;
+        node->next_sibling = fs->removed;
+        fs->removed = node;
+    } else {
+        free_tree(fs, node);
+    }
     return RAMFS_OK;
+}
+
+void ramfs_hold(struct ramfs_node *node)
+{
+    node->held++;
+}
+
+void ramfs_release(struct ramfs *fs, struct ramfs_node *node)
+{
+    if (--node->held > 0 || node->parent != NULL) {
+        return;
+    }
+    struct ramfs_node **link = &fs->removed;
+    while (*link != node) {
+        link = &(*link)->next_sibling;
+    }
+    *link = node->next_sibling;
+    free_tree(fs, node);
 }
 
 size_t ramfs_path(const struct ramfs_node *node, char *out, size_t size)

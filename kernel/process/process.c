@@ -220,8 +220,8 @@ static struct process *claim(void)
             return p;
         }
         if (!p->exited && !sched_alive(p->id)) {
-            /* shortcut: its sockets stay open (closing one needs
-             * interrupts, which are off under the lock). Every way a program ends
+            /* shortcut: its files and sockets stay open (closing one may
+             * wait, which nothing may under the lock). Every way a program ends
              * goes through process_record_exit(), so this should not
              * happen; if it does, reap such slots from a thread. */
             close_all(p, false);
@@ -263,6 +263,9 @@ void process_file_release(struct process_file *f)
     if (f == NULL || __atomic_sub_fetch(&f->references, 1, __ATOMIC_ACQ_REL) != 0) {
         return;
     }
+    if (f->file.path[0] != '\0') {
+        vfs_close(&f->file);
+    }
     if (f->pipe != NULL) {
         pipe_release(f->pipe, f->mode == PROCESS_FILE_PIPE_WRITE);
     }
@@ -283,18 +286,16 @@ void process_file_release(struct process_file *f)
 
 /* Close everything a program has open: its pipes' other ends then see the
  * end, or a broken pipe. */
-static void close_all(struct process *p, bool sockets)
+static void close_all(struct process *p, bool may_wait)
 {
-    for (size_t f = 0; f < PROCESS_FILES; f++) {
-        if (p->files[f] != NULL && (sockets || !process_file_is_socket(p->files[f]))) {
-            process_file_release(p->files[f]);
-            p->files[f] = NULL;
+    struct process_file **const standard[] = {&p->std_in, &p->std_out};
+    for (size_t i = 0; i < PROCESS_FILES + 2; i++) {
+        struct process_file **f = i < PROCESS_FILES ? &p->files[i] : standard[i - PROCESS_FILES];
+        if (may_wait || (*f != NULL && (*f)->pipe != NULL)) {
+            process_file_release(*f);
         }
+        *f = NULL;
     }
-    process_file_release(p->std_in);
-    process_file_release(p->std_out);
-    p->std_in = NULL;
-    p->std_out = NULL;
 }
 
 static void give_back(struct process *p, size_t slot);

@@ -138,7 +138,8 @@ Each program runs in ring 3, in its own address space, with one thread:
   thread and program it starts; no call changes a program's.
 - **Files** have an owner and permission bits, checked in `permit()` in
   `kernel/fs/vfs.c`, which every file operation of the shell, the desktop and
-  programs goes through, on each read and write (not only at `open`).
+  programs goes through: by path on each call, for an open file when it is
+  opened, as in POSIX (a later `chmod` does not close it).
   `/tmp` is sticky. On FAT, `/disk/etc` is root's alone, `/disk/home/NAME`
   is NAME's alone and the rest is root's to change and everyone's to read,
   in any spelling of the case. ext2 uses its own owners and bits.
