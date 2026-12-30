@@ -79,9 +79,11 @@ firmware and Limine into its own C kernel, which:
   click), and
   a mouse pointer (PS/2 mouse on IRQ 12);
 - has windows in user space too: `desk` is a program that takes the screen
-  and shows up to three terminals, each with a shell, the files (browse,
-  read, run, delete), a calculator and the system's state, in light or dark
-  (Ctrl+T, F, K, S; Ctrl+N, Ctrl+W, Ctrl+Q; or the mouse). Its bar has the open
+  and shows up to six windows, each with a program: terminals with a shell
+  (Ctrl+T) and the applications Files (go through folders, open, make, delete),
+  Notepad (asks before changes are lost), Calculator (decimals of 15 digits),
+  Task Manager (load of each program, graphs, End task) and Settings (light or
+  dark, the background, both kept; network, time, about the system). Its bar has the open
   programs, the network and the clock, and Start, which finds programs by name
   and turns the machine off. Windows are moved, resized by any edge, minimized,
   maximized, and put on a half or a quarter of the screen by dropping them at

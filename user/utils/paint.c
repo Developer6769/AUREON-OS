@@ -68,7 +68,9 @@ int main(void)
     int drawing = 0, x = 0, y = 0;
     struct window_input input;
     while (window_wait(window, &input)) {
-        if (input.key == WINDOW_RESIZED) {
+        if (input.key == WINDOW_TICK) {
+            continue;
+        } else if (input.key == WINDOW_CHANGED) {
             draw_strip();
         } else if (input.key == WINDOW_MOUSE) {
             const int held = input.buttons & 1;

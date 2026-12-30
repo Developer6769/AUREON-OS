@@ -34,9 +34,19 @@ static const struct sheet {
     {326, 104, 36, 1260, 1060, {0x62a8f4, 0x3b82d2}, {0x1f56ac, 0x081b46}},
 };
 
-void wallpaper_draw(unsigned int *pixels, int width, int height, int dark)
+/* The same picture in another color: its red, green and blue change places. */
+static unsigned int tinted(unsigned int color, int which)
 {
-    const int which = dark != 0;
+    const unsigned int red = color >> 16 & 255, green = color >> 8 & 255, blue = color & 255;
+    return which == 1   ? red << 16 | blue << 8 | green
+           : which == 2 ? green << 16 | red << 8 | blue
+           : which == 3 ? blue << 16 | green << 8 | red
+                        : color;
+}
+
+void wallpaper_draw(unsigned int *pixels, int width, int height, int which, int dark)
+{
+    const int shade = dark != 0;
     const unsigned int sky_top = dark ? 0x070d1c : 0xdcebfb;
     const unsigned int sky_low = dark ? 0x10254f : 0xbcd9f7;
     for (int x = 0; x < width; x++) {
@@ -60,10 +70,10 @@ void wallpaper_draw(unsigned int *pixels, int width, int height, int dark)
                 const long far = (long)(depth > 0 ? depth : 0) * 1024 / (height * 16);
                 const int fade = (int)(255 - 255 * 90 / (90 + far));
                 const unsigned int sheet =
-                    canvas_mix(sheets[i].light[which], sheets[i].deep[which], fade);
+                    canvas_mix(sheets[i].light[shade], sheets[i].deep[shade], fade);
                 color = depth >= 0 ? sheet : canvas_mix(color, sheet, (depth + 16) * 255 / 16);
             }
-            pixels[(long)y * width + x] = color;
+            pixels[(long)y * width + x] = tinted(color, which);
         }
     }
 }

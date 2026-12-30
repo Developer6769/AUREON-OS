@@ -49,6 +49,11 @@ DECLARE(ping);
 DECLARE(nc);
 DECLARE(desk);
 DECLARE(paint);
+DECLARE(files);
+DECLARE(notepad);
+DECLARE(calculator);
+DECLARE(tasks);
+DECLARE(settings);
 
 #define PROGRAM(name)                                                                              \
     {                                                                                              \
@@ -56,14 +61,15 @@ DECLARE(paint);
     }
 
 const struct program programs[] = {
-    PROGRAM(hello),    PROGRAM(tree),  PROGRAM(worm),     PROGRAM(note),    PROGRAM(life),
-    PROGRAM(starfall), PROGRAM(fault), PROGRAM(spin),     PROGRAM(churn),   PROGRAM(spawn),
-    PROGRAM(copy),     PROGRAM(env),   PROGRAM(sh),       PROGRAM(init),    PROGRAM(echo),
-    PROGRAM(cat),      PROGRAM(ls),    PROGRAM(cp),       PROGRAM(mv),      PROGRAM(rm),
-    PROGRAM(mkdir),    PROGRAM(grep),  PROGRAM(wc),       PROGRAM(ps),      PROGRAM(top),
-    PROGRAM(memtest),  PROGRAM(fetch), PROGRAM(filetest), PROGRAM(fputest), PROGRAM(waitbench),
-    PROGRAM(sandbox),  PROGRAM(chmod), PROGRAM(whoami),   PROGRAM(fuzz),    PROGRAM(httpd),
-    PROGRAM(udp),      PROGRAM(ping),  PROGRAM(nc),       PROGRAM(desk),    PROGRAM(paint),
+    PROGRAM(hello),    PROGRAM(tree),    PROGRAM(worm),       PROGRAM(note),    PROGRAM(life),
+    PROGRAM(starfall), PROGRAM(fault),   PROGRAM(spin),       PROGRAM(churn),   PROGRAM(spawn),
+    PROGRAM(copy),     PROGRAM(env),     PROGRAM(sh),         PROGRAM(init),    PROGRAM(echo),
+    PROGRAM(cat),      PROGRAM(ls),      PROGRAM(cp),         PROGRAM(mv),      PROGRAM(rm),
+    PROGRAM(mkdir),    PROGRAM(grep),    PROGRAM(wc),         PROGRAM(ps),      PROGRAM(top),
+    PROGRAM(memtest),  PROGRAM(fetch),   PROGRAM(filetest),   PROGRAM(fputest), PROGRAM(waitbench),
+    PROGRAM(sandbox),  PROGRAM(chmod),   PROGRAM(whoami),     PROGRAM(fuzz),    PROGRAM(httpd),
+    PROGRAM(udp),      PROGRAM(ping),    PROGRAM(nc),         PROGRAM(desk),    PROGRAM(paint),
+    PROGRAM(files),    PROGRAM(notepad), PROGRAM(calculator), PROGRAM(tasks),   PROGRAM(settings),
 };
 
 const size_t program_count = sizeof programs / sizeof programs[0];

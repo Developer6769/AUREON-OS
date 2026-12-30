@@ -1,8 +1,8 @@
 /*
  * user/system/desk.c - Windows in user space.
  *
- *   desk [program]   terminals, each running a program (/bin/sh if none is
- *                    named), the files, a calculator and the system's state
+ *   desk [program]   windows, each with a program: a terminal for one that prints
+ *                    (/bin/sh if none is named), or what it draws (window.h)
  *
  * Everything here runs in ring 3: it takes the screen, draws every pixel in
  * memory of its own and hands the kernel the rectangles that changed, and
@@ -13,12 +13,13 @@
  * and the clock. Start (the key with the logo, too) finds programs by name.
  *
  * Ctrl+T a terminal, Ctrl+F the files, Ctrl+K the calculator, Ctrl+S the
- * system, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves. A
+ * settings, Ctrl+N the next window, Ctrl+W closes this one, Ctrl+Q leaves; but
+ * a program in front that wants the keys with Ctrl (WINDOW_APP) has them. A
  * title bar moves its window, an edge resizes it; dropped at the screen's edge
  * it takes that half, that quarter, or all of it, as with Super and an arrow.
- * Alt+Tab chooses a window, Alt+F4 closes one, Super+D shows the desktop, Super+E
- * the files. Other keys go to the program in front. Ctrl+C ends desk itself,
- * whatever it is doing.
+ * Alt+Tab chooses a window, Alt+F4 closes one, Super+D shows the desktop,
+ * Super+E the files, Super+I the settings. Other keys go to the program in
+ * front. Ctrl+C ends desk itself, whatever it is doing.
  *
  * It prints the window in front, when that changes, for the tests: the text is
  * on the console when desk has ended.
@@ -27,7 +28,6 @@
 #include "canvas.h"
 #include "icons.h"
 #include "lib/fs/path.h"
-#include "lib/text/expr.h"
 #include "lib/text/key_codes.h"
 #include "wallpaper.h"
 #include "window.h"
@@ -53,34 +53,27 @@
 #define WINDOW_H    (WINDOW_HEIGHT + TITLE_H + EDGE)
 _Static_assert(WINDOW_WIDTH == COLUMNS * CELL_W + 2 * PADDING && WINDOW_HEIGHT == ROWS * CELL_H,
                "a window's text fills it, as a program's picture does");
-#define TERMINALS_MAX 3 /* each takes 2 of the 8 descriptors, and 2 more to start */
-#define WINDOWS_MAX   (TERMINALS_MAX + 3) /* and one of each other kind */
-#define POINTER_W     15
-#define POINTER_H     17
+#define WINDOWS_MAX 6 /* each takes 2 of the 16 descriptors, and 2 more to start; and memory */
+#define POINTER_W   15
+#define POINTER_H   17
 
 #define COLOR_WHITE   0xffffffu
 #define TERMINAL_TEXT 0xd0d0d0u /* a terminal is dark on every desktop */
 #define TERMINAL_BODY 0x0c0c0cu
 
-/* The colors of a window's text that depend on the theme: past all others. */
-enum { TEXT = 1 << 24, STRONG, LINK, NOTE };
-
 static const struct theme {
-    unsigned int bar, title, body, border, button, text, dim, link, note;
+    unsigned int bar, title, border, button, text, dim, link;
     unsigned int menu, hover; /* Start; what the pointer is on */
     int shadow;
 } themes[] = {
-    {0xeaf1fa, 0xf3f3f3, 0xffffff, 0xb9c2cf, 0xfbfdff, 0x1b1b1b, 0x5f6368, 0x005fb8, 0x8a5a00,
-     0xf4f7fc, 0xd6e3f5, 70},
-    {0x1a2030, 0x202020, 0x191919, 0x454a54, 0x2c3446, 0xf5f5f5, 0xa0a4ac, 0x60c0ff, 0xf5d56e,
-     0x232a3a, 0x36415a, 130},
+    {0xeaf1fa, 0xf3f3f3, 0xb9c2cf, 0xfbfdff, 0x1b1b1b, 0x5f6368, 0x005fb8, 0xf4f7fc, 0xd6e3f5, 70},
+    {0x1a2030, 0x202020, 0x454a54, 0x2c3446, 0xf5f5f5, 0xa0a4ac, 0x60c0ff, 0x232a3a, 0x36415a, 130},
 };
-static int dark; /* which of them */
+static int dark;           /* which of them */
+static int wallpaper_kind; /* which wallpaper */
 
 static const struct text_style interface = {&font_ui, 14 * 64};
 static const struct text_style fixed = {&font_mono, 983}; /* CELL_W by CELL_H */
-
-enum kind { TERMINAL, FILES, CALCULATOR, SYSTEM };
 
 /* Where a window is: by itself, or at an edge of the screen. */
 enum place {
@@ -97,7 +90,6 @@ enum place {
 
 struct window {
     int open;
-    enum kind kind;
     int x, y, w, h; /* with its title and edges */
     enum place place;
     struct rectangle normal; /* where it was before it was put at an edge */
@@ -112,6 +104,9 @@ struct window {
     int picture;                  /* what it draws there is shown, not its text */
     unsigned int inputs;          /* put there so far */
     char name[32];
+    char title[64];           /* as the program asked; empty: its name and number */
+    int close_asked;          /* it was told WINDOW_CLOSE, */
+    unsigned int close_input; /* by this input */
     int column, row;
     unsigned int color;
     int escape; /* 0; 1: after ESC; 2: in ESC [ */
@@ -274,24 +269,15 @@ static size_t add(char *out, size_t n, size_t size, const char *text)
 
 static void title_of(const struct window *w, char *out, size_t size)
 {
-    static const char *const names[] = {"", "Files", "Calculator", "System"};
     const char digit[2] = {(char)('0' + w->number % 10), '\0'};
-    size_t n = add(out, 0, size, w->kind == TERMINAL ? w->name : names[w->kind]);
-    if (w->kind == TERMINAL) {
-        n = add(out, n, size, " ");
-        n = add(out, n, size, digit);
-        add(out, n, size, w->ended ? " ended - any key closes it" : "");
+    if (w->title[0] != '\0') {
+        copy_string(out, w->title, size);
+        return;
     }
-}
-
-static unsigned int text_color(unsigned int color)
-{
-    const struct theme *t = &themes[dark];
-    return color == TEXT     ? t->text
-           : color == STRONG ? t->text
-           : color == LINK   ? t->link
-           : color == NOTE   ? t->note
-                             : color;
+    size_t n = add(out, 0, size, w->name);
+    n = add(out, n, size, " ");
+    n = add(out, n, size, digit);
+    add(out, n, size, w->ended ? " ended - any key closes it" : "");
 }
 
 /* Where the inside of a window is, under its title. */
@@ -305,8 +291,7 @@ static void draw_inside(const struct window *w, int front)
 {
     const struct rectangle in = inside_of(w);
     const int left = in.x, top = in.y;
-    canvas_fill(&canvas, left, top, in.w, in.h,
-                w->kind == TERMINAL ? TERMINAL_BODY : themes[dark].body);
+    canvas_fill(&canvas, left, top, in.w, in.h, TERMINAL_BODY);
     if (w->picture) {
         const struct rectangle seen = {left, top, least(in.w, WINDOW_WIDTH_MAX),
                                        least(in.h, WINDOW_HEIGHT_MAX)};
@@ -322,14 +307,13 @@ static void draw_inside(const struct window *w, int front)
         for (int column = 0; column < w->columns; column++) {
             if (w->text[row][column] != ' ') {
                 canvas_char(&canvas, fixed, left + PADDING + column * CELL_W, top + row * CELL_H,
-                            w->text[row][column], text_color(w->colors[row][column]));
+                            w->text[row][column], w->colors[row][column]);
             }
         }
     }
-    if ((w->kind == TERMINAL || w->kind == CALCULATOR) && front) {
+    if (front) {
         canvas_fill(&canvas, left + PADDING + w->column * CELL_W,
-                    top + w->row * CELL_H + CELL_H - 2, CELL_W, 2,
-                    w->kind == TERMINAL ? COLOR_WHITE : themes[dark].text);
+                    top + w->row * CELL_H + CELL_H - 2, CELL_W, 2, COLOR_WHITE);
     }
 }
 
@@ -462,10 +446,10 @@ static void draw_background(void)
 /* ---- The bar ------------------------------------------------------------------- */
 
 #define ITEM_W    44
-#define ITEMS_MAX (5 + TERMINALS_MAX)
+#define ITEMS_MAX (1 + PINNED + WINDOWS_MAX)
 #define CLOCK_W   92
 
-/* What is on the bar's middle: Start, a program of desk's own, or the window of
+/* What is on the bar's middle: Start, a program of `apps`, or the window of
  * another one. */
 struct item {
     enum icon icon;
@@ -473,47 +457,72 @@ struct item {
     char letter;
     int count; /* of its windows */
     int lowest;
+    const struct app *app; /* what a click opens, if none is */
 };
 
 static int start_open;
 static char clock_text[2][12] = {"", ""}; /* the time, the date */
 static int connected;
 
+/* What Start lists: these first, then what else is in /bin. */
+#define APPS_MAX 80
+#define PINNED   7
+static struct app {
+    char label[24], name[24]; /* what it is called; in /bin */
+    enum icon icon;
+    int bar, single; /* always on the bar; one window is enough */
+} apps[APPS_MAX] = {{"Files", "files", ICON_FILES, 1, 0},
+                    {"Terminal", "sh", ICON_TERMINAL, 1, 0},
+                    {"Notepad", "notepad", ICON_NOTEPAD, 1, 0},
+                    {"Calculator", "calculator", ICON_CALCULATOR, 0, 0},
+                    {"Paint", "paint", ICON_PAINT, 0, 0},
+                    {"Task Manager", "tasks", ICON_SYSTEM, 0, 1},
+                    {"Settings", "settings", ICON_SETTINGS, 1, 1}};
+static int app_count = PINNED;
+
+static const struct app *app_named(const char *name)
+{
+    for (int i = 0; i < PINNED; i++) {
+        if (strcmp(apps[i].name, name) == 0) {
+            return &apps[i];
+        }
+    }
+    return NULL;
+}
+
 static enum icon icon_of(const struct window *w)
 {
-    return w->kind == FILES                ? ICON_FILES
-           : w->kind == CALCULATOR         ? ICON_CALCULATOR
-           : w->kind == SYSTEM             ? ICON_SYSTEM
-           : strcmp(w->name, "sh") == 0    ? ICON_TERMINAL
-           : strcmp(w->name, "paint") == 0 ? ICON_PAINT
-                                           : ICON_PROGRAM;
+    const struct app *app = app_named(w->name);
+    return app == NULL ? ICON_PROGRAM : app->icon;
 }
 
 static int bar_items(struct item items[ITEMS_MAX])
 {
-    static const enum icon icons[] = {ICON_START, ICON_FILES, ICON_TERMINAL, ICON_CALCULATOR,
-                                      ICON_SYSTEM};
-    int count = 0;
-    for (; count < 5; count++) {
-        items[count] = (struct item){icons[count], -1, ' ', 0, -1};
+    int count = 1;
+    items[0] = (struct item){ICON_START, -1, ' ', 0, -1, NULL};
+    for (int i = 0; i < PINNED; i++) {
+        int open = apps[i].bar;
+        for (int k = 0; k < open_count; k++) {
+            open = open || strcmp(stack[k]->name, apps[i].name) == 0;
+        }
+        if (open) {
+            items[count++] = (struct item){apps[i].icon, -1, ' ', 0, -1, &apps[i]};
+        }
     }
+    const int pinned = count;
     for (int i = 0; i < open_count; i++) {
-        const enum icon icon = icon_of(stack[i]);
-        if (icon != ICON_PAINT && icon != ICON_PROGRAM) {
-            for (int k = 1; k < 5; k++) {
-                if (items[k].icon == icon) {
-                    items[k].window = i;
-                    items[k].lowest = items[k].count++ == 0 ? i : items[k].lowest;
-                }
+        for (int k = 1; k < pinned; k++) {
+            if (strcmp(items[k].app->name, stack[i]->name) == 0) {
+                items[k].window = i;
+                items[k].lowest = items[k].count++ == 0 ? i : items[k].lowest;
             }
         }
     }
     /* In the order of the windows' places, which does not change. */
     for (int k = 0; k < WINDOWS_MAX; k++) {
         for (int i = 0; i < open_count; i++) {
-            if (stack[i] == &windows[k] &&
-                (icon_of(stack[i]) == ICON_PAINT || icon_of(stack[i]) == ICON_PROGRAM)) {
-                items[count++] = (struct item){icon_of(stack[i]), i, stack[i]->name[0], 1, i};
+            if (stack[i] == &windows[k] && app_named(stack[i]->name) == NULL) {
+                items[count++] = (struct item){ICON_PROGRAM, i, stack[i]->name[0], 1, i, NULL};
             }
         }
     }
@@ -593,8 +602,6 @@ static void look_at_system(void)
 
 /* ---- Start ----------------------------------------------------------------------- */
 
-#define APPS_MAX    64
-#define PINNED      5 /* desk's own, and paint: first in `apps` */
 #define MENU_W      560
 #define MENU_H      470
 #define COLUMNS_IN  5
@@ -604,16 +611,6 @@ static void look_at_system(void)
 #define THING_THEME 101
 #define THING_OFF   102 /* what the power button shows: off, restart, leave */
 
-static struct app {
-    char name[24];
-    enum icon icon;
-    int key; /* opens one of desk's own; 0: /bin/`name` is run */
-} apps[APPS_MAX] = {{"Files", ICON_FILES, 'F' - '@'},
-                    {"Terminal", ICON_TERMINAL, 'T' - '@'},
-                    {"Calculator", ICON_CALCULATOR, 'K' - '@'},
-                    {"System", ICON_SYSTEM, 'S' - '@'},
-                    {"paint", ICON_PAINT, 0}};
-static int app_count = PINNED;
 static char searched[24];
 static size_t searched_length;
 static int found[FOUND_MAX], found_count, chosen; /* in `apps`; in `found` */
@@ -636,32 +633,35 @@ static char lower(char c)
     return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
 }
 
-static int matches(const char *name)
+/* Where in `name` the searched text begins; -1: nowhere. */
+static int match_at(const char *name)
 {
-    for (; *name != '\0' || searched_length == 0; name++) {
+    for (int at = 0; name[at] != '\0' || searched_length == 0; at++) {
         size_t i = 0;
-        while (i < searched_length && lower(name[i]) == lower(searched[i])) {
+        while (i < searched_length && lower(name[at + (int)i]) == lower(searched[i])) {
             i++;
         }
         if (i == searched_length) {
-            return 1;
+            return at;
         }
     }
-    return 0;
+    return -1;
 }
 
 static void find_apps(void)
 {
     found_count = chosen = 0;
     const int count = searched_length == 0 ? PINNED : app_count;
-    for (int i = 0; i < count && found_count < FOUND_MAX; i++) {
-        if (matches(apps[i].name)) {
-            found[found_count++] = i;
+    for (int inside = 0; inside < 2; inside++) { /* names that begin with it first */
+        for (int i = 0; i < count && found_count < FOUND_MAX; i++) {
+            const int at = match_at(apps[i].label);
+            if (inside ? at > 0 : at == 0) {
+                found[found_count++] = i;
+            }
         }
     }
 }
 
-/* desk's own programs, then what is in /bin. */
 static void read_apps(void)
 {
     char name[NAME_SIZE];
@@ -669,12 +669,12 @@ static void read_apps(void)
     app_count = PINNED;
     while (dir >= 0 && app_count < APPS_MAX && readdir(dir, name, sizeof name) > 0) {
         /* Not those that are there already, nor desk itself. */
-        if (strcmp(name, "desk") != 0 && strcmp(name, "paint") != 0 && strcmp(name, "sh") != 0 &&
+        if (strcmp(name, "desk") != 0 && app_named(name) == NULL &&
             strlen(name) < sizeof apps[0].name) {
             struct app *app = &apps[app_count++];
             copy_string(app->name, name, sizeof app->name);
+            copy_string(app->label, name, sizeof app->label);
             app->icon = ICON_PROGRAM;
-            app->key = 0;
         }
     }
     if (dir >= 0) {
@@ -773,12 +773,12 @@ static void draw_start(void)
             canvas_round(&canvas, (struct rectangle){r.x + 3, r.y + 3, r.w - 6, r.h - 6}, 5,
                          hovered == 20 + i ? t->hover : t->button, 255);
         }
-        icon_draw(&canvas, app->icon, r.x + (r.w - 36) / 2, r.y + 16, 36, app->name[0], t->text);
-        const int w = least(canvas_text_width(small, app->name), r.w - 10);
-        canvas_text(&canvas, small, r.x + (r.w - w) / 2, r.y + 62, r.w - 10, app->name, t->text);
+        icon_draw(&canvas, app->icon, r.x + (r.w - 36) / 2, r.y + 16, 36, app->label[0], t->text);
+        const int w = least(canvas_text_width(small, app->label), r.w - 10);
+        canvas_text(&canvas, small, r.x + (r.w - w) / 2, r.y + 62, r.w - 10, app->label, t->text);
     }
     if (searched_length == 0) {
-        canvas_text(&canvas, interface, m.x + 36, app_place(COLUMNS_IN).y + 12, m.w - 72,
+        canvas_text(&canvas, interface, m.x + 36, app_place(2 * COLUMNS_IN).y + 12, m.w - 72,
                     "The other programs in /bin are found by name.", t->dim);
     }
     canvas_fill(&canvas, m.x + 1, m.y + m.h - 60, m.w - 2, 1, t->border);
@@ -935,7 +935,7 @@ static void set_theme(int to_dark)
 {
     dark = to_dark;
     if (wallpaper != NULL) {
-        wallpaper_draw(wallpaper, width, height, dark);
+        wallpaper_draw(wallpaper, width, height, wallpaper_kind, dark);
     }
     changed(0, 0, width, height);
 }
@@ -946,7 +946,7 @@ static void clear_cells(struct window *w, int row, int from, int to)
 {
     for (int column = from; column < to; column++) {
         w->text[row][column] = ' ';
-        w->colors[row][column] = w->kind == TERMINAL ? TERMINAL_TEXT : TEXT;
+        w->colors[row][column] = TERMINAL_TEXT;
     }
 }
 
@@ -1129,7 +1129,7 @@ static void show_desktop(void)
     changed(0, 0, width, height);
 }
 
-static struct window *new_window(enum kind kind)
+static struct window *new_window(void)
 {
     struct window *w = NULL;
     for (int i = 0; i < WINDOWS_MAX && w == NULL; i++) {
@@ -1143,13 +1143,14 @@ static struct window *new_window(enum kind kind)
     }
     const int step = (int)(w - windows);
     w->open = 1;
-    w->kind = kind;
+    w->title[0] = '\0';
+    w->close_asked = 0;
     w->hold = w->ended = 0;
     w->memory = NULL;
     w->picture = 0;
     w->inputs = 0;
     w->number = 0;
-    w->color = kind == TERMINAL ? TERMINAL_TEXT : TEXT;
+    w->color = TERMINAL_TEXT;
     w->escape = 0;
     w->x = most(least(40 + 100 * step, width - WINDOW_W - 10), 0);
     w->y = most(least(30 + 60 * step, height - BAR_H - WINDOW_H - 10), 0);
@@ -1165,14 +1166,11 @@ static struct window *new_window(enum kind kind)
     return w;
 }
 
-static void open_terminal(const char *path)
+/* Start the program, with an argument unless that is NULL, in a window. */
+static void open_program(const char *path, const char *argument)
 {
-    int terminals = 0;
-    for (int i = 0; i < open_count; i++) {
-        terminals += stack[i]->kind == TERMINAL;
-    }
     long in[2], out[2];
-    if (terminals == TERMINALS_MAX || pipe(in) != 0) {
+    if (open_count == WINDOWS_MAX || pipe(in) != 0) {
         return;
     }
     if (pipe(out) != 0) {
@@ -1180,7 +1178,7 @@ static void open_terminal(const char *path)
         close(in[1]);
         return;
     }
-    char *const args[] = {(char *)path, NULL};
+    char *const args[] = {(char *)path, (char *)argument, NULL};
     /* To draw in; a shell lends it to what it starts. Without memory for it
      * the program still runs, with its text. */
     const long memory = share(sizeof(struct window_memory));
@@ -1188,11 +1186,13 @@ static void open_terminal(const char *path)
     if (memory >= 0) {
         ((struct window_memory *)memory)->width = WINDOW_WIDTH;
         ((struct window_memory *)memory)->height = WINDOW_HEIGHT;
+        ((struct window_memory *)memory)->dark = dark;
+        ((struct window_memory *)memory)->wallpaper = wallpaper_kind;
     }
     const long id = memory < 0 ? spawn_io(path, args, &s.io) : spawn_shared(path, args, &s);
     close(in[0]); /* the child has these: its end is then the pipes' */
     close(out[1]);
-    struct window *w = id < 0 ? NULL : new_window(TERMINAL);
+    struct window *w = id < 0 ? NULL : new_window();
     if (w == NULL) {
         close(in[1]);
         close(out[0]);
@@ -1251,7 +1251,7 @@ static void close_window(int i)
     }
     window_changed(stack[i]);
     struct window *w = unstack(i);
-    if (w->kind == TERMINAL && !w->ended) {
+    if (!w->ended) {
         end_program(w);
     }
     w->open = 0;
@@ -1261,339 +1261,180 @@ static void close_window(int i)
     bar_changed();
 }
 
-static void fill_system(struct window *w)
+/* Whether it was told to close and has not even read that. */
+static int is_deaf(const struct window *w)
 {
-    static const char *const files[] = {"/proc/version", "/proc/uptime", "/proc/meminfo",
-                                        "/proc/threads"};
-    static char text[2048];
-    clear_window(w);
-    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
-        const long size = read_file(files[i], text, sizeof text);
-        /* As many lines as there is room for, without scrolling. */
-        for (long at = 0; at < size && w->row + 1 < w->rows; at++) {
-            if (text[at] == '\n' || w->column + 1 < w->columns) {
-                put(w, text[at]);
-            }
-        }
-        if (w->row + 1 < w->rows) {
-            put(w, '\n');
-        }
-    }
-    window_changed(w);
+    const unsigned int unread = w->inputs - __atomic_load_n(&w->memory->tail, __ATOMIC_ACQUIRE);
+    return unread >= WINDOW_INPUTS || (w->close_asked && w->inputs - w->close_input <= unread);
 }
 
-/* ---- Files ----------------------------------------------------------------------- */
-
-#define ENTRIES_MAX 256
-
-static char folder[PATH_MAX_LENGTH + 1] = "/";
-static char entries[ENTRIES_MAX][NAME_SIZE]; /* "name", or "name/" for a directory */
-static int entry_count, selected, top_entry;
-static int list_rows = ROWS - 2; /* between the path and the keys */
-static int list_columns = COLUMNS;
-static char viewed[64 * 1024]; /* the text of the file being looked at */
-static long viewed_size = -1;  /* -1: the list is shown */
-static long viewed_from;       /* where the first line shown starts */
-static char files_message[COLUMNS];
-static int deleting; /* the next key says whether to */
-
-static int before(const char *a, const char *b)
+/* As the cross and Alt+F4 do. A WINDOW_APP is told, so that it can ask about
+ * what is not saved; ended, if it was told before and has not even read that. */
+static void ask_to_close(int i)
 {
-    while (*a != '\0' && *a == *b) {
-        a++;
-        b++;
-    }
-    return (unsigned char)*a < (unsigned char)*b;
-}
-
-static void read_folder(void)
-{
-    entry_count = 0;
-    const long dir = open(folder, OPEN_DIRECTORY);
-    if (dir < 0) {
-        copy_string(files_message, error_name(dir), sizeof files_message);
+    struct window *w = stack[i];
+    if (!w->picture || !w->hold || (w->memory->opened & WINDOW_APP) == 0) {
+        close_window(i);
         return;
     }
-    char name[NAME_SIZE];
-    while (entry_count < ENTRIES_MAX && readdir(dir, name, sizeof name) > 0) {
-        int at = entry_count++;
-        for (; at > 0 && before(name, entries[at - 1]); at--) {
-            copy_string(entries[at], entries[at - 1], sizeof entries[at]);
-        }
-        copy_string(entries[at], name, sizeof entries[at]);
-    }
-    if (entry_count == ENTRIES_MAX) {
-        copy_string(files_message, "There are more: these are 256", sizeof files_message);
-    }
-    close(dir);
-    selected = most(least(selected, entry_count - 1), 0);
-}
-
-static void put_line(struct window *w, int row, const char *text, unsigned int color)
-{
-    for (int column = 0; column < w->columns && text[column] != '\0'; column++) {
-        w->text[row][column] = text[column];
-        w->colors[row][column] = color;
-    }
-}
-
-/* Where the line after the one at `at` starts, as the window wraps them. */
-static long line_after(long at)
-{
-    for (int column = 0; at < viewed_size && column < list_columns; column++) {
-        if (viewed[at++] == '\n') {
-            break;
-        }
-    }
-    return at;
-}
-
-static void fill_files(struct window *w)
-{
-    list_rows = w->rows - 2;
-    list_columns = w->columns;
-    clear_window(w);
-    put_line(w, 0, folder, STRONG);
-    const char *keys = "Enter open  Backspace up  Delete";
-    if (viewed_size >= 0) {
-        keys = "Up, Down, Page Up, Page Down  Backspace back";
-        long at = viewed_from;
-        for (int row = 1; row <= list_rows; row++) {
-            const long end = line_after(at);
-            for (int column = 0; at < end; at++, column++) {
-                const char c = viewed[at];
-                w->text[row][column] = c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
-            }
-        }
-    } else {
-        top_entry = least(top_entry, selected);
-        top_entry = most(top_entry, selected - list_rows + 1);
-        for (int i = top_entry; i < entry_count && i - top_entry < list_rows; i++) {
-            const int row = 1 + i - top_entry;
-            const int is_directory = entries[i][strlen(entries[i]) - 1] == '/';
-            w->text[row][0] = i == selected ? '>' : ' ';
-            const char *line = entries[i];
-            for (int column = 0; line[column] != '\0' && column + 2 < w->columns; column++) {
-                w->text[row][column + 2] = line[column];
-                w->colors[row][column + 2] = is_directory ? LINK : i == selected ? STRONG : TEXT;
-            }
-        }
-    }
-    put_line(w, w->rows - 1, files_message[0] != '\0' ? files_message : keys, NOTE);
-    window_changed(w);
-}
-
-/* The selected entry's path; 0 if there is none, or it is too long. */
-static int selected_path(char out[PATH_MAX_LENGTH + 1])
-{
-    return entry_count > 0 && path_resolve(folder, entries[selected], out, PATH_MAX_LENGTH + 1);
-}
-
-static void open_folder(const char *path)
-{
-    copy_string(folder, path, sizeof folder);
-    selected = top_entry = 0;
-    read_folder();
-}
-
-static void open_entry(void)
-{
-    char path[PATH_MAX_LENGTH + 1];
-    if (!selected_path(path)) {
+    if (is_deaf(w)) {
+        close_window(i);
         return;
     }
-    if (entries[selected][strlen(entries[selected]) - 1] == '/') {
-        open_folder(path);
-        return;
+    w->close_asked = 1;
+    w->close_input = w->inputs;
+    send_input(w, (struct window_input){.key = WINDOW_CLOSE});
+}
+
+/* What happens when all windows are closed, which they are asked to be. */
+static enum { STAY, TURN_OFF, RESTART, LEAVE } leaving;
+static unsigned long leaving_since;
+
+static void leave(int how)
+{
+    leaving = how;
+    leaving_since = time_ms();
+    for (int i = open_count - 1; i >= 0; i--) {
+        ask_to_close(i);
     }
-    const long file = open(path, OPEN_READ);
-    long size = file < 0 ? file : 0, got = 0;
-    while (file >= 0 && size < (long)sizeof viewed &&
-           (got = read(file, viewed + size, sizeof viewed - (size_t)size)) > 0) {
-        size += got;
-    }
-    if (file >= 0) {
-        close(file);
-    }
-    if (size < 0 || got < 0) {
-        copy_string(files_message, error_name(size < 0 ? size : got), sizeof files_message);
-    } else if (size >= 4 && viewed[0] == 0x7f && viewed[1] == 'E' && viewed[2] == 'L' &&
-               viewed[3] == 'F') {
-        open_terminal(path);
-    } else {
-        viewed_size = size;
-        viewed_from = 0;
-        if (size == (long)sizeof viewed) {
-            copy_string(files_message, "Only its first 64 KiB", sizeof files_message);
+}
+
+/* Windows of programs that do not even read that they are to end go after 3
+ * seconds; those that ask the user something wait for the answer. */
+static void close_the_deaf(void)
+{
+    for (int i = open_count - 1; i >= 0 && time_ms() - leaving_since > 3000; i--) {
+        if (is_deaf(stack[i])) { /* only programs with a picture are still open */
+            close_window(i);
         }
     }
 }
 
-static void go_up(void)
-{
-    char from[PATH_MAX_LENGTH + 1], up[PATH_MAX_LENGTH + 1];
-    copy_string(from, folder, sizeof from);
-    if (!path_resolve(folder, "..", up, sizeof up)) {
-        return;
-    }
-    open_folder(up);
-    for (int i = 0; i < entry_count; i++) { /* stay on where it came from */
-        char path[PATH_MAX_LENGTH + 1];
-        if (path_resolve(folder, entries[i], path, sizeof path) && strcmp(path, from) == 0) {
-            selected = i;
-        }
-    }
-}
+/* ---- What programs ask for ---------------------------------------------------- */
 
-static void view_key(int key)
-{
-    int lines = key == KEY_CODE_DOWN ? 1 : key == KEY_CODE_PAGE_DOWN ? list_rows - 1 : 0;
-    for (; lines > 0 && line_after(viewed_from) < viewed_size; lines--) {
-        viewed_from = line_after(viewed_from);
-    }
-    lines = key == KEY_CODE_UP ? 1 : key == KEY_CODE_PAGE_UP ? list_rows - 1 : 0;
-    if (lines > 0) { /* wrapped lines are only known from the start on */
-        static long starts[ROWS_MAX];
-        int count = 0;
-        for (long at = 0; at < viewed_from; at = line_after(at)) {
-            starts[count++ % ROWS_MAX] = at;
-        }
-        viewed_from = count == 0 ? 0 : starts[most(count - lines, 0) % ROWS_MAX];
-    }
-    if (key == '\b' || key == 27) {
-        viewed_size = -1;
-    }
-}
-
-static void files_key(struct window *w, int key)
-{
-    char path[PATH_MAX_LENGTH + 1];
-    files_message[0] = '\0';
-    if (deleting) {
-        deleting = 0;
-        if ((key == 'y' || key == 'Y') && selected_path(path)) {
-            const long error = remove(path);
-            read_folder();
-            copy_string(files_message, error == 0 ? "Deleted" : error_name(error),
-                        sizeof files_message);
-        }
-    } else if (viewed_size >= 0) {
-        view_key(key);
-    } else if (key == KEY_CODE_UP || key == KEY_CODE_DOWN || key == KEY_CODE_PAGE_UP ||
-               key == KEY_CODE_PAGE_DOWN) {
-        const int by = key == KEY_CODE_UP        ? -1
-                       : key == KEY_CODE_DOWN    ? 1
-                       : key == KEY_CODE_PAGE_UP ? -list_rows
-                                                 : list_rows;
-        selected = most(least(selected + by, entry_count - 1), 0);
-    } else if (key == '\n' || key == '\r') {
-        open_entry();
-    } else if (key == '\b') {
-        go_up();
-    } else if (key == KEY_CODE_DELETE && selected_path(path)) {
-        deleting = 1;
-        const size_t n = add(files_message, 0, 45, "Delete ");
-        add(files_message, add(files_message, n, 45, entries[selected]), sizeof files_message,
-            "?  Y: yes");
-    }
-    fill_files(w);
-}
-
-/* A click on a row chooses its entry; on the chosen one, opens it. */
-static void files_click(struct window *w, int row)
-{
-    const int i = top_entry + row - 1;
-    if (viewed_size >= 0 || deleting || row < 1 || row > list_rows || i >= entry_count) {
-        return;
-    }
-    files_message[0] = '\0';
-    if (i == selected) {
-        open_entry();
-    } else {
-        selected = i;
-    }
-    fill_files(w);
-}
-
-/* ---- The calculator ------------------------------------------------------------------ */
-
-static char typed[COLUMNS - 2];
-static size_t typed_length;
-
-static void put_string(struct window *w, const char *text)
-{
-    put_text(w, text, strlen(text));
-}
-
-static void put_signed(struct window *w, long long value)
-{
-    char digits[24];
-    size_t at = sizeof digits;
-    unsigned long long left = value < 0 ? 0 - (unsigned long long)value : (unsigned long long)value;
-    digits[--at] = '\0';
-    do {
-        digits[--at] = (char)('0' + left % 10);
-        left /= 10;
-    } while (left != 0);
-    if (value < 0) {
-        digits[--at] = '-';
-    }
-    put_string(w, digits + at);
-}
-
-static void calculate(struct window *w)
-{
-    const struct expr_result r = expr_evaluate(typed);
-    put(w, '\n');
-    if (r.error == EXPR_OK) {
-        put_string(w, "= ");
-        put_signed(w, r.value);
-    } else {
-        put_string(w, expr_error_name(r.error));
-    }
-    put_string(w, "\n> ");
-}
-
-static void calculator_key(struct window *w, int key)
-{
-    if ((key == '\n' || key == '\r') && typed_length > 0) {
-        calculate(w);
-        typed[typed_length = 0] = '\0';
-    } else if (key == '\b' && typed_length > 0) {
-        typed[--typed_length] = '\0';
-        put_string(w, "\b \b");
-    } else if (key >= ' ' && key < 127 && typed_length + 2 < sizeof typed) {
-        typed[typed_length++] = (char)key;
-        typed[typed_length] = '\0';
-        put(w, (char)key);
-    }
-    window_changed(w);
-}
-
-/* The one window of a kind that is not a terminal. */
-static void open_single(enum kind kind)
+static void tell_all(int key)
 {
     for (int i = 0; i < open_count; i++) {
-        if (stack[i]->kind == kind) {
+        if (stack[i]->memory != NULL && !stack[i]->ended) {
+            stack[i]->memory->dark = dark;
+            stack[i]->memory->wallpaper = wallpaper_kind;
+            if (stack[i]->picture) {
+                send_input(stack[i], (struct window_input){.key = key});
+            }
+        }
+    }
+}
+
+/* The theme and the wallpaper are kept as "dark 0" or "light 3". */
+static const char *settings_path(void)
+{
+    static char path[PATH_MAX_LENGTH + 1];
+    return home_path("/desk.conf", path, sizeof path);
+}
+
+static void choose_look(int to_dark, int which)
+{
+    char text[] = "light 0\n";
+    wallpaper_kind = which;
+    set_theme(to_dark);
+    tell_all(WINDOW_CHANGED);
+    copy_string(text, dark ? "dark 0\n" : "light 0\n", sizeof text);
+    text[strlen(text) - 2] = (char)('0' + which);
+    (void)write_file(settings_path(), text, strlen(text)); /* else only until the end */
+}
+
+static void load_look(void)
+{
+    char text[16] = "";
+    const long size = read_file(settings_path(), text, sizeof text - 1);
+    const char *space = strchr(text, ' ');
+    if (size > 0 && space != NULL && space[1] >= '0' && space[1] < '0' + WALLPAPERS) {
+        wallpaper_kind = space[1] - '0';
+        dark = text[0] != 'l';
+    }
+    set_theme(dark);
+}
+
+static void run_app(const struct app *app)
+{
+    for (int i = open_count - 1; i >= 0 && app->single; i--) {
+        if (strcmp(stack[i]->name, app->name) == 0) {
             to_front(i);
             return;
         }
     }
-    struct window *w = new_window(kind);
-    if (w == NULL) {
+    char path[PATH_MAX_LENGTH + 1];
+    if (path_resolve("/bin", app->name, path, sizeof path)) {
+        open_program(path, NULL);
+    }
+}
+
+/* What is at `path`, in a window that suits it. */
+static void open_path(const char *path)
+{
+    struct file_stat info;
+    char start[4] = "";
+    if (stat(path, &info) != 0) {
         return;
     }
-    if (kind == SYSTEM) {
-        fill_system(w);
-    } else if (kind == FILES) {
-        viewed_size = -1;
-        deleting = 0;
-        files_message[0] = '\0';
-        read_folder();
-        fill_files(w);
+    const int runs = !info.directory && read_file(path, start, 4) == 4 && start[0] == 0x7f &&
+                     start[1] == 'E' && start[2] == 'L' && start[3] == 'F';
+    if (runs) {
+        open_program(path, NULL);
     } else {
-        typed[typed_length = 0] = '\0';
-        put_string(w, "+ - * / % ( ), whole numbers, 0x and 0b\n> ");
+        open_program(info.directory ? "/bin/files" : "/bin/notepad", path);
+    }
+}
+
+/* If `text` starts with `word`, what comes after it; else NULL. */
+static const char *after(const char *text, const char *word)
+{
+    const size_t n = strlen(word);
+    return strncmp(text, word, n) == 0 ? text + n : NULL;
+}
+
+static void do_request(struct window *w)
+{
+    char text[WINDOW_REQUEST_MAX];
+    if (w->memory == NULL || __atomic_load_n(&w->memory->asked, __ATOMIC_ACQUIRE) == 0) {
+        return;
+    }
+    for (size_t i = 0; i < sizeof text; i++) { /* once: the program can change it */
+        const char c = *(volatile char *)&w->memory->request[i];
+        text[i] = c == '\0' || (c >= ' ' && c < 127) ? c : '?';
+    }
+    text[sizeof text - 1] = '\0';
+    __atomic_store_n(&w->memory->asked, 0, __ATOMIC_RELEASE);
+    /* A shell's window is lent to whatever it starts, which may have fewer
+     * rights than desk: nothing is done for those. */
+    if (!w->hold) {
+        return;
+    }
+    const char *of;
+    if ((of = after(text, "title ")) != NULL) {
+        copy_string(w->title, of, sizeof w->title);
+        changed(w->x, w->y, w->w, TITLE_H);
+    } else if ((of = after(text, "open ")) != NULL) {
+        open_path(of);
+    } else if ((of = after(text, "run ")) != NULL) {
+        if (app_named(of) != NULL) {
+            run_app(app_named(of));
+        }
+    } else if ((of = after(text, "theme ")) != NULL) {
+        choose_look(strcmp(of, "dark") == 0, wallpaper_kind);
+    } else if ((of = after(text, "wallpaper ")) != NULL) {
+        choose_look(dark, of[0] >= '0' && of[0] < '0' + WALLPAPERS ? of[0] - '0' : 0);
+    } else if ((of = after(text, "end ")) != NULL) {
+        const long id = parse_number(of);
+        for (int i = open_count - 1; i >= 0; i--) {
+            if (stack[i]->id == id && !stack[i]->ended) {
+                close_window(i);
+                break;
+            }
+        }
+    } else if (strcmp(text, "stay") == 0) {
+        w->close_asked = 0;
+        leaving = STAY;
     }
 }
 
@@ -1612,17 +1453,12 @@ static void set_rectangle(struct window *w, struct rectangle r)
         return;
     }
     fit_text(w);
-    if (w->kind == FILES) {
-        fill_files(w);
-    } else if (w->kind == SYSTEM) {
-        fill_system(w);
-    }
     if (w->memory != NULL) {
         const struct rectangle in = inside_of(w);
         w->memory->width = least(in.w, WINDOW_WIDTH_MAX);
         w->memory->height = least(in.h, WINDOW_HEIGHT_MAX);
         if (w->picture) {
-            send_input(w, (struct window_input){.key = WINDOW_RESIZED});
+            send_input(w, (struct window_input){.key = WINDOW_CHANGED});
         }
     }
 }
@@ -1822,13 +1658,7 @@ static int handle_key(int key);
 static int open_app(const struct app *app)
 {
     show_start(0);
-    if (app->key != 0) {
-        return handle_key(app->key);
-    }
-    char path[PATH_MAX_LENGTH + 1];
-    if (path_resolve("/bin", app->name, path, sizeof path)) {
-        open_terminal(path);
-    }
+    run_app(app);
     return 1;
 }
 
@@ -1874,17 +1704,14 @@ static int start_click(int x, int y)
         menu_changed();
         return 1;
     case THING_THEME:
-        set_theme(!dark);
+        choose_look(!dark, wallpaper_kind);
         return 1;
     case THING_OFF:
     case THING_OFF + 1:
-        while (open_count > 0) {
-            close_window(open_count - 1);
-        }
-        power(thing != THING_OFF);
-        return 1;
     case THING_OFF + 2:
-        return 0;
+        show_start(0);
+        leave(thing == THING_OFF ? TURN_OFF : thing == THING_OFF + 1 ? RESTART : LEAVE);
+        return 1;
     default:
         if (!is_in(menu_place(), x, y)) {
             show_start(0);
@@ -1897,7 +1724,6 @@ static int start_click(int x, int y)
 static int bar_click(int x, int y)
 {
     struct item items[ITEMS_MAX];
-    static const int keys[] = {KEY_CODE_SUPER, 'F' - '@', 'T' - '@', 'K' - '@', 'S' - '@'};
     const int i = item_at(x, y);
     (void)bar_items(items);
     if (i != 0) {
@@ -1913,7 +1739,12 @@ static int bar_click(int x, int y)
         }
         return 1;
     }
-    return i < 0 || i >= 5 ? 1 : handle_key(keys[i]);
+    if (i == 0) {
+        show_start(!start_open);
+    } else if (i > 0) {
+        run_app(items[i].app);
+    }
+    return 1;
 }
 
 /* A key of Alt+Tab's, or any other while it shows the windows. */
@@ -1951,11 +1782,17 @@ static int handle_key(int key)
     if (start_open && key != KEY_CODE_SUPER && key != 'Q' - '@') {
         return start_key(key);
     }
+    struct window *w = front();
+    if (key < ' ' && w != NULL && w->picture && w->hold && (w->memory->opened & WINDOW_APP) != 0) {
+        send_input(w, (struct window_input){.key = key});
+        return 1;
+    }
     switch (key) {
     case 'Q' - '@':
-        return 0;
+        leave(LEAVE);
+        return 1;
     case 'T' - '@':
-        open_terminal(program);
+        open_program(program, NULL);
         return 1;
     case KEY_CODE_SUPER_UP:
     case KEY_CODE_SUPER_DOWN:
@@ -1968,13 +1805,14 @@ static int handle_key(int key)
         return 1;
     case KEY_CODE_SUPER_A + 'e' - 'a':
     case 'F' - '@':
-        open_single(FILES);
+        run_app(app_named("files"));
         return 1;
     case 'K' - '@':
-        open_single(CALCULATOR);
+        run_app(app_named("calculator"));
         return 1;
+    case KEY_CODE_SUPER_A + 'i' - 'a':
     case 'S' - '@':
-        open_single(SYSTEM);
+        run_app(app_named("settings"));
         return 1;
     case KEY_CODE_SUPER:
         show_start(!start_open);
@@ -1986,8 +1824,8 @@ static int handle_key(int key)
         return 1;
     case KEY_CODE_ALT_F4:
     case 'W' - '@':
-        if (front() != NULL) {
-            close_window(open_count - 1);
+        if (w != NULL) {
+            ask_to_close(open_count - 1);
         }
         return 1;
     default:
@@ -1996,16 +1834,11 @@ static int handle_key(int key)
         }
         break;
     }
-    struct window *w = front();
     if (w != NULL && w->ended) {
         close_window(open_count - 1);
-    } else if (w != NULL && w->kind == FILES) {
-        files_key(w, key);
-    } else if (w != NULL && w->kind == CALCULATOR) {
-        calculator_key(w, key);
     } else if (w != NULL && w->picture) {
         send_input(w, (struct window_input){.key = key});
-    } else if (w != NULL && w->kind == TERMINAL && ready(1ul << w->to) > 0) {
+    } else if (w != NULL && ready(1ul << w->to) > 0) {
         const char c = (char)key; /* dropped if the program reads nothing */
         write_fd(w->to, &c, 1);
     }
@@ -2032,7 +1865,7 @@ static int handle_click(int x, int y)
     struct window *w = stack[i];
     const int sides = sides_at(w, x, y), button = sides != 0 ? -1 : button_at(w, x, y);
     if (button == BUTTON_CLOSE) {
-        close_window(i);
+        ask_to_close(i);
         return 1;
     }
     if (button == BUTTON_HIDE) {
@@ -2062,8 +1895,6 @@ static int handle_click(int x, int y)
         dragging = 1;
         grab_x = x - w->x;
         grab_y = y - w->y;
-    } else if (w->kind == FILES) {
-        files_click(w, (y - w->y - TITLE_H) / CELL_H);
     }
     return 1;
 }
@@ -2081,19 +1912,22 @@ static void send_mouse(const struct event *e)
                        y >= 0 && y < least(in.h, WINDOW_HEIGHT_MAX) && pointer_y < height - BAR_H;
     if (!inside) {
         if (w != NULL && w == over && w->picture) { /* it left: no button is held there */
-            last.buttons = 0;
+            last.buttons = last.wheel = 0;
+            last.x = last.y = -1;
             send_input(w, last);
         }
         over = NULL;
         return;
     }
-    struct window_input now = {.key = WINDOW_MOUSE, .x = x, .y = y, .buttons = (int)e->buttons};
+    struct window_input now = {
+        .key = WINDOW_MOUSE, .x = x, .y = y, .buttons = (int)e->buttons, .wheel = (int)e->wheel};
     if (e->clicks > 0 && (now.buttons & 1) == 0) { /* down and up since the last look */
         now.buttons |= 1;
         send_input(w, now);
         now.buttons &= ~1;
         send_input(w, now);
-    } else if (w != over || now.x != last.x || now.y != last.y || now.buttons != last.buttons) {
+    } else if (w != over || now.x != last.x || now.y != last.y || now.buttons != last.buttons ||
+               now.wheel != 0) {
         send_input(w, now);
     }
     last = now;
@@ -2106,7 +1940,7 @@ static void read_programs(void)
     static char text[4096];
     for (int i = open_count - 1; i >= 0; i--) {
         struct window *w = stack[i];
-        if (w->kind != TERMINAL || w->ended || ready(1ul << w->from) <= 0) {
+        if (w->ended || ready(1ul << w->from) <= 0) {
             continue;
         }
         const long got = read(w->from, text, sizeof text);
@@ -2123,6 +1957,7 @@ static void read_programs(void)
         }
         w->picture =
             w->memory != NULL && __atomic_load_n(&w->memory->opened, __ATOMIC_ACQUIRE) != 0;
+        do_request(w);
         put_text(w, text, (size_t)got); /* under the picture, if there is one */
         window_changed(w);
     }
@@ -2159,16 +1994,16 @@ int main(int argc, char **argv)
     /* As much again, if that leaves enough for the terminals. */
     const long more = 2 * bytes > 24ul << 20 ? -1 : mmap(bytes);
     wallpaper = more < 0 ? NULL : (unsigned int *)more;
-    set_theme(1);
+    dark = 1;
+    load_look();
     getuser(user_name);
-    getcwd(folder, sizeof folder); /* the files window starts there */
-    open_terminal(program);
+    open_program(program, NULL);
     unsigned long next_look = 0;
     for (int going = 1; going;) {
         redraw();
-        struct event e = {.timeout_ms = 2000};
+        struct event e = {.timeout_ms = 1000};
         for (int i = 0; i < open_count; i++) {
-            const int runs = stack[i]->kind == TERMINAL && !stack[i]->ended;
+            const int runs = !stack[i]->ended;
             e.fds |= runs ? 1ul << stack[i]->from : 0;
         }
         if (wait_event(&e) < 0) {
@@ -2195,12 +2030,17 @@ int main(int argc, char **argv)
             going = handle_key((int)e.key);
         }
         if (time_ms() >= next_look) {
-            next_look = time_ms() + 2000;
+            next_look = time_ms() + 1000;
             look_at_system();
-            for (int i = 0; i < open_count; i++) {
-                if (stack[i]->kind == SYSTEM) {
-                    fill_system(stack[i]);
-                }
+            tell_all(WINDOW_TICK);
+        }
+        if (leaving != STAY) {
+            close_the_deaf();
+            if (open_count == 0 && leaving == LEAVE) {
+                going = 0;
+            } else if (open_count == 0) {
+                power(leaving == RESTART);
+                leaving = STAY; /* it was refused */
             }
         }
     }
@@ -2210,6 +2050,6 @@ int main(int argc, char **argv)
     give_screen();
     print("desk: ");
     print_number((unsigned long)terminals_made);
-    print(terminals_made == 1 ? " terminal was open\n" : " terminals were open\n");
+    print(terminals_made == 1 ? " program was open\n" : " programs were open\n");
     return 0;
 }

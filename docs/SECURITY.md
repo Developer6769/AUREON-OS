@@ -100,7 +100,11 @@ Each program runs in ring 3, in its own address space, with one thread:
 - **Windows** (`user/lib/window.h`): `desk` shares one region with each program it
   starts, takes only pixels, a flag and a counter from it, and checks the
   counter; it never waits for a program (`fault window` writes nonsense there,
-  floods its output and hangs). A window's title is `desk`'s, not the program's.
+  floods its output and hangs). A program that `desk` itself started has its
+  rights, and may ask it for things through the region: its own title, opening a
+  file, the theme, ending a program that `desk` started. The text is copied once
+  and only then looked at. From a terminal's window nothing is taken, since a
+  shell lends that to programs that may have fewer rights (`sandbox`).
 - **Turning the machine off** (`power`) is for the program that has the screen, which
   the person at the machine sees; not for one in the background or in a window of
   `desk`, nor for one that gave up the screen (`fault power`).

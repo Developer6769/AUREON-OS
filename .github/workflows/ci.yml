@@ -93,7 +93,7 @@ jobs:
       matrix:
         include:
           - name: devices
-            suites: test-desk test-virtio test-nvme test-diskerror test-iommu test-usb test-nmi test-fallback
+            suites: test-desk test-apps test-virtio test-nvme test-diskerror test-iommu test-usb test-nmi test-fallback
           - name: users, disks and processors
             suites: test-users test-users-refused test-ext2 test-install test-smp test-smp2 test-smp8
           - name: faults

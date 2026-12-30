@@ -5,7 +5,9 @@
 #ifndef AUREON_USER_WALLPAPER_H
 #define AUREON_USER_WALLPAPER_H
 
-/* Fill `width` by `height` pixels. */
-void wallpaper_draw(unsigned int *pixels, int width, int height, int dark);
+#define WALLPAPERS 4 /* blue, green, violet, amber */
+
+/* Fill `width` by `height` pixels with number `which`. */
+void wallpaper_draw(unsigned int *pixels, int width, int height, int which, int dark);
 
 #endif /* AUREON_USER_WALLPAPER_H */

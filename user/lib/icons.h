@@ -14,6 +14,9 @@ enum icon {
     ICON_CALCULATOR,
     ICON_SYSTEM,
     ICON_PAINT,
+    ICON_NOTEPAD,
+    ICON_SETTINGS,
+    ICON_TEXT,    /* a file */
     ICON_PROGRAM, /* with a letter in it */
     ICON_POWER,   /* this and the next in one color, `color` */
     ICON_THEME,

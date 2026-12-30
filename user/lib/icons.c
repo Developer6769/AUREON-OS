@@ -111,6 +111,28 @@ void icon_draw(struct canvas *c, enum icon icon, int x, int y, int size, char le
         ring(p, 142, 98, 18, 0, 0, 0x40a040);
         ring(p, 62, 112, 18, 0, 0, 0xe0b020);
         break;
+    case ICON_NOTEPAD:
+        shade(p, 3, 2, 18, 20, 2, 0x7cc8f5, 0x3a8fd8);
+        block(p, 5, 5, 14, 16, 1, 0xffffff);
+        for (int i = 0; i < 4; i++) {
+            block(p, 7, 8 + 3 * i, i == 3 ? 6 : 10, 1, 0, 0x7a8899);
+        }
+        break;
+    case ICON_SETTINGS:
+        shade(p, 1, 1, 22, 22, 5, 0x8a94a6, 0x566072);
+        for (int i = 0; i < 3; i++) { /* sliders */
+            static const int knobs[] = {13, 6, 11};
+            block(p, 5, 6 + 5 * i, 14, 2, 1, 0xc8d0dc);
+            block(p, knobs[i], 5 + 5 * i, 4, 4, 2, 0xffffff);
+        }
+        break;
+    case ICON_TEXT:
+        block(p, 4, 2, 16, 20, 2, 0x9aa6b6);
+        block(p, 5, 3, 14, 18, 1, 0xffffff);
+        for (int i = 0; i < 4; i++) {
+            block(p, 7, 7 + 3 * i, i == 3 ? 6 : 10, 1, 0, 0x7a8899);
+        }
+        break;
     case ICON_PROGRAM: {
         static const unsigned int colors[] = {0x7a5cd0, 0x2f8f6f, 0xb8543a, 0x3a6fc0, 0x9a4a90};
         const char text[2] = {letter >= 'a' && letter <= 'z' ? (char)(letter - 32) : letter, '\0'};

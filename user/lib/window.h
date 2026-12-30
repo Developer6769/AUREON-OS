@@ -27,19 +27,39 @@
 #define WINDOW_INPUTS     64 /* a power of 2 */
 
 #define WINDOW_MOUSE   (-1) /* window_input.key, when it is no key */
-#define WINDOW_RESIZED (-2) /* `width` and `height` changed: draw again */
+#define WINDOW_CHANGED (-2) /* the size or the theme changed: draw again */
+#define WINDOW_TICK    (-3) /* about once a second */
+#define WINDOW_CLOSE   (-4) /* for a WINDOW_APP: it is to end, or to say "stay" */
+
+/* window_memory.opened: */
+#define WINDOW_OPENED 1u
+#define WINDOW_APP    2u /* takes the keys with Ctrl itself, and WINDOW_CLOSE */
+
+#define WINDOW_REQUEST_MAX 320
 
 struct window_input {
-    int key;     /* or WINDOW_MOUSE, WINDOW_RESIZED */
-    int x, y;    /* in the window */
+    int key;     /* or WINDOW_... */
+    int x, y;    /* in the window; -1 when the mouse leaves it */
     int buttons; /* held: 1 left, 2 right, 4 middle; 0 too when it leaves */
+    int wheel;   /* notches toward the user */
 };
 
 struct window_memory {
     unsigned int opened;     /* by the program: its picture is to be seen */
     unsigned int head, tail; /* inputs so far: put in, by desk; taken, by the program */
     struct window_input inputs[WINDOW_INPUTS];
-    int width, height; /* of what is to be seen of `pixels`, from their top left; by desk */
+    int width, height;   /* of what is to be seen of `pixels`, from their top left; by desk */
+    int dark, wallpaper; /* what is chosen; by desk */
+    /* What the program asks desk for, if desk started it itself and not a shell:
+     *   title TEXT       its window's title
+     *   open PATH        the folder, program or text there, in a window of its own
+     *   run NAME         the program /bin/NAME, or its window if one is enough
+     *   theme dark       or light
+     *   wallpaper N      from 0
+     *   end ID           end the program, if desk started it
+     *   stay             it does not end, though it was told WINDOW_CLOSE */
+    unsigned int asked; /* set after `request`; 0 again when desk has read it */
+    char request[WINDOW_REQUEST_MAX];
     unsigned int pixels[WINDOW_HEIGHT_MAX][WINDOW_WIDTH_MAX]; /* 0x00RRGGBB */
 };
 
@@ -50,7 +70,7 @@ static inline void window_show(void)
 }
 
 /* This program's window, black; NULL if it was not started by desk. */
-static inline struct window_memory *window_open(void)
+static inline struct window_memory *window_open_as(unsigned int kind)
 {
     unsigned long length;
     const long address = shared(&length);
@@ -65,9 +85,32 @@ static inline struct window_memory *window_open(void)
         }
     }
     w->tail = __atomic_load_n(&w->head, __ATOMIC_ACQUIRE);
-    __atomic_store_n(&w->opened, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&w->opened, kind, __ATOMIC_RELEASE);
     window_show();
     return w;
+}
+
+static inline struct window_memory *window_open(void)
+{
+    return window_open_as(WINDOW_OPENED);
+}
+
+/* Ask desk for something, as window_memory has it. */
+static inline void window_ask(struct window_memory *w, const char *what, const char *of)
+{
+    for (int i = 0; i < 100 && __atomic_load_n(&w->asked, __ATOMIC_ACQUIRE) != 0; i++) {
+        sleep_ms(5); /* desk has not read the last one yet */
+    }
+    size_t n = 0;
+    for (const char *c = what; *c != '\0' && n + 1 < sizeof w->request; c++) {
+        w->request[n++] = *c;
+    }
+    for (const char *c = of; *c != '\0' && n + 1 < sizeof w->request; c++) {
+        w->request[n++] = *c;
+    }
+    w->request[n] = '\0';
+    __atomic_store_n(&w->asked, 1, __ATOMIC_RELEASE);
+    window_show();
 }
 
 /* Take the picture away: for a shell, after the program it lent `w` to. */

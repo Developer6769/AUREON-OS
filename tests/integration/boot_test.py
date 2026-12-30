@@ -238,7 +238,8 @@ FIRST_JOB = 28
 SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] * SMP_BUSY_COUNT)
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "usb", "users",
-                 "users-again", "users-refused", "nmi", "ext2", "ext2-marked", "desk")
+                 "users-again", "users-refused", "nmi", "ext2", "ext2-marked", "desk",
+                 "apps")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -982,7 +983,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit("read from a file opened to write: refused"),
         lit("chdir to a file: refused"),
         lit("getcwd into 1 byte: refused"),
-        lit("a ninth open file: refused"),
+        lit("a file too many: refused"),
         lit("chdir /bin, then open hello: found"),
         lit("stat: /bin a directory, hello's size its bytes"),
         lit("stat into the kernel: refused"),
@@ -1512,7 +1513,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # The kernel's shell (thread 0) gave the screen back: a program gets it.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
     ((FrontCheck("sh 1"), "ctrl-q"), [
-        lit("desk: 1 terminal was open")]),
+        lit("desk: 1 program was open")]),
     (keys_for("life gun") + ("ret", "q"), [lit(f"{PROMPT}life gun"), r"life: [0-9]+ generations?"]),
     (keys_for(f"wget {HTTP_URL}/missing") + ("ret",), [
         lit(f"{PROMPT}wget {HTTP_URL}/missing"),
@@ -1887,6 +1888,59 @@ SHUTDOWN_STEP = (keys_for("shutdown") + ("ret",), [
     lit(f"{PROMPT}shutdown"), lit("[power] powering off")])
 # Windows in user space (desk), on a machine of their own: with them the
 # normal session would not end in time.
+# The applications of desk (user/apps).
+APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    # The applications: the calculator's keys; Files, a program opened from it, a
+    # file in Notepad, changed and saved, changed and not saved, one deleted.
+    (keys_for("calculator 1.5*3=") + ("ret",), [
+        lit(f"{PROMPT}calculator 1.5*3="), lit("4.5")]),
+    (keys_for("calculator 2+3*4-50%==") + ("ret",), [ # 20 - 10, and once more
+        lit(f"{PROMPT}calculator 2+3*4-50%=="), lit("0")]),
+    (keys_for("calculator 7/0=5+1=") + ("ret",), [
+        lit(f"{PROMPT}calculator 7/0=5+1="), lit("6")]),
+    (keys_for("files") + ("ret",), [
+        lit(f"{PROMPT}files"), r"Files - /: needs a window: .*"]),
+    (keys_for("mkdir /tmp/dk") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/dk")]),
+    (keys_for("echo old > /tmp/dk/b.txt") + ("ret",), [lit(f"{PROMPT}echo old > /tmp/dk/b.txt")]),
+    (keys_for("cp /bin/hello /tmp/dk/a") + ("ret",), [lit(f"{PROMPT}cp /bin/hello /tmp/dk/a")]),
+    (keys_for("cd /tmp/dk") + ("ret",), [lit(f"{PROMPT}cd /tmp/dk")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((FrontCheck("sh 1"), "ctrl-k", FrontCheck("Calculator"), "meta_l-e",
+      FrontCheck("Files - /tmp/dk"), "down", "ret",
+      FrontCheck("a 4 ended - any key closes it"), "x",
+      FrontCheck("Files - /tmp/dk"), "down", "ret", FrontCheck("b.txt - Notepad"))
+     + keys_for("new ") + (FrontCheck("* b.txt - Notepad"), "ctrl-s",
+      FrontCheck("b.txt - Notepad"), "z", FrontCheck("* b.txt - Notepad"),
+      "alt-f4", "esc", "alt-f4", "tab", "ret",
+      FrontCheck("Files - /tmp/dk"), "up", "delete", "ret", "alt-f4",
+      FrontCheck("Calculator"), "alt-f4", FrontCheck("sh 1"), "ctrl-q"), [
+        lit("desk: 5 programs were open")]),
+    (keys_for("cat b.txt") + ("ret",), [lit(f"{PROMPT}cat b.txt"), lit("new old")]),
+    (keys_for("cat a") + ("ret",), [lit(f"{PROMPT}cat a"), r".*(not found|no such).*"]),
+    (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
+    # Settings: light and the second background with the mouse, seen at once in
+    # the title, kept for the next start. Task Manager: it ends a program of the
+    # desktop, and not one that desk did not start (the kernel's shell).
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((FrontCheck("sh 1"), "ctrl-s", FrontCheck("Settings"), PixelCheck(600, 107, 0x202020))
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 2
+     + ("mouse_move 100 41", "mouse_move 100 0", "mouse_move 20 0", "mouse_button 1",
+        "mouse_button 0", PixelCheck(600, 107, 0xf3f3f3), "mouse_move 100 100",
+        "mouse_move 30 8", "mouse_button 1", "mouse_button 0", "alt-f4",
+        FrontCheck("sh 1"), "ctrl-q"), [lit("desk: 2 programs were open")]),
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((FrontCheck("sh 1"), PixelCheck(600, 45, 0xf3f3f3), "ctrl-s", FrontCheck("Settings"))
+     + ("mouse_move -120 -120",) * 12 + ("mouse_move 100 100",) * 2
+     + ("mouse_move 100 41", "mouse_move 100 0", "mouse_move 100 0", "mouse_move 30 0",
+        "mouse_button 1", "mouse_button 0", PixelCheck(600, 107, 0x202020), "alt-f4",
+        FrontCheck("sh 1"), "meta_l", FrontCheck("Start")) + keys_for("task")
+     + ("ret", FrontCheck("Task Manager")) + ("up",) * 3 + ("delete", "ret",
+        FrontCheck("Task Manager")) + ("down",) * 12 + ("up", "delete", "ret", "alt-f4",
+        FrontCheck("the desktop"), "ctrl-q"), [lit("desk: 3 programs were open")]),
+    (keys_for("shutdown") + ("ret",), [
+        lit(f"{PROMPT}shutdown"), lit("[power] powering off")]),
+]
+
 DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # Windows in user space: shells in terminals, the system's state; the
     # console is back when desk leaves, and when Ctrl+C ends it.
@@ -1896,30 +1950,15 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # The title bar and, at the window's corner, the screen behind it.
     ((FrontCheck("sh 1"), PixelCheck(600, 45, 0x202020), PixelCheck(700, 440, 0x0c0c0c))
      + keys_for("echo from the window > /tmp/w") + ("ret", "ctrl-s",
-      FrontCheck("System"), "ctrl-t",
-      FrontCheck("sh 2"), "ctrl-n",
+      FrontCheck("Settings"), "alt-f4", FrontCheck("sh 1"), "ctrl-t",
+      FrontCheck("sh 3"), "ctrl-n",
       FrontCheck("sh 1")) + keys_for("exit")
-     + ("ret", FrontCheck("sh 2"), "ctrl-w", "ctrl-w",
+     + ("ret", FrontCheck("sh 3"), "ctrl-w",
         FrontCheck("the desktop"), "ctrl-q"), [
-        lit("desk: 2 terminals were open")]),
+        lit("desk: 3 programs were open")]),
     (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
     ((FrontCheck("sh 1"), "ctrl-c"), [r"\**\^C"]),
-    # Its files window: a program opened from it, a file read, one deleted.
-    (keys_for("mkdir /tmp/dk") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/dk")]),
-    (keys_for("echo old > /tmp/dk/b.txt") + ("ret",), [lit(f"{PROMPT}echo old > /tmp/dk/b.txt")]),
-    (keys_for("cp /bin/hello /tmp/dk/a") + ("ret",), [lit(f"{PROMPT}cp /bin/hello /tmp/dk/a")]),
-    (keys_for("cd /tmp/dk") + ("ret",), [lit(f"{PROMPT}cd /tmp/dk")]),
-    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    (("ctrl-k",) + keys_for("(2+3)*4") + ("ret",
-      FrontCheck("Calculator"), "ctrl-f",
-      FrontCheck("Files"), "ret",
-      FrontCheck("a 2 ended - any key closes it"), "x",
-      FrontCheck("Files"),
-      "down", "ret", "backspace", "delete", "y", "ctrl-q"), [
-        lit("desk: 2 terminals were open")]),
-    (keys_for("ls") + ("ret",), [lit(f"{PROMPT}ls"), r"\s*a\b.*"]),
-    (keys_for("cd /") + ("ret",), [lit(f"{PROMPT}cd /")]),
     # Two programs draw in windows of their own, in memory each shares with
     # desk: keys and the mouse go to the one in front, and closing it leaves
     # the other. The pointer goes to the corner first: where it was is unknown.
@@ -1940,7 +1979,7 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         PixelCheck(330, 320, 0x40a040), "ctrl-w",
         FrontCheck("paint 1"), PixelCheck(330, 300, 0xe04040), "q",
         FrontCheck("the desktop"), "ctrl-q"), [
-         lit("desk: 2 terminals were open")]),
+         lit("desk: 2 programs were open")]),
     # Started in a terminal, its picture covers the terminal until it ends, and
     # the shell goes on. A program that writes nonsense to its window, prints a
     # lot and hangs does not stop desk: another terminal works beside it.
@@ -1953,7 +1992,7 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
      + keys_for("echo beside it > /tmp/w2") + ("ret", "ctrl-n",
       FrontCheck("sh 1"), "ctrl-w",
       FrontCheck("sh 2"), "ctrl-q"), [
-         lit("desk: 2 terminals were open")]),
+         lit("desk: 2 programs were open")]),
     (keys_for("cat /tmp/w1 /tmp/w2") + ("ret",), [
         lit(f"{PROMPT}cat /tmp/w1 /tmp/w2"), lit("after paint"), lit("beside it")]),
     # Only the program in front has the screen and the keys, with what it
@@ -1973,8 +2012,8 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # buttons, the bar and an edge, with the mouse. What a window covers is read
     # from the pixels, a program's picture too.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
-    ((FrontCheck("sh 1"), "meta_l-right", PixelCheck(1000, 700, 0x0c0c0c), "ctrl-k",
-      FrontCheck("Calculator"), "meta_l-left", "meta_l-up", PixelCheck(600, 360, 0x191919),
+    ((FrontCheck("sh 1"), "meta_l-right", PixelCheck(1000, 700, 0x0c0c0c), "ctrl-f",
+      FrontCheck("Files - /"), "meta_l-left", "meta_l-up", PixelCheck(600, 360, 0x191919),
       "meta_l-up", PixelCheck(1000, 700, 0x191919), "meta_l-down", "alt-tab",
       FrontCheck("sh 1")) + keys_for("paint")
      + ("ret", PixelCheck(1000, 740, 0xf4f4f0), "2", "f", PixelCheck(1000, 740, 0xe04040),
@@ -1987,11 +2026,11 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         "mouse_move 100 0", "mouse_button 0", PixelCheck(880, 200, 0xe04040), "q")
      # Its button on the bar minimizes it.
      + ("mouse_move -100 100",) * 2 + ("mouse_move -45 100",) + ("mouse_move 0 100",) * 2
-     + ("mouse_move 0 76", "mouse_button 1", "mouse_button 0", FrontCheck("Calculator"),
-        "meta_l-d", FrontCheck("the desktop"), "alt-tab", FrontCheck("Calculator"), "alt-f4",
+     + ("mouse_move 0 76", "mouse_button 1", "mouse_button 0", FrontCheck("Files - /"),
+        "meta_l-d", FrontCheck("the desktop"), "alt-tab", FrontCheck("Files - /"), "alt-f4",
         FrontCheck("the desktop"), "meta_l-d", FrontCheck("sh 1"), "alt-f4",
         FrontCheck("the desktop"), "ctrl-q"), [
-         lit("desk: 1 terminal was open")]),
+         lit("desk: 2 programs were open")]),
     # Start: a program found by its name, a window brought back from the bar, and
     # the machine turned off with the mouse.
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
@@ -2354,7 +2393,7 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
             "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
             "users-again": USERS_AGAIN_SESSION, "nmi": NMI_SESSION, "ext2": EXT2_SESSION,
             "ext2-marked": EXT2_MARKED_SESSION,
-            "desk": DESK_SESSION}.get(case, SHELL_SESSION)
+            "desk": DESK_SESSION, "apps": APPS_SESSION}.get(case, SHELL_SESSION)
 
 
 def cpus_for(case: str) -> int:

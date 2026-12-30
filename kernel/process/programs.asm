@@ -32,6 +32,11 @@ PROGRAM ping
 PROGRAM nc
 PROGRAM desk
 PROGRAM paint
+PROGRAM files
+PROGRAM notepad
+PROGRAM calculator
+PROGRAM tasks
+PROGRAM settings
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy
