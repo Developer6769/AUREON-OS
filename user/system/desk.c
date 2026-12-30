@@ -915,9 +915,10 @@ static void look_at_system(void)
 
 /* ---- The weather ---- */
 
-#define WEATHER_AGAIN_MS 1800000ul              /* half an hour; */
-#define WEATHER_RETRY_MS 300000ul               /* 5 minutes after a failure */
-#define WEATHER_WAIT_MS  20000ul                /* no answer comes after that */
+#define WEATHER_AGAIN_MS   1800000ul /* half an hour; */
+#define WEATHER_RETRY_MS   15000ul   /* after a failure; twice as long after each one more */
+#define WEATHER_RETRY_MOST 300000ul
+#define WEATHER_WAIT_MS    20000ul              /* no answer comes after that */
 static long weather_from = -1, weather_program; /* the end of its pipe; -1: not asked now */
 static unsigned long weather_next, weather_asked;
 static char weather_text[256];
@@ -945,7 +946,7 @@ static void ask_weather(void)
     weather_size = 0;
     if (weather_program < 0) {
         close(ends[0]);
-        weather_next = weather_asked + WEATHER_RETRY_MS;
+        weather_next = weather_asked + WEATHER_RETRY_MOST;
         return;
     }
     weather_from = ends[0];
@@ -988,7 +989,11 @@ static void look_at_weather(void)
     end_weather(); /* that was all, or too much, or too late */
     struct weather now;
     const int known = !late && got <= 0 && weather_parse(weather_text, weather_size, &now);
-    weather_next = time_ms() + (known ? WEATHER_AGAIN_MS : WEATHER_RETRY_MS);
+    static unsigned long retry = WEATHER_RETRY_MS;
+    weather_next = time_ms() + (known ? WEATHER_AGAIN_MS : retry);
+    retry = known                            ? WEATHER_RETRY_MS
+            : retry < WEATHER_RETRY_MOST / 2 ? retry * 2
+                                             : WEATHER_RETRY_MOST;
     if (!known) {
         weather_says("no answer from wttr.in", "");
         return;
