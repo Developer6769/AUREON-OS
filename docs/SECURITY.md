@@ -39,6 +39,9 @@ its authors, and it should not be trusted with anything valuable.
   pages at all, except inside `kernel/process/usercopy.c`, which opens access with
   STAC for its checked copies and closes it with CLAC. A program can set
   RFLAGS.AC with POPF, so every interrupt entry clears it (`smap`).
+- **UMIP:** where the processor has it, a program that asks for the address
+  of the kernel's interrupt or descriptor tables (SIDT, SGDT, SLDT, STR) or
+  for CR0 (SMSW) is ended with a general protection fault (`fault tables`).
 - **Stack protector:** the kernel is built with `-fstack-protector-strong`;
   the canary is random from `kernel/random.c`, set first thing in `kmain`,
   and an overwritten canary panics in `__stack_chk_fail` (`stack-smash`).
@@ -51,7 +54,7 @@ its authors, and it should not be trusted with anything valuable.
 
 The allocators are guarded by spinlocks, which hold with several CPUs
 (`make test-smp` allocates from four at once). The other CPUs get the boot
-CPU's CR0 and CR4 (write protection, SMEP, SMAP), its no-execute setting,
+CPU's CR0 and CR4 (write protection, SMEP, SMAP, UMIP), its no-execute setting,
 and their own guarded kernel and IST stacks; they run threads and
 programs as it does.
 

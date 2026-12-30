@@ -91,6 +91,7 @@ static inline void cpu_write_cr3(uint64_t value)
 }
 
 /* CR4: feature switches, such as SMEP (bit 20) and SMAP (bit 21). */
+#define CPU_CR4_UMIP       (1ull << 11) /* SGDT, SIDT, SLDT, SMSW, STR fault in ring 3 */
 #define CPU_CR4_SMEP       (1ull << 20)
 #define CPU_CR4_SMAP       (1ull << 21)
 #define CPU_CR4_OSFXSR     (1ull << 9)  /* FXSAVE/FXRSTOR and SSE allowed */

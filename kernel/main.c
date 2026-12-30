@@ -485,6 +485,25 @@ static void init_smap(void)
     console_write("[cpu] SMAP on: ring 0 reaches user pages only through usercopy\n");
 }
 
+/*
+ * UMIP: the processor refuses SGDT, SIDT, SLDT, SMSW and STR in ring 3, which
+ * otherwise tell any program where the kernel's tables are and what is in
+ * CR0. CPUID leaf 7 says whether the processor has it (ECX bit 2).
+ */
+static void init_umip(void)
+{
+    const bool has_leaf_7 = cpuid(0).eax >= 7;
+    if (!has_leaf_7 || (cpuid(7).ecx & (1u << 2)) == 0) {
+        console_write("[cpu] UMIP: not supported by this processor\n");
+        return;
+    }
+    cpu_write_cr4(cpu_read_cr4() | CPU_CR4_UMIP);
+    if ((cpu_read_cr4() & CPU_CR4_UMIP) == 0) {
+        panic("UMIP was not enabled");
+    }
+    console_write("[cpu] UMIP on: programs cannot read where the kernel's tables are\n");
+}
+
 /* Replace Limine's page tables with the kernel's own. */
 static void init_virtual_memory(void)
 {
@@ -497,6 +516,7 @@ static void init_virtual_memory(void)
     vmm_self_test();
     init_smep();
     init_smap();
+    init_umip();
     init_fpu();
     init_guarded_ist_stacks();
     kheap_init();

@@ -57,8 +57,8 @@ tested in QEMU only, never on real hardware.
 | Physical memory | `mm/pmm.c`, `mm/page_bitmap.c` | Implemented: bitmap, single pages and contiguous runs, linear search |
 | Virtual memory | `mm/vmm.c`, `mm/page_table.c`, `mm/va_range.c` | Implemented: kernel W^X, NX, guarded stacks and allocations, MMIO area, per-program address spaces |
 | Kernel heap | `mm/heap.c`, `mm/kheap.c` | Implemented, with header checks and double-free detection |
-| CPU protections | `kernel/main.c` | SMEP and SMAP where the CPU has them |
-| Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; the LAPIC timer as the tick; MSI for the e1000e and AHCI; no MSI-X |
+| CPU protections | `kernel/main.c` | SMEP, SMAP and UMIP where the CPU has them |
+| Interrupt controllers | `arch/x86_64/ioapic.c`, `lapic.c`, `pic.c`, `irq.c` | Partial: the I/O APIC for the ISA IRQs, from the MADT, with the 8259 PICs as fallback; the LAPIC timer as the tick; MSI for the e1000e and AHCI, MSI-X for virtio-net, NVMe and xHCI; every device interrupt goes to CPU 0 |
 | ACPI | `kernel/power/acpi.c`, `lib/acpi/aml.c` | Partial: RSDP/XSDT, FADT, DSDT/SSDT and an AML interpreter for the battery; the MADT parsed and checked (`lib/acpi/madt.c`, unit test with a fuzz loop) and its I/O APICs and IRQ overrides used to route interrupts |
 | Timer | `drivers/timer/pit.c` | Implemented: 100 Hz, from the LAPIC timer calibrated against the PIT (the PIT if `lapictimer=off`) |
 | Scheduler and threads | `kernel/sched/sched.c` | Implemented on every CPU ([SMP_DESIGN.md](smp/SMP_DESIGN.md), [SMP_MILESTONE_2.md](smp/SMP_MILESTONE_2.md)): 64 threads in one table (identity and lifecycle, under its own lock), a run queue per CPU with its own lock, work stealing by CPUs with nothing to run, a current and an idle thread per CPU, round robin, 50 ms slices, sleep, wait queues (`kernel/sched/waitq.c`: no lost wake-ups; thread end, `wait`, pipes, keyboard and serial input), mutexes with owners, kill, pinning to a CPU, wake-up IPIs to idle CPUs, statistics in `/proc/sched`. No priorities |
@@ -88,7 +88,7 @@ tested in QEMU only, never on real hardware.
 
 `kmain()` in `kernel/main.c`, in order: serial, GDT, TSS, IDT, the
 PICs, the memory map, physical memory, the kernel's own page tables (W^X),
-SMEP, SMAP, guarded IST stacks, heap, framebuffer console; then, on the
+SMEP, SMAP, UMIP, guarded IST stacks, heap, framebuffer console; then, on the
 guarded kernel stack: LAPIC, the other CPUs (started, then idle), reclaim
 the bootloader's memory, PIT, scheduler, random source, keyboard, PCI,
 AHCI, network card, DHCP, VFS and `/disk`, ACPI, the I/O APIC, the LAPIC

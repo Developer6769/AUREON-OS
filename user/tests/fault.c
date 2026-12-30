@@ -1,7 +1,8 @@
 /*
  * user/tests/fault.c - Misbehaves on purpose, to show the kernel survives: writes
  * to address 0, or with "kernel", reads kernel memory, or with "code",
- * writes over its own code. With "pointers" it hands the kernel bad
+ * writes over its own code, or with "tables", asks the processor where the
+ * kernel's interrupt table is. With "pointers" it hands the kernel bad
  * pointers instead, each of which the system call must refuse; with
  * "files", breaks each rule of open files once; with "images", starts
  * program files made to do harm; with "on-disk", writes at offsets of
@@ -324,6 +325,13 @@ int main(int argc, char **argv)
     if (what[0] == 'k') {
         volatile const unsigned long *kernel = (const unsigned long *)0xffffffff80000000ul;
         print_number(*kernel);
+    } else if (what[0] == 't') {
+        struct __attribute__((packed)) {
+            unsigned short limit;
+            unsigned long base;
+        } table;
+        __asm__ volatile("sidt %0" : "=m"(table));
+        print_number(table.base);
     } else if (what[0] == 'c') {
         *(volatile unsigned char *)(uintptr_t)&main = 0xc3;
     } else {

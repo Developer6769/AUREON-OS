@@ -880,6 +880,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         rf"\[process\] fault: page fault at rip={HEX64}, address 0x00002[0-9a-f]{{11}}; "
         r"process ended",
     ]),
+    (keys_for("fault tables") + ("ret",), [
+        lit(f"{PROMPT}fault tables"),
+        lit("fault: about to break the rules (tables)"),
+        rf"\[process\] fault: general protection fault at rip={HEX64}; process ended",
+    ]),
     # Bad pointers to system calls are refused, never followed.
     (keys_for("fault pointers") + ("ret",), [
         lit(f"{PROMPT}fault pointers"),
@@ -2325,6 +2330,7 @@ def expected_lines(case: str) -> list[str]:
         # Kernel stack slots 1-3, 16 KiB each above a guard page.
         lit("[cpu] SMEP on: ring 0 cannot run code in user pages"),
         lit("[cpu] SMAP on: ring 0 reaches user pages only through usercopy"),
+        lit("[cpu] UMIP on: programs cannot read where the kernel's tables are"),
         lit("[cpu] FPU and SSE on for programs: saved and restored at every thread switch"),
         lit("[tss] IST stacks moved to guarded mappings: 0xffffe00000025000 "
             "0xffffe00000045000 0xffffe00000065000"),
@@ -2507,9 +2513,9 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "-machine", {"usb": "q35,i8042=off", "virtio": "q35,vmport=off"}.get(args.case, "q35"),
         *(["-device", "intel-iommu", "-device", "qemu-xhci,addr=05.0", "-device", "usb-kbd,id=kbd0",
            "-device", "usb-mouse"] if args.case == "usb" else []),
-        # QEMU's default processor, plus SMEP and SMAP, which the kernel
+        # QEMU's default processor, plus SMEP, SMAP and UMIP, which the kernel
         # turns on, and RDRAND, to seed the random generator.
-        "-cpu", "qemu64,+smep,+smap,+rdrand",
+        "-cpu", "qemu64,+smep,+smap,+umip,+rdrand",
         "-m", "256M",
         *(["-smp", str(cpus_for(args.case))] if cpus_for(args.case) > 1 else []),
         "-no-reboot",
