@@ -12,7 +12,7 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 [Build it](#build-it-yourself) ·
 [Documentation](#documentation)
 
-![The AUREON OS desktop: the Files, Calendar and Monitor windows overlapping on an aurora wallpaper, with live processor, memory and network graphs](docs/screenshots/desktop.png)
+![The desktop: Task Manager with its graphs over Files and a terminal, icons at the left, the time at the right, and an aurora wallpaper](docs/screenshots/desk.png)
 
 > AUREON OS is experimental. It is developed and tested in QEMU, not on real
 > hardware, and it is young: do not trust it with secrets.
@@ -21,23 +21,26 @@ graphical desktop. It boots through UEFI with the Limine bootloader.
 
 | | |
 |:---:|:---:|
-| ![The Tasks window listing four threads, one at 92% of the processor, over the System window](docs/screenshots/tasks.png)<br>**Task manager:** what runs, its CPU use, and ending it | ![The shell after neofetch, a pipeline, a calculation, a ping and a SHA-256 sum](docs/screenshots/shell.png)<br>**Shell:** pipes, wildcards, history, Tab completion |
-| ![The desktop with all its icons in the blue Ocean theme, the Themes window open](docs/screenshots/theme-ocean.png)<br>**Ocean**, one of five themes | ![The desktop in the orange Sunset theme](docs/screenshots/theme-sunset.png)<br>**Sunset** |
-| ![The game Starfall: a ship under falling stars and rocks](docs/screenshots/starfall.png)<br>**Starfall:** catch the stars, dodge the rocks | ![Conway's Game of Life filling the screen](docs/screenshots/life.png)<br>**Life:** Conway's cells, animated |
-| ![The desktop in the pink Rose theme](docs/screenshots/theme-rose.png)<br>**Rose** | ![A page fault reported in red with every register, then a kernel panic](docs/screenshots/crash.png)<br>**A crash, on purpose:** the tests trigger 23 kinds of fault and check each report |
+| ![Files on the left half of the screen, Notepad and Calculator in the quarters on the right](docs/screenshots/desk-apps.png)<br>**Side by side:** windows on halves and quarters of the screen | ![Start, open under the bar at the top: a search box and the programs](docs/screenshots/desk-start.png)<br>**Start:** finds programs by name |
+| ![Settings over the desktop in the pink Rose theme, with small pictures of the five themes](docs/screenshots/desk-settings.png)<br>**Settings:** five color themes | ![The older desktop: the Files, Calendar and Monitor windows on an aurora wallpaper](docs/screenshots/desktop.png)<br>**`desktop`:** the older one, in the kernel |
+| ![The Tasks window listing four threads, one at 92% of the processor, over the System window](docs/screenshots/tasks.png)<br>**Its task manager:** what runs, its CPU use, and ending it | ![The shell after neofetch, a pipeline, a calculation, a ping and a SHA-256 sum](docs/screenshots/shell.png)<br>**Shell:** pipes, wildcards, history, Tab completion |
+| ![The older desktop with all its icons in the blue Ocean theme, the Themes window open](docs/screenshots/theme-ocean.png)<br>**Ocean**, one of the older desktop's five themes | ![The older desktop in the orange Sunset theme](docs/screenshots/theme-sunset.png)<br>**Sunset** |
+| ![The older desktop in the pink Rose theme](docs/screenshots/theme-rose.png)<br>**Rose** | ![The game Starfall: a ship under falling stars and rocks](docs/screenshots/starfall.png)<br>**Starfall:** catch the stars, dodge the rocks |
+| ![Conway's Game of Life filling the screen](docs/screenshots/life.png)<br>**Life:** Conway's cells, animated | ![A page fault reported in red with every register, then a kernel panic](docs/screenshots/crash.png)<br>**A crash, on purpose:** the tests trigger 23 kinds of fault and check each report |
 
 ## What is inside
 
 | Area | Highlights |
 |------|------------|
 | **Kernel** | Preemptive scheduler on up to 16 CPUs with a run queue each and work stealing, wait queues, W^X page tables, guarded stacks, SMEP and SMAP |
-| **Programs** | 40 ELF programs in ring 3, each in its own address space, on 55 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
+| **Programs** | 45 ELF programs in ring 3, each in its own address space, on 56 system calls: pipes, `spawn`, `mmap` with demand paging, TCP and UDP sockets |
 | **Users** | Accounts with salted, slow-hashed passwords, a login prompt, a private home on the disk, and an owner and permissions on every file, checked in the kernel for commands and programs alike |
 | **Storage** | AHCI (SATA) and NVMe drivers; FAT12/16/32 with long names, written in crash-safe order; ext2, written in such an order too; `/proc` and `/dev`; installs itself to disk |
 | **Network** | e1000 and virtio-net; ARP, IPv4, ICMP, UDP, DHCP, DNS; TCP with congestion control and fast retransmit; HTTP client and server |
-| **Desktop** | Overlapping windows with a taskbar, file manager, live monitor, task manager, calculator, calendar, themes, clock and weather |
+| **Desktop** | `desk`, a program in ring 3: icons, a bar with the open windows, Start with search, windows that snap to halves and quarters, Alt+Tab, five color themes; Files, Notepad, Calculator, Task Manager, Settings, Paint and terminals, each a program of its own |
+| **Older desktop** | `desktop`, in the kernel: file manager, live monitor, task manager, calculator, calendar, themes, clock and weather |
 | **Shell** | 85 commands, scripts, variables, pipes and background jobs, plus a full-screen text editor |
-| **Tests** | 55 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |
+| **Tests** | 59 unit test programs, and a QEMU session of over 900 checked lines typed on a virtual keyboard and read back from the screen |
 
 The whole list, with a boot log, is in [Features in detail](docs/FEATURES.md).
 
@@ -95,9 +98,9 @@ qemu-system-x86_64 -machine q35 -m 256M \
   -cdrom aureon-os.iso
 ```
 
-A window opens with the shell. Try `desktop`, `neofetch`, `starfall`, or
+A window opens with the shell. Try `desk`, `desktop`, `neofetch`, `starfall`, or
 `help` for every command. The network works out of the box (try
-`host example.com`). In the desktop, click once to hand QEMU the mouse;
+`host example.com`). On a desktop, click once to hand QEMU the mouse;
 Ctrl+Alt+G takes it back.
 
 **Keeping files:** everything lives in memory unless there is a disk. To keep
@@ -115,6 +118,27 @@ PRO/1000 MT) and SATA controller are ones AUREON OS drives.
 To build it yourself instead, see [Build it yourself](#build-it-yourself).
 
 ## Using the desktop
+
+Type `desk` in the shell. A double click opens an icon. The bar at the top has
+Start (click *AUREON OS*) and the open programs. A window moves by its title and
+resizes by any edge, and dropped at the screen's edge it takes that half, that
+quarter, or all of it. The colors are chosen in Settings.
+
+| Key | What it does |
+|-----|--------------|
+| Windows key | Start: type a program's name, Enter opens it |
+| Arrows, Enter | Choose an icon and open it, while no window is in front |
+| Windows+E, Windows+I | Files, Settings |
+| Windows+arrow | Put the window on a half or a quarter, fill the screen, restore, minimize |
+| Windows+D | Show the desktop, and the windows again |
+| Alt+Tab, Alt+F4 | Choose a window, close it |
+| Ctrl+T, Ctrl+N, Ctrl+W | A terminal, the next window, close (the applications keep their Ctrl keys for themselves) |
+| Ctrl+Q | Back to the shell (or *Leave the desktop*, under Start's power button) |
+| Ctrl+C | Ends `desk` at once, and what is not saved is lost |
+
+At most six windows are open at a time.
+
+### The older desktop
 
 Type `desktop` in the shell. Everything works with the mouse or the keyboard:
 
@@ -151,6 +175,7 @@ make test-virtio  # the network on a virtio-net card
 make test-nvme    # the disk on an NVMe controller
 make test-iommu   # every device behind an Intel IOMMU
 make test-desk    # windows in user space
+make test-apps    # the applications in those windows
 make test-usb     # a USB keyboard and mouse, no PS/2
 make test-nmi     # a hardware failure while a program runs
 make test-users   # accounts: log in, reboot, log in again
@@ -180,8 +205,8 @@ image the way `checkfs` does, both with the OS's own FAT code.
 | `drivers/usb/` | xHCI controller, USB keyboards and mice |
 | `drivers/net/`, `drivers/storage/`, `drivers/rtc/` | e1000/e1000e and virtio-net, AHCI (SATA) and NVMe, the CMOS clock |
 | `drivers/video/` | Framebuffer, bitmap font, text grid and the text console on screen |
-| [`lib/`](lib/) | Code with no hardware dependencies, unit-tested on the host, in folders: `fs/`, `net/`, `crypto/`, `text/`, `time/`, `acpi/` |
-| [`user/`](user/) | The programs that run in ring 3, in folders: `system/` (`init`, `sh`, `desk`), `utils/`, `net/`, `games/`, `tests/`, and `lib/`, their system-call library |
+| [`lib/`](lib/) | Code with no hardware dependencies, unit-tested on the host, in folders: `fs/`, `net/`, `crypto/`, `font/`, `art/`, `number/`, `text/`, `time/`, `acpi/` |
+| [`user/`](user/) | The programs that run in ring 3, in folders: `system/` (`init`, `sh`, `desk`), `apps/` (its applications), `utils/`, `net/`, `games/`, `tests/`, and `lib/`, their system-call library |
 | `tests/unit/` | Host-side unit tests |
 | `tests/integration/` | QEMU boot and fault-injection tests |
 | `tools/` | Development scripts |
@@ -205,8 +230,8 @@ image the way `checkfs` does, both with the OS's own FAT code.
   and desktop stay on CPU 0, which takes every device interrupt. At most 64
   threads. Waiting (for a program, a pipe, a key) sleeps on wait queues
   until woken, without polling.
-- The shell, the desktop and the network services run in the kernel; only
-  the programs in `user/` run in user mode, with 55 system calls (`spawn` with
+- The shell, the older desktop and the network services run in the kernel; only
+  the programs in `user/`, `desk` among them, run in user mode, with 56 system calls (`spawn` with
   an environment, `wait`, `kill`, pipes, `mmap` with demand paging, TCP
   sockets, standard input and output, open
   files with `dup`, `readdir` and `write_at`; no `fork` or `exec`). A shell
@@ -215,7 +240,7 @@ image the way `checkfs` does, both with the OS's own FAT code.
   boots; init is not started automatically), with `echo`, `cat`, `ls`, `cp`,
   `mv`, `rm`, `mkdir`, `grep`, `wc`, `ps`, `top` and `fetch` (HTTP) in
   `/bin`; see
-  docs/SYSCALL_ABI.md).
+  [docs/SYSCALL_ABI.md](docs/SYSCALL_ABI.md).
 - User accounts and file permissions, with a limit on the memory and threads
   each user takes, but no groups, no disk quota, and no owners on FAT beyond a
   home directory each.
