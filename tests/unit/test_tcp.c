@@ -227,12 +227,44 @@ static void receive_and_check(int slot)
     bytes_checked += got > 0 ? (size_t)got : 0;
 }
 
+/* A SYN, good but for its addresses, gets no answer and no connection. */
+static void test_only_between_hosts(void)
+{
+    static const net_ip addresses[][2] = {
+        {PEER_IP, 0xffffffffu}, {0xffffffffu, OUR_IP}, {0xe0000001u, OUR_IP},
+        {OUR_IP, OUR_IP},       {0, OUR_IP},           {PEER_IP, OUR_IP}, /* the last one is good */
+    };
+    static const uint8_t mac[6] = {4, 4, 4, 4, 4, 4};
+    const size_t count = sizeof addresses / sizeof addresses[0];
+    const int listener = tcp_listen(80);
+    CHECK_EQ(listener >= 0, 1);
+    for (size_t i = 0; i < count; i++) {
+        for (uint16_t port = 80; port <= 81; port++) { /* 81: closed, so a reset */
+            uint8_t segment[64];
+            const struct net_tcp h = {
+                .source_port = 1000, .destination_port = port, .flags = NET_TCP_SYN};
+            const struct net_ip_packet ip = {
+                .source = addresses[i][0],
+                .destination = addresses[i][1],
+                .protocol = NET_PROTO_TCP,
+                .payload = segment,
+                .payload_size = net_tcp_build(segment, sizeof segment, addresses[i][0],
+                                              addresses[i][1], &h, 1460, 0)};
+            const size_t before = segments_out;
+            tcp_input(mac, &ip);
+            CHECK_EQ(segments_out - before, i == count - 1 ? 1u : 0u);
+        }
+    }
+    tcp_close(listener);
+}
+
 int main(void)
 {
     static uint8_t data[8000];
     for (int i = 0; i < TCP_CONNECTIONS; i++) {
         connections[i].listener = -1;
     }
+    test_only_between_hosts();
     bool sound = true;
     for (int step = 0; step < 300000 && sound; step++) {
         const int slot = (int)rnd(TCP_CONNECTIONS);

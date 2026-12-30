@@ -72,7 +72,8 @@ before the gateway does: ARP has no authentication.
 length of at least 20 bytes and a total length within the frame.
 Fragments are dropped: nothing is reassembled. Packets are kept if they
 are for our address, for the broadcast address, or (before DHCP has given
-us an address) for anyone.
+us an address) for anyone. TCP takes only those for our own address, from an
+address that can be one host's.
 
 Echo requests to our own address are answered with the same data. Echo
 requests to the broadcast address are not answered, so a forged source

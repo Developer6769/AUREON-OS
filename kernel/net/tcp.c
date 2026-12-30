@@ -224,6 +224,13 @@ static void accept_syn(int listener, const uint8_t mac[6], const struct net_ip_p
 void tcp_input(const uint8_t source_mac[6], const struct net_ip_packet *ip)
 {
     struct net_tcp in;
+    /* A connection is between two hosts: a segment to the broadcast address, or
+     * from one that is no host's, is dropped (RFC 1122, 4.2.3.10). The answer
+     * would go to every host. */
+    if (ip->destination != net_address() || ip->source == net_address() || ip->source == 0 ||
+        ip->source >> 28 >= 0xe) {
+        return;
+    }
     if (!net_tcp_parse(ip->payload, ip->payload_size, ip->source, ip->destination, &in)) {
         return;
     }
