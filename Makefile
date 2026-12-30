@@ -378,6 +378,11 @@ $(USER_DIR)/%.o: %.c Makefile user/lib/aureon.h
 
 $(USER_DIR)/mv.o: user/utils/cp.c
 
+# The shell takes lines as long as those of its files.
+$(USER_DIR)/sh.o $(USER_DIR)/lib/text/line_editor.o: USER_CFLAGS += -I. -DLINE_EDITOR_MAX=255
+$(USER_DIR)/sh.o: lib/text/line_editor.h lib/text/glob.h
+$(USER_DIR)/sh.elf: $(USER_DIR)/lib/text/line_editor.o $(USER_DIR)/lib/text/glob.o
+
 # Parsers shared with the kernel.
 $(USER_DIR)/lib/%.o: lib/%.c lib/%.h Makefile
 	@mkdir -p $(dir $@)

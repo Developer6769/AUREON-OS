@@ -205,14 +205,20 @@ program. It reads lines from standard input and runs programs from `/bin`
 and `/sbin`:
 
 - `a | b | c` (up to 8), `< file`, `> file`, `>> file`, `&` at the end,
-  `;` between commands, `'single'` and `"double"` quotes, `$NAME`,
+  `;` between commands, `&&` and `||`, `'single'` and `"double"` quotes, `$NAME`,
   `${NAME}`, `$?`;
 - `NAME=value` sets a variable; every variable goes into the environment of
   the programs it starts (it starts with its own environment);
-- built in: `cd`, `pwd`, `exit [n]`, `set`, `unset`, `export`, `wait [id]`,
-  `jobs`, `kill id`.
+- `*`, `?` and `[a-z]` in the last part of a path stand for the files that match
+  (unless the word has quotes), `~` for the home directory;
+- built in: `cd [folder|-]`, `pwd`, `exit [n]`, `set`, `unset`, `export`,
+  `wait [id]`, `jobs`, `kill id`, `history`, `clear`, `source file`, `help`.
 
-`sh -c "line"` runs one line. Typed lines are echoed and Backspace works;
-there is no history or Tab completion. Ctrl+C at the kernel shell ends
-`sh`, not the program `sh` waits for, which keeps running (`kill` it from
-`sh`, or `kill` in the kernel shell).
+`sh -c "line"` runs one line, `sh file [words]` a file's lines, with the words as
+`$1` to `$9` (no `if` or loops). Lines are typed as in the kernel shell: arrows,
+Home, End, the last 16 lines with Up, and Tab for commands and paths. The prompt
+shows the directory.
+
+In a terminal of `desk`, Ctrl+C ends the program that runs and what is left of the
+line (`$?` is 130). Without `desk`, Ctrl+C ends `sh`, not the program `sh` waits
+for, which keeps running (`kill` it from `sh`, or `kill` in the kernel shell).

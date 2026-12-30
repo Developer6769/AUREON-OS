@@ -275,7 +275,7 @@ def keys_for(text: str) -> tuple[str, ...]:
 # command's output. The next prompt follows on the same line as the next
 # command, so each step starts with "aureon> ".
 PROMPT = "aureon> "
-SH_PROMPT = "sh$ "  # /bin/sh's
+SH_PROMPT = "sh:/$ "  # /bin/sh's, in the root directory
 # What the clear command writes to serial: erase the screen, cursor home.
 CLEAR = "\x1b[2J\x1b[H"
 
@@ -1190,6 +1190,22 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("nope; echo status $?") + ("ret",), [
         lit(f"{SH_PROMPT}nope; echo status $?"), lit("sh: nope: not found"), lit("status 127")]),
     (keys_for("ls /sbin") + ("ret",), [lit(f"{SH_PROMPT}ls /sbin"), lit("init")]),
+    # Editing with the arrows, the line before with Up, names finished with Tab, a
+    # line given up with nothing run, && and ||, wildcards, a script with words.
+    (keys_for("eco two") + ("home", "right", "right") + keys_for("h") + ("ret",), [
+        lit(f"{SH_PROMPT}echo two"), lit("two")]),
+    (("up",) + keys_for(" more") + ("ret",), [lit(f"{SH_PROMPT}echo two more"), lit("two more")]),
+    (keys_for("whoa") + ("tab", "backspace") + keys_for("; cat /tmp/sh") + ("tab", "ret"), [
+        lit(f"{SH_PROMPT}whoami; cat /tmp/sh1"), lit("root"), lit("abc")]),
+    (keys_for("nope 2 || echo a && echo b; echo ok && echo c || echo d") + ("ret",), [
+        lit(f"{SH_PROMPT}nope 2 || echo a && echo b; echo ok && echo c || echo d"),
+        lit("sh: nope: not found"), lit("a"), lit("b"), lit("ok"), lit("c")]),
+    (keys_for("mkdir /tmp/g; cd /tmp/g; echo 'echo $1-$2 # no' > b.sh; echo x > a.sh") + ("ret",), [
+        lit(f"{SH_PROMPT}mkdir /tmp/g; cd /tmp/g; echo 'echo $1-$2 # no' > b.sh; echo x > a.sh")]),
+    (keys_for("echo *.sh '*.sh' *.no; ls *.sh; sh b.sh one two") + ("ret",), [
+        lit("sh:/tmp/g$ echo *.sh '*.sh' *.no; ls *.sh; sh b.sh one two"),
+        lit("a.sh b.sh *.sh *.no"), lit("a.sh"), lit("b.sh"), lit("one-two")]),
+    (keys_for("rm *; cd -; rm /tmp/g") + ("ret",), [lit("sh:/tmp/g$ rm *; cd -; rm /tmp/g")]),
     (keys_for("mkdir /tmp/shd; cp /tmp/sh1 /tmp/shd/g; mv /tmp/shd/g /tmp/shd/h; ls /tmp/shd")
      + ("ret",), [
         lit(f"{SH_PROMPT}mkdir /tmp/shd; cp /tmp/sh1 /tmp/shd/g; mv /tmp/shd/g /tmp/shd/h; "
@@ -2006,6 +2022,17 @@ DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         FrontCheck("the desktop"), "ctrl-q"), [
         lit("desk: 3 programs were open")]),
     (keys_for("cat /tmp/w") + ("ret",), [lit(f"{PROMPT}cat /tmp/w"), lit("from the window")]),
+    # Ctrl+C in a terminal ends the program there, which reads no keys, and all that
+    # is left of the line; not the shell, nor the one a second shell waits for.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((FrontCheck("sh 1"),) + keys_for("spin 99; echo no > /tmp/no") + ("ret",)
+     + ("shift",) * 6 + ("ctrl-c",) + keys_for("echo $? > /tmp/w") + ("ret",) + keys_for("sh") + ("ret",)
+     + keys_for("spin 99") + ("ret",) + ("shift",) * 6 + ("ctrl-c",)
+     + keys_for("echo in $? >> /tmp/w; exit") + ("ret",)
+     + keys_for("ls /tmp/no >> /tmp/w || echo out >> /tmp/w") + ("ret", "ctrl-c", "ctrl-q"),
+     [lit("desk: 1 program was open")]),
+    (keys_for("cat /tmp/w") + ("ret",), [
+        lit(f"{PROMPT}cat /tmp/w"), lit("130"), lit("in 130"), lit("out")]),
     (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
     # Ctrl+C is a key there. With no password any key opens the locked screen.
     ((FrontCheck("sh 1"), "ctrl-c", "meta_l-l", FrontCheck("the lock screen"), "x",

@@ -39,9 +39,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LINE_EDITOR_MAX        120 /* characters in a line */
-#define LINE_EDITOR_HISTORY    16  /* lines remembered */
-#define LINE_EDITOR_CANDIDATES 64  /* completions of a word other than the first */
+#ifndef LINE_EDITOR_MAX
+#define LINE_EDITOR_MAX 120 /* characters in a line; /bin/sh has more */
+#endif
+#define LINE_EDITOR_HISTORY    16 /* lines remembered */
+#define LINE_EDITOR_CANDIDATES 64 /* completions of a word other than the first */
 
 /*
  * Candidates to complete `word` (not the first of the line) with: whole

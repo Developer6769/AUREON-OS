@@ -65,6 +65,10 @@ struct window_memory {
     /* What was copied last, in any window; not for what a shell started. */
     unsigned int clip_length;
     char clip[WINDOW_CLIP_MAX];
+    /* In a terminal: the program that its shell waits for, 0 if none, and how
+     * often Ctrl+C was pressed meanwhile, which desk counts and the shell heeds. */
+    long waiting;
+    unsigned int interrupts;
     unsigned int pixels[WINDOW_HEIGHT_MAX][WINDOW_WIDTH_MAX]; /* 0x00RRGGBB */
 };
 

@@ -1699,6 +1699,10 @@ static void put(struct window *w, char c)
     } else if (c == '\r') {
         w->column = 0;
     } else if (c == '\b') {
+        if (w->column == 0 && w->row > 0) { /* a line that is typed may go over several */
+            w->row--;
+            w->column = w->columns;
+        }
         w->column = most(w->column - 1, 0);
     } else if (c == '\t') {
         w->column = least((w->column / 8 + 1) * 8, w->columns - 1);
@@ -2877,6 +2881,9 @@ static int handle_key(int typed)
         send_input(w, (struct window_input){.key = key});
     } else if (key == 'V' - '@') {
         paste_terminal(w);
+    } else if (key == 'C' - '@' && !w->hold && w->memory != NULL &&
+               *(volatile long *)&w->memory->waiting != 0) {
+        w->memory->interrupts++; /* for the shell: the program may read no keys */
     } else if (ready(1ul << w->to) > 0) {
         const char c = (char)key; /* dropped if the program reads nothing */
         write_fd(w->to, &c, 1);
