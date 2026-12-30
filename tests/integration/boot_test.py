@@ -1665,11 +1665,17 @@ def check_desktop(monitor: Path, captured: list[str], status: str) -> str | None
         return "the boot log has no [fb] line"
     height = int(size.group(2))
     dump = monitor.parent / "desktop.ppm"
-    monitor_command(monitor, f"screendump {dump}")
-    image = screen_text.read_ppm(dump)
-    shown = screen_text.read_cells(image, DESKTOP_TEXT_LEFT,
-                                   height - DESKTOP_BAR_HEIGHT + DESKTOP_TEXT_TOP, len(status),
-                                   REPO_ROOT / "drivers" / "video" / "font.c")
+    # The desktop asks a site on the internet when it opens, which may be slow.
+    deadline = time.monotonic() + 40
+    while True:
+        monitor_command(monitor, f"screendump {dump}")
+        image = screen_text.read_ppm(dump)
+        shown = screen_text.read_cells(image, DESKTOP_TEXT_LEFT,
+                                       height - DESKTOP_BAR_HEIGHT + DESKTOP_TEXT_TOP, len(status),
+                                       REPO_ROOT / "drivers" / "video" / "font.c")
+        if not shown.startswith("Weather  -  asking") or time.monotonic() > deadline:
+            break
+        time.sleep(1)
     return None if shown == status else f"the status bar reads {shown!r}, expected {status!r}"
 
 
