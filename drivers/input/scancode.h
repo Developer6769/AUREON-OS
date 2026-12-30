@@ -44,6 +44,7 @@
 #define KEY_RIGHT_SHIFT  0x36u
 #define KEY_LEFT_ALT     0x38u
 #define KEY_SPACE        0x39u
+#define KEY_F4           0x3eu
 #define KEY_CAPS_LOCK    0x3au
 #define KEY_KEYPAD_ENTER (SCANCODE_EXTENDED | 0x1cu)
 #define KEY_RIGHT_CTRL   (SCANCODE_EXTENDED | 0x1du)
@@ -78,6 +79,7 @@ struct key_event {
      * 0x1b. 0 for releases and for keys that type nothing.
      */
     char character;
+    uint8_t chord; /* KEY_CODE_SUPER... or KEY_CODE_ALT_... (key_codes.h) that it completes, or 0 */
 };
 
 struct scancode_decoder {
@@ -86,8 +88,10 @@ struct scancode_decoder {
     bool left_shift, right_shift;
     bool left_ctrl, right_ctrl;
     bool left_alt, right_alt;
-    bool caps_lock;      /* toggled state */
-    bool caps_lock_held; /* the key is down: its repeats do not toggle */
+    bool super, super_used; /* held; and another key was pressed meanwhile */
+    bool switching;         /* Tab was pressed with Alt, which is still held */
+    bool caps_lock;         /* toggled state */
+    bool caps_lock_held;    /* the key is down: its repeats do not toggle */
 };
 
 /* Start with no keys held and Caps Lock off. */
@@ -104,8 +108,8 @@ bool scancode_decode(struct scancode_decoder *decoder, uint8_t byte, struct key_
 /*
  * The byte to queue for `event`, for a line editor: the character it types,
  * or for a press of an arrow key, Home, End or Delete (the 0xe0 keys, not
- * the keypad's), its KEY_CODE_* from lib/text/key_codes.h. 0 for anything else,
- * releases included.
+ * the keypad's), its KEY_CODE_* from lib/text/key_codes.h; the chord it
+ * completes, which can be with a release. 0 for anything else.
  */
 uint8_t scancode_typed_byte(const struct key_event *event);
 

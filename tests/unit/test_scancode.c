@@ -319,8 +319,6 @@ static void test_typed_bytes(void)
     check_extended_typed_byte(&d, 0x53, KEY_CODE_DELETE);
     check_extended_typed_byte(&d, 0x49, KEY_CODE_PAGE_UP);
     check_extended_typed_byte(&d, 0x51, KEY_CODE_PAGE_DOWN);
-    check_extended_typed_byte(&d, 0x5b, KEY_CODE_SUPER);
-    check_extended_typed_byte(&d, 0x5c, KEY_CODE_SUPER);
 
     /* Without the prefix these are keypad digits, which type nothing. */
     const uint8_t keypad[] = {0x48, 0x50, 0x4b, 0x4d, 0x47, 0x4f, 0x53};
@@ -345,6 +343,48 @@ static void test_typed_bytes(void)
     }
 }
 
+/* The bytes that `count` scancode bytes queue, one after the other. */
+static void check_typed(const uint8_t *bytes, size_t count, const uint8_t *expected, size_t length)
+{
+    struct scancode_decoder d;
+    struct key_event event;
+    size_t n = 0;
+    scancode_decoder_init(&d);
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t typed =
+            scancode_decode(&d, bytes[i], &event) ? scancode_typed_byte(&event) : 0;
+        if (typed != 0) {
+            CHECK_EQ(typed, n < length ? expected[n] : 0);
+            n++;
+        }
+    }
+    CHECK_EQ(n, length);
+}
+#define CHECK_TYPED(bytes, expected) check_typed(bytes, sizeof(bytes), expected, sizeof(expected))
+
+static void test_chords(void)
+{
+    /* Super alone counts when released, however long it was held; twice. */
+    const uint8_t alone[] = {0xe0, 0x5b, 0xe0, 0x5b, 0xe0, 0xdb, 0xe0, 0x5c, 0xe0, 0xdc};
+    const uint8_t alone_typed[] = {KEY_CODE_SUPER, KEY_CODE_SUPER};
+    CHECK_TYPED(alone, alone_typed);
+    /* With other keys it is theirs: Left, E, Z; then an E of its own. */
+    const uint8_t with[] = {0xe0, 0x5b, 0xe0, 0x4b, 0xe0, 0xcb, 0x12,
+                            0x92, 0x2c, 0xac, 0xe0, 0xdb, 0x12, 0x92};
+    const uint8_t with_typed[] = {KEY_CODE_SUPER_LEFT, KEY_CODE_SUPER_A + 4, KEY_CODE_SUPER_A + 25,
+                                  'e'};
+    CHECK_TYPED(with, with_typed);
+    /* Alt+Tab twice, back once with Shift, Alt released; Tab alone after. */
+    const uint8_t tabs[] = {0x38, 0x0f, 0x8f, 0x0f, 0x8f, 0x2a, 0x0f, 0x8f, 0xaa, 0xb8, 0x0f, 0x8f};
+    const uint8_t tabs_typed[] = {KEY_CODE_ALT_TAB, KEY_CODE_ALT_TAB, KEY_CODE_ALT_TAB_BACK,
+                                  KEY_CODE_ALT_TAB_END, '\t'};
+    CHECK_TYPED(tabs, tabs_typed);
+    /* Alt+F4; Alt alone, and F4 alone, are nothing. */
+    const uint8_t close[] = {0x38, 0x3e, 0xbe, 0xb8, 0x38, 0xb8, 0x3e, 0xbe};
+    const uint8_t close_typed[] = {KEY_CODE_ALT_F4};
+    CHECK_TYPED(close, close_typed);
+}
+
 int main(void)
 {
     test_make_and_break();
@@ -358,5 +398,6 @@ int main(void)
     test_controller_responses_are_ignored();
     test_every_byte_is_safe();
     test_typed_bytes();
+    test_chords();
     UNIT_TEST_MAIN_END("scancode");
 }

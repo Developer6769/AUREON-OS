@@ -138,6 +138,47 @@ static char character_for(uint16_t key, uint8_t modifiers)
     return shifted ? layout_shifted[key] : plain;
 }
 
+/* The chord that a press or release of `key` completes, or 0. */
+static uint8_t chord_for(struct scancode_decoder *d, uint16_t key, bool pressed, uint8_t modifiers)
+{
+    if (key == KEY_LEFT_SUPER || key == KEY_RIGHT_SUPER) {
+        const bool alone = d->super && !d->super_used;
+        d->super_used = d->super_used && d->super; /* a held key repeats its press */
+        d->super = pressed;
+        return !pressed && alone ? KEY_CODE_SUPER : 0;
+    }
+    const bool alt = (modifiers & KEY_MOD_ALT) != 0;
+    if (d->switching && !alt) {
+        d->switching = false;
+        return KEY_CODE_ALT_TAB_END;
+    }
+    if (!pressed) {
+        return 0;
+    }
+    if (d->super) {
+        d->super_used = true;
+        switch (key) {
+        case KEY_UP:
+            return KEY_CODE_SUPER_UP;
+        case KEY_DOWN:
+            return KEY_CODE_SUPER_DOWN;
+        case KEY_LEFT:
+            return KEY_CODE_SUPER_LEFT;
+        case KEY_RIGHT:
+            return KEY_CODE_SUPER_RIGHT;
+        default:
+            return key < LAYOUT_SIZE && is_letter(layout_plain[key])
+                       ? (uint8_t)(KEY_CODE_SUPER_A + (layout_plain[key] - 'a'))
+                       : 0;
+        }
+    }
+    if (alt && key == KEY_TAB) {
+        d->switching = true;
+        return (modifiers & KEY_MOD_SHIFT) != 0 ? KEY_CODE_ALT_TAB_BACK : KEY_CODE_ALT_TAB;
+    }
+    return alt && key == KEY_F4 ? KEY_CODE_ALT_F4 : 0;
+}
+
 bool scancode_decode(struct scancode_decoder *decoder, uint8_t byte, struct key_event *event)
 {
     if (decoder->pause_remaining > 0) {
@@ -182,19 +223,21 @@ bool scancode_decode(struct scancode_decoder *decoder, uint8_t byte, struct key_
 
     track_modifiers(decoder, key, pressed);
     const uint8_t modifiers = modifiers_of(decoder);
+    const uint8_t chord = chord_for(decoder, key, pressed, modifiers);
     *event = (struct key_event){
         .key = key,
         .pressed = pressed,
         .modifiers = modifiers,
-        .character = pressed ? character_for(key, modifiers) : 0,
+        .character = pressed && chord == 0 ? character_for(key, modifiers) : 0,
+        .chord = chord,
     };
     return true;
 }
 
 uint8_t scancode_typed_byte(const struct key_event *event)
 {
-    if (!event->pressed) {
-        return 0;
+    if (event->chord != 0 || !event->pressed) {
+        return event->chord;
     }
     switch (event->key) {
     case KEY_UP:
@@ -215,9 +258,6 @@ uint8_t scancode_typed_byte(const struct key_event *event)
         return KEY_CODE_PAGE_UP;
     case KEY_PAGE_DOWN:
         return KEY_CODE_PAGE_DOWN;
-    case KEY_LEFT_SUPER:
-    case KEY_RIGHT_SUPER:
-        return KEY_CODE_SUPER;
     default:
         return (uint8_t)event->character;
     }

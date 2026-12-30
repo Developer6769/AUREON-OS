@@ -2583,6 +2583,7 @@ static void files_key(char key)
 /* Handle a key. False to leave the desktop. */
 static bool handle_key(char key)
 {
+    key = (uint8_t)key == KEY_CODE_ALT_TAB ? '\t' : key;
     const uint8_t k = (uint8_t)key;
     if (confirming != NOTHING) {
         confirm(key);
