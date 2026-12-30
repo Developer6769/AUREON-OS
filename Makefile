@@ -62,6 +62,9 @@ KERNEL_SRCS := \
 	kernel/process/users.c \
 	kernel/fs/vfs.c \
 	kernel/fs/mount.c \
+	kernel/fs/vfs_ram.c \
+	kernel/fs/vfs_disk.c \
+	kernel/fs/vfs_made.c \
 	kernel/fs/procfs.c \
 	kernel/fs/devfs.c \
 	kernel/fs/boot_files.c \

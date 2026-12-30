@@ -1,8 +1,9 @@
 /*
  * kernel/fs/vfs.h - One tree of files over the filesystems the kernel has.
  *
- * The tree lives in memory (lib/fs/ramfs.h), and the SATA disk's FAT32
- * filesystem (lib/fs/fat.h), when there is one, appears under /disk. Every
+ * The tree lives in memory (lib/fs/ramfs.h), and the disk's FAT or ext2, when
+ * there is one, is mounted at /disk (kernel/fs/mount.h: the mounts, and what a
+ * file system provides). Every
  * path given here is canonical and absolute (see lib/fs/path.h); the shell
  * resolves what is typed against its current directory first.
  *
@@ -27,7 +28,6 @@
 
 #include "lib/fs/fat.h"
 #include "lib/fs/path.h"
-#include "lib/fs/ramfs.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -70,6 +70,8 @@ struct vfs_stat {
 #define VFS_WRITE  2u
 #define VFS_SEARCH 1u /* pass through a directory */
 #define VFS_STICKY 01000u
+
+struct vfs_mount;
 
 typedef void (*vfs_list_fn)(void *context, const char *name, bool directory, uint64_t size);
 
@@ -142,9 +144,11 @@ enum vfs_error vfs_read(const char *path, uint64_t offset, void *buffer, size_t 
  */
 struct vfs_file {
     char path[PATH_MAX_LENGTH + 1]; /* "": not open */
-    struct ramfs_node *node;        /* held, if it is in memory */
-    bool made_on_read;              /* in /proc or /dev: by name alone */
-    bool gone;                      /* removed from the disk */
+    const struct vfs_mount *mount;  /* the one it is on; not valid once gone */
+    const char *inside;             /* its path there: a part of `path`, or "/" */
+    void *node;                     /* held, if its file system can (memory) */
+    bool made;                      /* in /proc or /dev: by name alone */
+    bool gone;                      /* removed from the disk, or unmounted */
     struct vfs_file *next;          /* all that are open */
 };
 
