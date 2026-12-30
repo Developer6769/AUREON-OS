@@ -76,6 +76,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 52 | `share` | length | a new region of zeroed memory, at most 8 MiB, that `spawn_shared` can hand on; its address. All its pages are there from the start and count for each program that has it; `munmap` gives it back; -9 without room, -3 for a bad length |
 | 53 | `shared` | length | the address of the region the program was started with, its length into a 64-bit word; -3 if there is none (any more) |
 | 54 | `spawn_shared` | path, argv, io | as `spawn_io`, with a fourth word in `io`: one of the caller's own shared regions, which the program then has too; -3 if it is not one |
+| 55 | `power` | restart | turns the machine off, or restarts it if `restart` is not 0; -12 without the screen: only what the person at the machine is looking at may |
 
 A picture is six 64-bit words: `pixels` (0x00RRGGBB, 32 bits each, row by
 row), `stride` (pixels from one row to the next), `x`, `y`, `width`,

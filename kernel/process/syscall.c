@@ -13,6 +13,7 @@
 #include "kernel/fs/vfs.h"
 #include "kernel/net/net.h"
 #include "kernel/net/tcp.h"
+#include "kernel/power/power.h"
 #include "kernel/process/pipe.h"
 #include "kernel/process/process.h"
 #include "kernel/process/usercopy.h"
@@ -1478,6 +1479,18 @@ void syscall_dispatch(struct interrupt_frame *frame)
     case SYS_SPAWN_SHARED:
         result = sys_spawn_io(frame->rdi, frame->rsi, frame->rdx, true);
         break;
+    case SYS_POWER:
+        /* Who has the screen is who sits at the machine, and could type
+         * `shutdown` in the shell. */
+        if (!screen_mine()) {
+            result = SYSCALL_ERROR_DENIED;
+            break;
+        }
+        console_write(frame->rdi != 0 ? "[power] restarting\n" : "[power] powering off\n");
+        if (frame->rdi != 0) {
+            power_restart();
+        }
+        power_off();
     case SYS_READY:
         result = ready_pipes(frame->rdi);
         break;

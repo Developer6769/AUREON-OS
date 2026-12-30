@@ -66,6 +66,7 @@
 #define SYS_SHARE        52
 #define SYS_SHARED       53
 #define SYS_SPAWN_SHARED 54
+#define SYS_POWER        55
 
 /* Rights restrict_rights() gives up. */
 #define DENY_WRITE   1ul /* changing files */
@@ -521,6 +522,12 @@ struct event {
 static inline long wait_event(struct event *e)
 {
     return syscall3(SYS_EVENT, (long)e, 0, 0);
+}
+
+/* Turn the machine off, or restart it; ERR_DENIED without the screen. */
+static inline long power(int restart)
+{
+    return syscall3(SYS_POWER, restart, 0, 0);
 }
 
 /* Which of the pipe ends in the bits `fds` would not make a read, or the

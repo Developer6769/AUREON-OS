@@ -78,6 +78,9 @@
 #define SYS_SHARED       53 /* shared(length): the region this program was started with */
 #define SYS_SPAWN_SHARED 54 /* spawn_shared(path, argv, io): spawn_io, and hand a region over */
 
+/* The machine. */
+#define SYS_POWER 55 /* power(restart): off, or on again; for the program that has the screen */
+
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)
 #define SYSCALL_ERROR_ARGUMENTS   (-3)  /* spawn: no argv[0], too many or too long */

@@ -7,7 +7,8 @@
  * "files", breaks each rule of open files once; with "images", starts
  * program files made to do harm; with "on-disk", writes at offsets of
  * a file on the disk; with "loop", never enters the kernel again; with
- * "many", runs 40 programs at once.
+ * "many", runs 40 programs at once; with "power", tries to turn the machine
+ * off.
  */
 #include "aureon.h"
 #include "window.h"
@@ -303,6 +304,10 @@ int main(int argc, char **argv)
     print("fault: about to break the rules (");
     print(what);
     print(")\n");
+    if (strcmp(what, "power") == 0) { /* without the screen */
+        print_error("fault", "power", power(0));
+        return 1;
+    }
     if (what[0] == 'p') {
         return bad_pointers();
     }

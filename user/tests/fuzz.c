@@ -130,7 +130,7 @@ static int guards_whole(void)
 static int run(void)
 {
     /* READ_KEY, POLL_KEY, READ_IN, WAIT, ACCEPT, SLEEP, EXIT, WRITE, CLEAR, MOVE_CURSOR,
-     * RESTRICT are not here; PIPE has its own case below. */
+     * RESTRICT and POWER are not here; PIPE has its own case below. */
     static const unsigned char calls[] = {
         SYS_TIME,        SYS_GETPID,  SYS_YIELD,       SYS_READ_FILE,    SYS_WRITE_FILE,
         SYS_APPEND_FILE, SYS_LIST,    SYS_SCREEN_SIZE, SYS_SPAWN,        SYS_OPEN,

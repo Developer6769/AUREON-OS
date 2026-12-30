@@ -101,6 +101,9 @@ Each program runs in ring 3, in its own address space, with one thread:
   starts, takes only pixels, a flag and a counter from it, and checks the
   counter; it never waits for a program (`fault window` writes nonsense there,
   floods its output and hangs). A window's title is `desk`'s, not the program's.
+- **Turning the machine off** (`power`) is for the program that has the screen, which
+  the person at the machine sees; not for one in the background or in a window of
+  `desk`, nor for one that gave up the screen (`fault power`).
 - **The last page of the lower half** (`0x7ffffffff000`) is never mapped. A
   system call in its last two bytes would have to return to
   `0x800000000000`; that is not an address, and `iretq` would fault in the
