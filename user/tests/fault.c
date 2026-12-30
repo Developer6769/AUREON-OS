@@ -8,7 +8,7 @@
  * program files made to do harm; with "on-disk", writes at offsets of
  * a file on the disk; with "loop", never enters the kernel again; with
  * "many", runs 40 programs at once; with "power", tries to turn the machine
- * off.
+ * off; with "hang", keeps the screen and reads no key.
  */
 #include "aureon.h"
 #include "window.h"
@@ -307,6 +307,17 @@ int main(int argc, char **argv)
     if (strcmp(what, "power") == 0) { /* without the screen */
         print_error("fault", "power", power(0));
         return 1;
+    }
+    if (strcmp(what, "hang") == 0) { /* with the screen, and Ctrl+C a key it never reads */
+        unsigned long size[2];
+        print_error("fault", "password", check_password("x"));
+        if (take_screen_keys(size, 3) != ERR_ARGUMENTS ||
+            take_screen_keys(size, CTRL_C_IS_KEY) != 0) {
+            return 1;
+        }
+        for (;;) {
+            sleep_ms(1000);
+        }
     }
     if (what[0] == 'p') {
         return bad_pointers();

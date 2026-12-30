@@ -69,7 +69,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 45 | `udp_receive` | fd, datagram | waits at most `timeout_ms` (0: no limit) for a datagram, puts it in `data` (what is beyond `size` is dropped) and its sender in `address` and `port`; its size, or -10 |
 | 46 | `ping` | echo | sends an ICMP echo request and waits for its reply; 0, or -10 if none came (or 8 are waited for already) |
 | 47 | `timeout` | fd, ms | a `read` of connection `fd` that gets nothing for `ms` fails with -10 (0: it waits on); 0 |
-| 48 | `screen` | size | takes the whole screen; its width and height, two 64-bit words. -13 while something else has it. 0 as the address gives it back, and so does the program's end. -12 for a program that is not in front: the one the shell waits for, or started by it with every program between them still running |
+| 48 | `screen` | size, keys | takes the whole screen; with `keys` 0 Ctrl+C ends the program, with 1 it is a key (3) for `event`, but ends it if pressed again before that was read, with 2 it is only ever a key (a locked screen); who has it can call again to change that; its width and height, two 64-bit words. -13 while something else has it. 0 as the address gives it back, and so does the program's end. -12 for a program that is not in front: the one the shell waits for, or started by it with every program between them still running |
 | 49 | `draw` | picture | copies pixels to the screen; -12 without the screen, -3 if they would not all lie on it |
 | 50 | `event` | event | waits for a key, the mouse or a pipe; 1, or 0 after the time; -12 without the screen |
 | 51 | `ready` | fds | which of the pipe ends in the bits `fds` (bit n: descriptor n) would not make a `read`, or the `write_fd` of one byte, wait, in the same bits; -6 if one is not a pipe |
@@ -77,6 +77,7 @@ spawner's when it started, then wherever its own `chdir` moves it.
 | 53 | `shared` | length | the address of the region the program was started with, its length into a 64-bit word; -3 if there is none (any more) |
 | 54 | `spawn_shared` | path, argv, io | as `spawn_io`, with a fourth word in `io`: one of the caller's own shared regions, which the program then has too; -3 if it is not one |
 | 55 | `power` | restart | turns the machine off, or restarts it if `restart` is not 0; -12 without the screen: only what the person at the machine is looking at may |
+| 56 | `password` | text | 1 if it is the password of the user the program runs as, 0 a second later if not; with 0 as the address, whether there is one; -12 without the screen |
 
 A picture is six 64-bit words: `pixels` (0x00RRGGBB, 32 bits each, row by
 row), `stride` (pixels from one row to the next), `x`, `y`, `width`,

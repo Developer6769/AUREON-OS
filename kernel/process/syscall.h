@@ -69,7 +69,9 @@
 #define SYS_PING        46 /* ping(echo): an ICMP echo request, and wait for the reply */
 #define SYS_TIMEOUT     47 /* timeout(fd, ms): how long a read of a connection waits */
 /* The whole screen, for one program at a time (kernel/ui/screen.h). */
-#define SYS_SCREEN 48 /* screen(size): take it; its width and height. 0: give it back */
+/* screen(size, keys): take it; its width and height. 0: give it back. `keys`,
+ * which it can change later, is what Ctrl+C is (enum keyboard_interrupt). */
+#define SYS_SCREEN 48
 #define SYS_DRAW   49 /* draw(picture): pixels onto it */
 #define SYS_EVENT  50 /* event(event): wait for a key, the mouse or a pipe */
 #define SYS_READY  51 /* ready(fds): which pipes would not make a read or a byte's write wait */
@@ -80,6 +82,10 @@
 
 /* The machine. */
 #define SYS_POWER 55 /* power(restart): off, or on again; for the program that has the screen */
+
+/* password(text): whether it is the user's own, a second later if not; with 0,
+ * whether there is one. For the program that has the screen. */
+#define SYS_PASSWORD 56
 
 #define SYSCALL_ERROR_BAD_CALL    (-1)
 #define SYSCALL_ERROR_BAD_ADDRESS (-2)

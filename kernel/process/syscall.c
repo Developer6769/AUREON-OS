@@ -973,6 +973,25 @@ static int64_t sys_getuser(uint64_t name_address)
     return uid;
 }
 
+/* Only for the program that has the screen, one guess at a time: others are not
+ * asked for it by the person at the machine. */
+static int64_t sys_password(uint64_t text)
+{
+    char password[USERS_PASSWORD_MAX + 1];
+    if (!screen_mine()) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    if (text == 0) {
+        return users_have_password();
+    }
+    if (!copy_string_from_user(password, text, sizeof password)) {
+        return SYSCALL_ERROR_BAD_ADDRESS;
+    }
+    const bool right = users_check_password(password);
+    memset(password, 0, sizeof password);
+    return right;
+}
+
 /* End child `id` (see sched_kill()): it exits with status 137. */
 static int64_t sys_kill(uint64_t id)
 {
@@ -1162,11 +1181,14 @@ static int64_t sys_screen_size(void)
     return (int64_t)(columns << 16 | rows);
 }
 
-static int64_t sys_screen(uint64_t out)
+static int64_t sys_screen(uint64_t out, uint64_t keys)
 {
     if (out == 0) {
         screen_give(sched_current_id());
         return 0;
+    }
+    if (keys > KEYBOARD_INTERRUPT_NEVER) {
+        return SYSCALL_ERROR_ARGUMENTS;
     }
     if (!user_range(out, 16, true)) {
         return SYSCALL_ERROR_BAD_ADDRESS;
@@ -1181,6 +1203,11 @@ static int64_t sys_screen(uint64_t out)
         screen_give(sched_current_id());
         return SYSCALL_ERROR_DENIED;
     }
+    if (!screen_begin()) {
+        return SYSCALL_ERROR_DENIED;
+    }
+    keyboard_set_interrupt((enum keyboard_interrupt)keys);
+    screen_end();
     const struct framebuffer_info *fb = framebuffer_get();
     const uint64_t size[2] = {fb->width, fb->height};
     return copy_to_user(out, size, sizeof size) ? 0 : SYSCALL_ERROR_BAD_ADDRESS;
@@ -1279,7 +1306,7 @@ static int64_t sys_event(uint64_t address)
             break;
         }
         const bool used = screen_mouse_take(&mouse);
-        typed = keyboard_read_char(&key);
+        typed = keyboard_read_key(&key);
         screen_end();
         happened = typed || used || ready_pipes(e.fds) != 0;
         const uint64_t waited = pit_ticks() - start;
@@ -1462,7 +1489,7 @@ void syscall_dispatch(struct interrupt_frame *frame)
         result = sys_timeout(frame->rdi, frame->rsi);
         break;
     case SYS_SCREEN:
-        result = sys_screen(frame->rdi);
+        result = sys_screen(frame->rdi, frame->rsi);
         break;
     case SYS_DRAW:
         result = sys_draw(frame->rdi);
@@ -1491,6 +1518,9 @@ void syscall_dispatch(struct interrupt_frame *frame)
             power_restart();
         }
         power_off();
+    case SYS_PASSWORD:
+        result = sys_password(frame->rdi);
+        break;
     case SYS_READY:
         result = ready_pipes(frame->rdi);
         break;

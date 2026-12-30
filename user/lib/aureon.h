@@ -67,6 +67,7 @@
 #define SYS_SHARED       53
 #define SYS_SPAWN_SHARED 54
 #define SYS_POWER        55
+#define SYS_PASSWORD     56
 
 /* Rights restrict_rights() gives up. */
 #define DENY_WRITE   1ul /* changing files */
@@ -489,6 +490,22 @@ static inline long timeout(long fd, unsigned long ms)
 static inline long take_screen(unsigned long size[2])
 {
     return syscall3(SYS_SCREEN, (long)size, 0, 0);
+}
+
+/* The same, or a change for who has it: what Ctrl+C does. */
+#define CTRL_C_ENDS   0 /* this program, as take_screen() has it */
+#define CTRL_C_IS_KEY 1 /* a key, 3; pressed again before that is read, it ends the program */
+#define CTRL_C_NEVER  2 /* only ever a key: the screen is locked */
+static inline long take_screen_keys(unsigned long size[2], int ctrl_c)
+{
+    return syscall3(SYS_SCREEN, (long)size, ctrl_c, 0);
+}
+
+/* 1 if `text` is the user's own password, 0 if not, a second later; with NULL,
+ * whether there is one. ERR_DENIED without the screen. */
+static inline long check_password(const char *text)
+{
+    return syscall3(SYS_PASSWORD, (long)text, 0, 0);
 }
 
 static inline void give_screen(void)

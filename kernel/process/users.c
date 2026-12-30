@@ -17,7 +17,6 @@
 
 #define ACCOUNTS_DIRECTORY VFS_DISK_PATH "/etc"
 #define ACCOUNTS_PATH      ACCOUNTS_DIRECTORY "/accounts"
-#define PASSWORD_MAX       63
 #define HASH_ITERATIONS    50000u /* kept with each password, so it can grow */
 
 static struct accounts accounts; /* changed by the shell's thread only */
@@ -224,22 +223,46 @@ static bool read_line(const char *prompt, bool echo, char *out, size_t size, use
 static bool right_password(const char *name, const char *password)
 {
     /* An unknown name takes as long as a known one. */
-    static const struct account nobody = {.iterations = HASH_ITERATIONS};
+    struct account a = {.iterations = HASH_ITERATIONS};
+    const bool enabled = spin_lock_irqsave(&accounts_lock);
     const struct account *account = accounts_find(&accounts, name);
-    const struct account *a = account != NULL ? account : &nobody;
+    const bool known = account != NULL;
+    if (known) {
+        a = *account;
+    }
+    spin_unlock_irqrestore(&accounts_lock, enabled);
     uint8_t hash[SHA256_DIGEST_SIZE];
-    sha256_pbkdf2(password, a->salt, sizeof a->salt, a->iterations, hash);
+    sha256_pbkdf2(password, a.salt, sizeof a.salt, a.iterations, hash);
     uint8_t different = 0;
     for (size_t i = 0; i < sizeof hash; i++) {
-        different |= hash[i] ^ a->hash[i];
+        different |= hash[i] ^ a.hash[i];
     }
-    return account != NULL && different == 0;
+    return known && different == 0;
+}
+
+bool users_have_password(void)
+{
+    char name[ACCOUNT_NAME_MAX + 1];
+    uint32_t uid;
+    users_name(sched_current_uid(), name);
+    return users_find(name, &uid);
+}
+
+bool users_check_password(const char *password)
+{
+    char name[ACCOUNT_NAME_MAX + 1];
+    users_name(sched_current_uid(), name);
+    const bool right = right_password(name, password);
+    if (!right) {
+        sched_sleep(1000000000u / pit_tick_length_ns()); /* a second a guess */
+    }
+    return right;
 }
 
 /* Ask for a new password twice, and hash it into *made. */
 static bool new_password(const char *command, struct account *made, users_key_fn read_key)
 {
-    char first[PASSWORD_MAX + 1], second[PASSWORD_MAX + 1];
+    char first[USERS_PASSWORD_MAX + 1], second[USERS_PASSWORD_MAX + 1];
     const char *problem = NULL;
     if (!read_line("new password: ", false, first, sizeof first, read_key) || first[0] == '\0') {
         problem = ": nothing changed\n";
@@ -270,7 +293,7 @@ void users_login(const char *name, users_key_fn read_key)
     become(0); /* the previous user's programs end before a password is typed */
     /* Nobody is in yet: the thread is root's, but runs only this. */
     for (;;) {
-        char typed[ACCOUNT_NAME_MAX + 1], password[PASSWORD_MAX + 1];
+        char typed[ACCOUNT_NAME_MAX + 1], password[USERS_PASSWORD_MAX + 1];
         if (name == NULL) {
             if (!read_line("login: ", true, typed, sizeof typed, read_key) || typed[0] == '\0') {
                 continue;
@@ -321,7 +344,7 @@ void users_command_passwd(const char *name, users_key_fn read_key)
         return;
     }
     if (uid != 0) {
-        char password[PASSWORD_MAX + 1];
+        char password[USERS_PASSWORD_MAX + 1];
         const bool right =
             read_line("current password: ", false, password, sizeof password, read_key) &&
             right_password(name, password);

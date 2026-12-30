@@ -10,7 +10,7 @@
  * in sched_kill(), and the shell's own commands in kernel/ui/shell.c. All of
  * them go by sched_current_uid().
  *
- * users_find() and users_name() are for any thread; the rest for the
+ * users_find(), users_name() and the two about a password are for any thread; the rest for the
  * shell's.
  */
 #ifndef AUREON_KERNEL_USERS_H
@@ -20,6 +20,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
+#define USERS_PASSWORD_MAX 63
 
 /* Waits for a key. */
 typedef char (*users_key_fn)(void);
@@ -38,6 +40,11 @@ bool users_find(const char *name, uint32_t *uid);
 
 /* The name of id `uid`: "root" for 0, "?" for an unknown one. */
 void users_name(uint32_t uid, char name[ACCOUNT_NAME_MAX + 1]);
+
+/* Whether the calling thread's user has a password; whether this is it, a
+ * second later if it is not. */
+bool users_have_password(void);
+bool users_check_password(const char *password);
 
 /* The calling thread's user's home directory, and a directory of that
  * user's own in memory, for the shell's pipes. */
