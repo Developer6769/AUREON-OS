@@ -283,6 +283,9 @@ bool net_udp_parse(const uint8_t *data, size_t size, net_ip source, net_ip desti
     }
     udp->source_port = net_get16(data);
     udp->destination_port = net_get16(data + 2);
+    if (udp->destination_port == 0) {
+        return false; /* no one's port: the receiver marks a free slot with it */
+    }
     udp->payload = data + NET_UDP_HEADER;
     udp->payload_size = length - NET_UDP_HEADER;
     return true;

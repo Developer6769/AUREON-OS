@@ -162,6 +162,8 @@ static void test_udp(void)
     CHECK_EQ(net_udp_parse(packet, n - 1, 0x0a00020f, 0x0a000203, &udp), false);
     net_put16(packet + 6, 0); /* no checksum */
     CHECK_EQ(net_udp_parse(packet, n, 1, 2, &udp), true);
+    net_put16(packet + 2, 0); /* to port 0 */
+    CHECK_EQ(net_udp_parse(packet, n, 1, 2, &udp), false);
     CHECK_EQ(net_udp_build(packet, 10, 1, 2, 3, 4, 5), 0);
 }
 
