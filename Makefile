@@ -196,6 +196,7 @@ UNIT_TEST_LINK_test_outline := lib/font/font.c lib/font/fonts.c
 UNIT_TEST_LINK_test_aurora := lib/art/aurora.c lib/art/pixel_art.c
 UNIT_TEST_LINK_test_decimal := lib/number/decimal.c
 UNIT_TEST_LINK_test_sheet := lib/office/sheet.c lib/number/decimal.c
+UNIT_TEST_LINK_test_rich := lib/office/rich.c
 UNIT_TEST_LINK_test_args := lib/text/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
 UNIT_TEST_LINK_test_text_grid := drivers/video/text_grid.c
