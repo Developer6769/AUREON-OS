@@ -116,7 +116,7 @@ void canvas_shadow(struct canvas *c, struct rectangle r, int reach, int alpha)
 
 /* Characters that were drawn before, for a few styles. When there is no room
  * for more, all are forgotten. */
-#define STYLES     8
+#define STYLES     16
 #define POOL       (256 * 1024)
 #define GLYPH_ROOM (96 * 96)
 

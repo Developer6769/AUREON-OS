@@ -31,7 +31,8 @@ static const struct font_point points[] = {
 };
 static const struct font_glyph glyphs[FONT_CHARS] = {
     {0, 0, 8}, {0, 8, 10}, {8, 3, 16}, {11, 3, 32}};
-static const struct font simple = {32, 24, 8, points, glyphs};
+static const struct font simple = {32, 24, 8, points, glyphs, 0};
+static const struct font slanted = {32, 24, 8, points, glyphs, 128};
 
 static int covered(const struct font_image *image)
 {
@@ -65,6 +66,12 @@ int main(void)
     CHECK_EQ(pixels[2], 64);
     CHECK_EQ(pixels[3], 160);
 
+    /* Slanted, its top is a pixel to the right; as much is inside. */
+    CHECK_EQ(font_draw(&slanted, '!', size, pixels, scratch, ROOM, &image), true);
+    CHECK_EQ(image.width, 4);
+    const int inside = covered(&image);
+    CHECK_EQ(inside >= 755 && inside <= 770, true);
+
     /* Half of 4 by 4 pixels; the diagonal cuts pixels in two. */
     CHECK_EQ(font_draw(&simple, '"', size, pixels, scratch, ROOM, &image), true);
     CHECK_EQ(image.width, 4);
@@ -88,10 +95,11 @@ int main(void)
 
     /* The real fonts: every character at every size stays inside its box, and
      * has something to see in it. */
-    static const struct font *const fonts[] = {&font_ui, &font_ui_bold, &font_mono};
+    static const struct font *const fonts[] = {&font_ui, &font_ui_bold, &font_mono, &font_ui_italic,
+                                               &font_ui_bold_italic};
     int empty = 0, over = 0, refused = 0, outside = 0;
     pixels[ROOM] = 0xa5;
-    for (int f = 0; f < 3; f++) {
+    for (int f = 0; f < 5; f++) {
         for (int s = 6 * 64; s <= 96 * 64; s += 61) {
             for (char c = ' '; c <= '~'; c++) {
                 refused += !font_draw(fonts[f], c, s, pixels, scratch, ROOM, &image);

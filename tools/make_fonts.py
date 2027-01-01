@@ -57,8 +57,10 @@ def write_font(name, path):
     # Selawik's own numbers leave out the ends of g, j and |.
     ascent = max(font["hhea"].ascent, max(y for _, y, _ in points))
     descent = max(-font["hhea"].descent, -min(y for _, y, _ in points))
-    print(f"const struct font {name} = {{{font['head'].unitsPerEm}, {ascent}, {descent}, "
-          f"{name}_points, {name}_glyphs}};\n")
+    head = (f"{font['head'].unitsPerEm}, {ascent}, {descent}, "
+            f"{name}_points, {name}_glyphs")
+    print(f"const struct font {name} = {{{head}, 0}};\n")
+    return head
 
 
 print("""/*
@@ -73,5 +75,8 @@ print("""/*
 
 /* clang-format off */
 """)
+heads = {}
 for font_name, font_path in zip(("font_ui", "font_ui_bold", "font_mono"), sys.argv[1:], strict=True):
-    write_font(font_name, font_path)
+    heads[font_name] = write_font(font_name, font_path)
+for font_name in ("font_ui", "font_ui_bold"):
+    print(f"const struct font {font_name}_italic = {{{heads[font_name]}, 50}};")

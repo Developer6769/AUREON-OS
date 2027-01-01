@@ -104,6 +104,11 @@ static void add_curve(const struct canvas *to, struct spot a, struct spot pull, 
     }
 }
 
+static int x_of(const struct font *font, const struct font_point *point)
+{
+    return point->x + floor_div((int64_t)point->y * font->slant, 256);
+}
+
 bool font_draw(const struct font *font, char c, int size, uint8_t *coverage, int32_t *scratch,
                int room, struct font_image *image)
 {
@@ -113,10 +118,11 @@ bool font_draw(const struct font *font, char c, int size, uint8_t *coverage, int
     if (glyph->count == 0) {
         return true;
     }
-    int left = points[0].x, right = left, low = points[0].y, high = low;
+    int left = x_of(font, points), right = left, low = points[0].y, high = low;
     for (size_t i = 1; i < glyph->count; i++) {
-        left = points[i].x < left ? points[i].x : left;
-        right = points[i].x > right ? points[i].x : right;
+        const int x = x_of(font, &points[i]);
+        left = x < left ? x : left;
+        right = x > right ? x : right;
         low = points[i].y < low ? points[i].y : low;
         high = points[i].y > high ? points[i].y : high;
     }
@@ -138,7 +144,7 @@ bool font_draw(const struct font *font, char c, int size, uint8_t *coverage, int
     bool begins = true, curved = false;
     for (size_t i = 0; i < glyph->count; i++) {
         const struct spot spot = {
-            floor_div((int64_t)points[i].x * size * ONE, pixel) - image->left * ONE,
+            floor_div((int64_t)x_of(font, &points[i]) * size * ONE, pixel) - image->left * ONE,
             image->top * ONE - floor_div((int64_t)points[i].y * size * ONE, pixel)};
         if (begins) {
             start = at = spot;

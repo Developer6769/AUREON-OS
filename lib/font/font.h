@@ -36,9 +36,11 @@ struct font {
     uint16_t units, ascent, descent;
     const struct font_point *points;
     const struct font_glyph *glyphs;
+    int slant; /* how far to the right 256 units up are */
 };
 
 extern const struct font font_ui, font_ui_bold, font_mono;
+extern const struct font font_ui_italic, font_ui_bold_italic; /* the first two, slanted */
 
 /* Where a character's pixels are, from the pen on the line it stands on. */
 struct font_image {

@@ -482,7 +482,7 @@ static const struct font_glyph font_ui_glyphs[FONT_CHARS] = {
     {2453, 28, 694}, {2481, 31, 1159}, {2512, 16, 981}, {2528, 40, 1480}, {2568, 14, 940}, {2582, 24, 991},
     {2606, 10, 926}, {2616, 28, 618}, {2644, 4, 490}, {2648, 28, 618}, {2676, 34, 1401},
 };
-const struct font font_ui = {2048, 2027, 482, font_ui_points, font_ui_glyphs};
+const struct font font_ui = {2048, 2027, 482, font_ui_points, font_ui_glyphs, 0};
 
 static const struct font_point font_ui_bold_points[] = {
     {206, 1434, 1}, {444, 1434, 1}, {425, 417, 1}, {224, 417, 3}, {213, 17, 1}, {173, 56, 0},
@@ -956,7 +956,7 @@ static const struct font_glyph font_ui_bold_glyphs[FONT_CHARS] = {
     {2431, 30, 763}, {2461, 37, 1212}, {2498, 16, 1067}, {2514, 40, 1582}, {2554, 14, 1067}, {2568, 22, 1065},
     {2590, 10, 963}, {2600, 34, 710}, {2634, 4, 609}, {2638, 34, 710}, {2672, 36, 1432},
 };
-const struct font font_ui_bold = {2048, 2027, 482, font_ui_bold_points, font_ui_bold_glyphs};
+const struct font font_ui_bold = {2048, 2027, 482, font_ui_bold_points, font_ui_bold_glyphs, 0};
 
 static const struct font_point font_mono_points[] = {
     {512, 456, 1}, {496, 1430, 1}, {704, 1430, 1}, {684, 456, 3}, {600, -20, 1}, {539, -20, 0},
@@ -1359,5 +1359,6 @@ static const struct font_glyph font_mono_glyphs[FONT_CHARS] = {
     {1953, 28, 1200}, {1981, 27, 1200}, {2008, 8, 1200}, {2016, 16, 1200}, {2032, 12, 1200}, {2044, 21, 1200},
     {2065, 10, 1200}, {2075, 86, 1200}, {2161, 4, 1200}, {2165, 86, 1200}, {2251, 34, 1200},
 };
-const struct font font_mono = {2048, 1900, 480, font_mono_points, font_mono_glyphs};
-
+const struct font font_mono = {2048, 1900, 480, font_mono_points, font_mono_glyphs, 0};
+const struct font font_ui_italic = {2048, 2027, 482, font_ui_points, font_ui_glyphs, 50};
+const struct font font_ui_bold_italic = {2048, 2027, 482, font_ui_bold_points, font_ui_bold_glyphs, 50};
