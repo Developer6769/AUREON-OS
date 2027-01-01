@@ -7,8 +7,10 @@
  * Typing replaces a cell, Enter and Tab go on to the next one, a double click or
  * Ctrl+E changes what is there. Shift with the arrows, or the mouse, chooses more
  * of them; what is pasted into those fills them all, and its formulas move along.
- * Ctrl+Z takes back.
+ * Ctrl+Z takes back. A chart is a cell, =CHART(A1:B5), LINECHART or PIECHART, and is
+ * seen below it; the Chart button writes one for the chosen cells.
  */
+#include "chart_view.h"
 #include "document.h"
 #include "lib/office/sheet.h"
 #include "lib/text/key_codes.h"
@@ -16,6 +18,8 @@
 #define ROW_H    24
 #define TOP      78 /* of the columns' names */
 #define HEAD_W   46 /* the rows' numbers */
+#define CHART_W  380
+#define CHART_H  226
 #define WIDE_MIN 84 /* a column */
 #define WIDE_MAX 300
 #define KEY_EDIT ('E' - '@')
@@ -340,6 +344,49 @@ static void add_up(void)
     edit(text);
 }
 
+/* A chart of the chosen cells, in the first free cell right of them. */
+static void add_chart(struct app *a)
+{
+    static const char *const items[] = {"Columns", "Lines", "Pie"};
+    static const char *const names[] = {"=CHART(", "=LINECHART(", "=PIECHART("};
+    struct range r = chosen();
+    char name[8], text[40];
+    int last = r.left; /* column with something in it: Ctrl+A chooses empty ones too */
+    r.bottom = r.bottom >= sheet->rows && sheet->rows > r.top ? sheet->rows - 1 : r.bottom;
+    for (int i = r.top; i <= r.bottom; i++) {
+        for (int k = last + 1; k <= r.right; k++) {
+            last = sheet->cells[i][k].text[0] != '\0' ? k : last;
+        }
+    }
+    r.right = last;
+    int to = r.right + 1;
+    if (r.top == r.bottom && r.left == r.right) {
+        say("Choose the cells with the numbers first, and their names.");
+        return;
+    }
+    while (to < SHEET_COLUMNS && sheet->cells[r.top][to].text[0] != '\0') {
+        to++;
+    }
+    if (to == SHEET_COLUMNS) {
+        say("There is no free cell right of them for the chart.");
+        return;
+    }
+    const int kind = app_menu(a, items, 3);
+    if (kind < 0) {
+        return;
+    }
+    const char *end = text + sizeof text;
+    sheet_name(r.top, r.left, name);
+    char *at = app_add(app_add(app_add(text, end, names[kind]), end, name), end, ":");
+    sheet_name(r.bottom, r.right, name);
+    app_add(app_add(at, end, name), end, ")");
+    begin_step();
+    (void)change(r.top, to, text, strlen(text));
+    recalculate();
+    go(r.top, to, 0);
+    first_column = r.left; /* its numbers are to be seen too */
+}
+
 static void type_key(struct app *a, int rows)
 {
     const int key = a->key;
@@ -424,6 +471,52 @@ static void follow(const struct app *a, int rows)
         }
         first_column++;
     }
+}
+
+/* Where the chart of a cell is: below it, and it moves with it. */
+static struct rectangle place_of_chart(int at_row, int at_column)
+{
+    int x = HEAD_W;
+    for (int i = first_column; i < at_column; i++) {
+        x += wide[i];
+    }
+    for (int i = at_column; i < first_column; i++) {
+        x -= wide[i];
+    }
+    return (struct rectangle){x + 4, TOP + ROW_H * (at_row - scroll.first + 2) + 4, CHART_W,
+                              CHART_H};
+}
+
+/* The charts, or only which cell's is at the pointer, the last one drawn first. */
+static bool charts(struct app *a, int rows, bool draw, int *at_row, int *at_column)
+{
+    const struct rectangle clip = a->canvas.clip,
+                           area = {HEAD_W, TOP + ROW_H, a->width - 12 - HEAD_W, ROW_H * rows};
+    bool found = false;
+    a->canvas.clip = canvas_common(clip, area);
+    for (int i = 0; i < sheet->rows; i++) {
+        for (int k = 0; k < SHEET_COLUMNS; k++) {
+            struct sheet_range of;
+            const enum sheet_chart kind = sheet_chart(sheet, i, k, &of);
+            if (kind == SHEET_NO_CHART) {
+                continue;
+            }
+            const struct rectangle r = place_of_chart(i, k), seen = canvas_common(r, area);
+            if (seen.w == 0) {
+                continue;
+            }
+            if (draw) {
+                chart_view_draw(a, sheet, kind, &of, r, i == row && k == column);
+            } else if (a->x >= seen.x && a->x < seen.x + seen.w && a->y >= seen.y &&
+                       a->y < seen.y + seen.h) {
+                *at_row = i;
+                *at_column = k;
+                found = true;
+            }
+        }
+    }
+    a->canvas.clip = clip;
+    return found;
 }
 
 static void draw_cells(struct app *a, int rows)
@@ -536,6 +629,10 @@ static void page(struct app *a)
     if (app_button(a, (struct rectangle){320, 5, 74, 32}, "Add up", APP_FLAT) && finish()) {
         add_up();
     }
+    if (app_button(a, (struct rectangle){398, 5, 64, 32}, "Chart", APP_FLAT) && finish()) {
+        add_chart(a);
+        follow(a, rows);
+    }
     const int was_editing = editing, had_key = a->key;
     if (!editing && wanted < 0 && a->key != 0) {
         type_key(a, rows);
@@ -546,14 +643,15 @@ static void page(struct app *a)
     }
     const int inside = a->x >= HEAD_W && a->x < a->width - 12 && a->y >= TOP + ROW_H &&
                        a->y < TOP + ROW_H * (rows + 1);
-    const int at_row = scroll.first + (a->y - TOP) / ROW_H - 1;
+    int at_row = scroll.first + (a->y - TOP) / ROW_H - 1;
     if (inside && (a->pressed || a->right) && finish()) {
         const struct range r = chosen();
-        const int at = column_at(a->x);
+        int at = column_at(a->x);
+        const bool chart = charts(a, rows, false, &at_row, &at);
         if (a->pressed || at_row < r.top || at_row > r.bottom || at < r.left || at > r.right) {
             go(at_row, at, 0);
         }
-        pointing = a->pressed;
+        pointing = a->pressed && !chart;
         if (a->twice) {
             edit(sheet->cells[row][column].text);
         }
@@ -570,6 +668,7 @@ static void page(struct app *a)
     app_text(a, app_bold, 20, 49, 50, name, a->colors->text);
     app_scroll(a, &scroll, area, SHEET_ROWS, rows);
     draw_cells(a, rows);
+    (void)charts(a, rows, true, NULL, NULL);
     draw_status(a);
     if (a->right && inside && !editing) {
         show_menu(a);
