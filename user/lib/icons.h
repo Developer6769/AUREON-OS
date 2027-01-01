@@ -25,6 +25,8 @@ enum icon {
     ICON_RESTART,
     ICON_OFF,
     ICON_SHEETS,
+    ICON_WRITER,
+    ICON_SLIDES,
     ICON_PROGRAM, /* with a letter in it */
     ICON_POWER,   /* this and the next in one color, `color` */
     ICON_THEME,

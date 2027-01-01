@@ -89,6 +89,8 @@ static const char *const *const arts[ICON_PROGRAM] = {
     [ICON_RESTART] = ART_RESTART,
     [ICON_OFF] = ART_POWER,
     [ICON_SHEETS] = ART_SHEETS,
+    [ICON_WRITER] = ART_WRITER,
+    [ICON_SLIDES] = ART_SLIDES,
 };
 
 /* As large as fits with whole pixels, in the middle. */

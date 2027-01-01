@@ -29,9 +29,10 @@ int main(void)
         CHECK_EQ(large[1] != large[WIDTH * (HEIGHT - 1)], 1);
     }
     const char *const *const arts[] = {
-        ART_TERMINAL, ART_FILES, ART_EDITOR,  ART_SYSTEM, ART_NETWORK, ART_CALENDAR, ART_CALCULATOR,
-        ART_STARFALL, ART_WORM,  ART_LIFE,    ART_POWER,  ART_NOTES,   ART_TASKS,    ART_MONITOR,
-        ART_THEMES,   ART_ABOUT, ART_RESTART, ART_FILE,   ART_GEAR,    ART_SHEETS};
+        ART_TERMINAL,   ART_FILES,    ART_EDITOR, ART_SYSTEM, ART_NETWORK, ART_CALENDAR,
+        ART_CALCULATOR, ART_STARFALL, ART_WORM,   ART_LIFE,   ART_POWER,   ART_NOTES,
+        ART_TASKS,      ART_MONITOR,  ART_THEMES, ART_ABOUT,  ART_RESTART, ART_FILE,
+        ART_GEAR,       ART_SHEETS,   ART_WRITER, ART_SLIDES};
     for (size_t i = 0; i < sizeof arts / sizeof arts[0]; i++) {
         for (size_t row = 0; row < PIXEL_ART_SIZE; row++) {
             CHECK_EQ(strlen(arts[i][row]), PIXEL_ART_SIZE);
