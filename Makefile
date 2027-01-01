@@ -334,7 +334,8 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso windows-zip deps run run-gui debug tools test test-desk test-apps test-office test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+TEST_PARTS := $(addprefix test-part-,shell disk programs desktop)
+.PHONY: $(TEST_PARTS) all kernel iso windows-zip deps run run-gui debug tools test test-desk test-apps test-office test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -525,16 +526,20 @@ windows-zip: $(ISO_IMAGE)
 BOOT_TEST := $(PYTHON) tests/integration/boot_test.py \
 	--qemu $(QEMU) --ovmf-code $(OVMF_CODE) --ovmf-vars $(OVMF_VARS)
 
-# The normal boot gets a fresh, empty 64 MiB disk, and time: it took 800 s in CI.
+# The boot test, in parts that run at the same time, each on a machine with a
+# fresh, empty 64 MiB disk. `make test-part-disk` runs one of them alone.
 # The empty disk `make test` attaches, in the system's temporary directory:
 # a build directory on a slow filesystem (such as a Windows drive under
 # WSL) makes every disk request slow.
 TEST_DISK ?= $(or $(TMPDIR),/tmp)/aureon-test-disk-$(shell id -u).img
 
 test: $(ISO_IMAGE)
-	rm -f $(TEST_DISK)
-	truncate -s 64M $(TEST_DISK)
-	$(BOOT_TEST) --case normal --timeout 1200 --iso $(ISO_IMAGE) --disk $(TEST_DISK)
+	$(MAKE) --jobs=4 --output-sync=target --keep-going $(TEST_PARTS)
+
+$(TEST_PARTS): test-part-%: $(ISO_IMAGE)
+	rm -f $(TEST_DISK).$*
+	truncate -s 64M $(TEST_DISK).$*
+	$(BOOT_TEST) --case $* --timeout 600 --iso $(ISO_IMAGE) --disk $(TEST_DISK).$*
 
 # Windows in user space: desk, and programs that draw in it.
 test-desk: $(ISO_IMAGE)

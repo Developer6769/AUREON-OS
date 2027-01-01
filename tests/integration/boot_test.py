@@ -11,8 +11,9 @@ COM1 attached to a pipe and checks that:
      kernel is idling or halted instead of faulting. With -no-reboot, a
      triple fault makes QEMU exit, which this check detects.
 
---case selects what is expected. "normal" is a regular boot, which ends in
-the kernel shell: the test types a session of commands (SHELL_SESSION)
+--case selects what is expected. "shell", "disk", "programs" and "desktop"
+(PARTS) are regular boots, which end in the kernel shell: the test types a
+session of commands, a part of it in each,
 through the QEMU monitor (a Unix socket) and checks each output. The
 fault-* cases, and the other self-test cases, boot an image whose kernel
 command line contains selftest=<case> (see kernel/selftest.h): they expect
@@ -231,7 +232,7 @@ SMP_PINNED = min(SMP_CPUS, 4)  # the SMP self-test pins one thread on each of th
 # characters. Past four CPUs their marks go to
 # the console, after the expected lines.
 SMP_BUSY_COUNT = min(SMP_CPUS, 8)
-# The first background job's thread id in the normal case: the boot
+# The first background job's thread id in the "shell" case: the boot
 # self-tests take ids 1 to 26 (19 of them the wait queue and pipe race
 # tests) and the network's receiver 27. A new boot thread moves it.
 FIRST_JOB = 28
@@ -240,7 +241,7 @@ SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "usb", "users",
                  "users-again", "users-refused", "nmi", "ext2", "ext2-marked", "desk",
                  "apps", "office")
-CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
+CASES = ("shell", "disk", "programs", "desktop", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
 # QEMU `sendkey` names for the symbols the session types.
@@ -613,6 +614,11 @@ def file_entry(name: str, size: int) -> str:
     return lit(name + " " * max(1, 33 - len(name)) + f"{size} byte" + ("" if size == 1 else "s"))
 
 
+# The session in parts, each typed on a machine of its own, all at the same time
+# (`make test`). A part may use only what it made itself. A part that types for
+# more than 5 minutes is due to be split.
+#
+# "shell": the command line, files in memory, programs and what they may not do.
 SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("help") + ("ret",), [lit(f"{PROMPT}help"), *HELP_LINES]),
     # Shift, a shifted digit, punctuation, and a typo fixed with Backspace.
@@ -1011,6 +1017,10 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # Ctrl+C stops a program that would spin for 200 s.
     (keys_for("spin 1000") + ("ret", "ctrl-c"), [lit(f"{PROMPT}spin 1000"), r"\**\^C"]),
     (keys_for("echo still here") + ("ret",), [lit(f"{PROMPT}echo still here"), lit("still here")]),
+]
+
+# "disk": a disk formatted and used, then the network, with httpd serving the disk.
+DISK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("disk") + ("ret",), [
         lit(f"{PROMPT}disk"),
         lit('"QEMU HARDDISK" on AHCI port 0: 131072 sectors of 512 bytes, 64 MiB'),
@@ -1160,6 +1170,32 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("cat /home/hello.txt /tmp/hello.txt") + ("ret",), [
         lit(f"{PROMPT}cat /home/hello.txt /tmp/hello.txt"), lit("Hello over TCP!"),
         lit("cat: /tmp/hello.txt: no such file or directory")]),
+    # The web server: the host fetches pages (see fetch_from_httpd), then
+    # Ctrl+C stops it. Root runs it, but it serves only what all may read.
+    (keys_for("write /private x") + ("ret",), [lit(f"{PROMPT}write /private x")]),
+    (keys_for("chmod 700 /private") + ("ret",), [lit(f"{PROMPT}chmod 700 /private")]),
+    (keys_for("httpd / 8080") + ("ret",), [
+        lit(f"{PROMPT}httpd / 8080"), lit("httpd: serving / on port 8080 (Ctrl+C stops)"),
+        lit(f"httpd: 200 GET /readme.txt ({len(chr(10).join(README)) + 1} bytes)"),
+        r"httpd: 200 GET / \([0-9]+ bytes\)",
+        lit("httpd: 200 GET /disk/big.bin (200000 bytes)"),
+        lit("httpd: 403 GET /private (0 bytes)"),
+        lit("httpd: 404 GET /nope (0 bytes)"),
+        # A path cannot steer the terminal, and a client that says nothing
+        # does not keep the server.
+        lit("httpd: 404 GET /?[2J (0 bytes)"),
+        lit("httpd: 400 - - (0 bytes)")]),
+    (("ctrl-c",), [lit("^C")]),
+    (keys_for("rm /private") + ("ret",), [lit(f"{PROMPT}rm /private")]),
+    (keys_for("tree /disk") + ("ret",), [
+        lit(f"{PROMPT}tree /disk"), lit("/disk"), lit("  readme.txt"), lit("  My Projects/"),
+        lit("    Meeting-Notes-2026.txt"), lit("  hello"), lit("  big.bin"),
+        lit("1 directory, 4 files")]),
+]
+
+# "programs": calc, redirection, variables, /bin/sh, and the programs that test
+# system calls and memory.
+PROGRAMS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # calc: C's precedence, decimal and hex; an error points at its place.
     (keys_for("calc 2 + 3 * 4") + ("ret",), [lit(f"{PROMPT}calc 2 + 3 * 4"), lit("14  0xe")]),
     (keys_for("calc (1<<10) - 1 == 0x3ff") + ("ret",), [
@@ -1288,6 +1324,11 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
                                   lit("N=21")]),
     (keys_for("unset GREETING") + ("ret",), [lit(f"{PROMPT}unset GREETING")]),
     (keys_for("echo [$GREETING]") + ("ret",), [lit(f"{PROMPT}echo [$GREETING]"), lit("[]")]),
+]
+
+# "desktop": /proc and /dev, the older desktop, scripts, tools for text and the
+# games.
+DESKTOP_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # /proc: the system as it is, written when read; read-only.
     (keys_for("ls /proc") + ("ret",), [
         lit(f"{PROMPT}ls /proc"),
@@ -1504,28 +1545,7 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("sort -x /tmp/fruit") + ("ret",), [
         lit(f"{PROMPT}sort -x /tmp/fruit"), lit("sort: unknown option -x")]),
     (keys_for("ls |") + ("ret",), [lit(f"{PROMPT}ls |"), lit("error: | needs a command on each side")]),
-    # The web server: the host fetches pages (see fetch_from_httpd), then
-    # Ctrl+C stops it. Root runs it, but it serves only what all may read.
-    (keys_for("write /private x") + ("ret",), [lit(f"{PROMPT}write /private x")]),
-    (keys_for("chmod 700 /private") + ("ret",), [lit(f"{PROMPT}chmod 700 /private")]),
-    (keys_for("httpd / 8080") + ("ret",), [
-        lit(f"{PROMPT}httpd / 8080"), lit("httpd: serving / on port 8080 (Ctrl+C stops)"),
-        lit(f"httpd: 200 GET /readme.txt ({len(chr(10).join(README)) + 1} bytes)"),
-        r"httpd: 200 GET / \([0-9]+ bytes\)",
-        lit("httpd: 200 GET /disk/big.bin (200000 bytes)"),
-        lit("httpd: 403 GET /private (0 bytes)"),
-        lit("httpd: 404 GET /nope (0 bytes)"),
-        # A path cannot steer the terminal, and a client that says nothing
-        # does not keep the server.
-        lit("httpd: 404 GET /?[2J (0 bytes)"),
-        lit("httpd: 400 - - (0 bytes)")]),
-    (("ctrl-c",), [lit("^C")]),
-    (keys_for("rm /private") + ("ret",), [lit(f"{PROMPT}rm /private")]),
     # User programs with the file and screen system calls.
-    (keys_for("tree /disk") + ("ret",), [
-        lit(f"{PROMPT}tree /disk"), lit("/disk"), lit("  readme.txt"), lit("  My Projects/"),
-        lit("    Meeting-Notes-2026.txt"), lit("  hello"), lit("  big.bin"),
-        lit("1 directory, 4 files")]),
     (keys_for("note") + ("ret",), [lit(f"{PROMPT}note"), lit("no notes yet: note some text")]),
     (keys_for("note buy milk") + ("ret",), [lit(f"{PROMPT}note buy milk"), lit("buy milk")]),
     (keys_for("note fix the bike") + ("ret",), [
@@ -1566,6 +1586,9 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}./readme.txt"),
         lit("./readme.txt: cannot run: not an ELF file")]),
 ]
+
+PARTS = {"shell": SHELL_SESSION, "disk": DISK_SESSION, "programs": PROGRAMS_SESSION,
+         "desktop": DESKTOP_SESSION}
 
 
 # An ANSI escape sequence (colors, cursor moves): CSI, parameters, a letter.
@@ -1893,9 +1916,9 @@ def typed_text(keys: tuple[str, ...]) -> str:
                    if isinstance(key, str) and key != "ret")
 
 
-# The virtio case: the network steps of the normal session.
+# The virtio case: the network steps of the disk and desktop parts.
 VIRTIO_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
-    step for step in SHELL_SESSION
+    step for step in DISK_SESSION + DESKTOP_SESSION
     if typed_text(step[0]) in ("ping 10.0.2.2 2", f"host aureon.test {DNS_SERVER}",
                                f"wget {HTTP_URL}/hello.txt /tmp/hello.txt", "cat /tmp/hello.txt",
                                "ifconfig")
@@ -1920,8 +1943,7 @@ VIRTIO_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
 
 SHUTDOWN_STEP = (keys_for("shutdown") + ("ret",), [
     lit(f"{PROMPT}shutdown"), lit("[power] powering off")])
-# Windows in user space (desk), on a machine of their own: with them the
-# normal session would not end in time.
+# Windows in user space (desk).
 # The applications of desk (user/apps).
 APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # The applications: the calculator's keys; Files, a program opened from it, a
@@ -2551,7 +2573,7 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
             "users-again": USERS_AGAIN_SESSION, "nmi": NMI_SESSION, "ext2": EXT2_SESSION,
             "ext2-marked": EXT2_MARKED_SESSION,
             "desk": DESK_SESSION, "apps": APPS_SESSION,
-            "office": OFFICE_SESSION}.get(case, SHELL_SESSION)
+            "office": OFFICE_SESSION, **PARTS}[case]
 
 
 def cpus_for(case: str) -> int:
@@ -2648,7 +2670,7 @@ def expected_lines(case: str) -> list[str]:
            r"\([34][98]-bit addresses, 0 ranges reserved by firmware\)"]
           if case.startswith("iommu") else []),
     ]
-    if case in ("normal", "virtio"):
+    if case in PARTS or case == "virtio":
         lines = [
             *common,
             # The empty disk the test attaches, on the AHCI controller.
@@ -2763,7 +2785,7 @@ def typing_points(case: str) -> dict[int, tuple[str, ...]]:
     the start of every shell session step, in a normal boot."""
     if case in POWER_CASES:
         return {len(expected_lines(case)) - 2: keys_for(case) + ("ret",)}
-    if case not in ("normal", "virtio", *SESSION_CASES):
+    if case not in (*PARTS, "virtio", *SESSION_CASES):
         return {}
     points = {}
     session = session_for(case)
@@ -2811,7 +2833,7 @@ def build_command(args: argparse.Namespace) -> list[str]:
         + ",netdev=net0,addr=02.0,mac=52:54:00:12:34:56",
         # The PC speaker, recorded (only while it sounds): limoncho's shots.
         *(["-audiodev", f"wav,id=sound0,path={args.sound}", "-machine", "pcspk-audiodev=sound0"]
-          if args.case == "normal" and getattr(args, "sound", None) else []),
+          if args.case == "desktop" and getattr(args, "sound", None) else []),
     ]
 
 
@@ -2946,7 +2968,7 @@ def run(args: argparse.Namespace) -> int:
                     line = lines.get_nowait()
                     if line is not None:
                         captured.append(line)
-                pending = PROMPT if args.case in ("normal", "virtio") else ""
+                pending = PROMPT if args.case in (*PARTS, "virtio") else ""
                 on_screen = captured
                 if args.case == "fb-fault":
                     # Drawing stopped working after this line: the screen
@@ -2957,7 +2979,7 @@ def run(args: argparse.Namespace) -> int:
     finally:
         stop(process)
 
-    if failure is None and args.case == "normal" and getattr(args, "sound", None):
+    if failure is None and args.case == "desktop" and getattr(args, "sound", None):
         failure = check_sound(Path(args.sound))
 
     # Collect anything printed before QEMU stopped.
@@ -3022,8 +3044,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--qemu", default="qemu-system-x86_64",
                         help="QEMU command (may include extra arguments)")
-    parser.add_argument("--case", choices=CASES, default="normal",
-                        help="what the boot is expected to do (default: normal)")
+    parser.add_argument("--case", choices=CASES, default="shell",
+                        help="what the boot is expected to do (default: shell)")
     parser.add_argument("--iso", required=True, type=Path, help="bootable ISO image")
     parser.add_argument("--ovmf-code", required=True, type=Path, help="OVMF code firmware")
     parser.add_argument("--ovmf-vars", required=True, type=Path,
