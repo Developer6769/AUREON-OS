@@ -2015,10 +2015,25 @@ APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}shutdown"), lit("[power] powering off")]),
 ]
 
-# The office programs of desk that came after Sheets: Writer and Slides.
+# The office programs of desk: the charts of Sheets, Writer and Slides.
 OFFICE_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("mkdir /tmp/of") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/of")]),
     (keys_for("cd /tmp/of") + ("ret",), [lit(f"{PROMPT}cd /tmp/of")]),
+    # Sheets: a column and a line chart of the chosen cells, the second taken back; the
+    # column of B2, twice as high as that of B1, and a click on the chart chooses it.
+    (keys_for("desk /bin/sheets") + ("ret",), [lit(f"{PROMPT}desk /bin/sheets")]),
+    ((FrontCheck("Untitled - Sheets"),) + keys_for("a") + ("tab",) + keys_for("10")
+     + ("ret", "home") + keys_for("b") + ("tab",) + keys_for("20") + ("ret", "ctrl-a")
+     + mouse_click_at(611, 115) + ("down", "ret", PixelCheck(690, 290, 0x338ced),
+      PixelCheck(540, 290, 0x161a2a), "up", "ctrl-a") + mouse_click_at(611, 115)
+     + ("down", "down", "ret", "ctrl-z", "home") + mouse_click_at(600, 420)
+     + ("ctrl-c", "down", "down", "down", "ctrl-v", "ctrl-s")
+     + ("backspace",) * 20 + keys_for("/tmp/of/z") + ("ret", FrontCheck("z.csv - Sheets"),
+      "alt-f4", FrontCheck("the desktop"), "ctrl-q"), [lit("desk: 1 program was open")]),
+    (keys_for("cat z.csv") + ("ret",), [
+        lit(f"{PROMPT}cat z.csv"), lit("a,10,=CHART(A1:B2)"), lit("b,20"),
+        lit(",,=CHART(A4:B5)")]),
+    (keys_for("rm z.csv") + ("ret",), [lit(f"{PROMPT}rm z.csv")]),
     # Writer: a title and a list with the buttons, bold with the keys; a word made
     # italic with the mouse, that taken back and done again.
     (keys_for("desk /bin/writer") + ("ret",), [lit(f"{PROMPT}desk /bin/writer")]),
