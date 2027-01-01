@@ -5,7 +5,8 @@
  * comparisons, brackets, and SUM AVERAGE MIN MAX COUNT (which take ranges, as
  * A1:B9), ROUND ABS SQRT and IF. Numbers are lib/number/decimal.h's, so 0.1 + 0.2
  * is 0.3. What cannot be worked out shows why: #DIV/0!, #NUM!, #VALUE!, #REF!,
- * #NAME?, #LOOP!, #ERROR!.
+ * #NAME?, #LOOP!, #ERROR!. CHART LINECHART and PIECHART of one range are a
+ * formula of their own: a picture of it (lib/office/chart.h).
  *
  * The file is CSV with the formulas in it, which other spreadsheets read too.
  * Pure computation, also compiled into the host-side unit tests
@@ -59,6 +60,13 @@ void sheet_show(const struct sheet *s, int row, int column, char out[SHEET_TEXT]
 /* A formula as it reads when copied so many rows and columns on: B3 moves along, $B$3
  * does not. Other texts stay. False if it gets too long. */
 bool sheet_shift(const char *text, int rows, int columns, char out[SHEET_TEXT]);
+
+/* The chart that a cell is, and the cells it names. */
+enum sheet_chart { SHEET_NO_CHART, SHEET_COLUMN_CHART, SHEET_LINE_CHART, SHEET_PIE_CHART };
+struct sheet_range {
+    int top, left, bottom, right;
+};
+enum sheet_chart sheet_chart(const struct sheet *s, int row, int column, struct sheet_range *of);
 
 /* "B3" */
 void sheet_name(int row, int column, char out[8]);

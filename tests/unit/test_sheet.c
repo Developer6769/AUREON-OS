@@ -172,8 +172,33 @@ static void test_noise(void)
     }
 }
 
+static bool charts(const char *formula, enum sheet_chart kind)
+{
+    struct sheet_range r = {0, 0, 0, 0};
+    put(9, 9, formula);
+    sheet_calculate(&s);
+    return sheet_chart(&s, 9, 9, &r) == kind &&
+           (kind == SHEET_NO_CHART || (r.top == 0 && r.left == 0 && r.bottom == 4 && r.right == 1));
+}
+
+static void test_chart(void)
+{
+    (void)reads("a,1\nb,=1/0\n");
+    CHECK_EQ(charts("=CHART(A1:B5)", SHEET_COLUMN_CHART), true);
+    CHECK_EQ(shows(9, 9, "Column chart"), true);
+    CHECK_EQ(charts("=linechart($B$5:A1)", SHEET_LINE_CHART), true);
+    CHECK_EQ(charts("=PIECHART(A1:B5)", SHEET_PIE_CHART), true);
+    CHECK_EQ(charts("=CHART(A1)", SHEET_NO_CHART), true);
+    CHECK_EQ(charts("=CHART(A1:B5,A1:B5)", SHEET_NO_CHART), true);
+    CHECK_EQ(charts("=CHART(A1:AA5)", SHEET_NO_CHART), true);
+    CHECK_EQ(charts("=CHART(A1:J10)", SHEET_NO_CHART), true); /* itself in it */
+    CHECK_EQ(shows(9, 9, "#LOOP!"), true);
+    CHECK_EQ(charts("CHART(A1:B5)", SHEET_NO_CHART), true);
+}
+
 int main(void)
 {
+    test_chart();
     test_formulas();
     test_order();
     test_shift();

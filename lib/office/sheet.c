@@ -155,32 +155,47 @@ static void gather(struct gathered *g, struct sheet_value v)
     g->count++;
 }
 
+/* The range at `text`, in order; how long it is, 0: there is none. */
+static size_t read_range(const char *text, struct sheet_range *r, bool *inside)
+{
+    struct reference from, to;
+    const size_t first = read_reference(text, &from);
+    const size_t second =
+        first == 0 || text[first] != ':' ? 0 : read_reference(text + first + 1, &to);
+    if (second == 0) {
+        return 0;
+    }
+    *inside = in_sheet(&from) && in_sheet(&to);
+    *r = (struct sheet_range){
+        from.row < to.row ? from.row : to.row, from.column < to.column ? from.column : to.column,
+        from.row < to.row ? to.row : from.row, from.column < to.column ? to.column : from.column};
+    return first + 1 + second;
+}
+
 /* The next value of a function: a range, or any expression. */
 static void gather_next(struct parser *p, struct gathered *g)
 {
-    struct reference from, to;
+    struct reference from;
+    struct sheet_range r;
+    bool inside;
     skip_spaces(p);
     const size_t first = read_reference(p->at, &from);
     if (first == 0 || p->at[first] != ':') {
         gather(g, expression(p));
         return;
     }
-    const size_t second = read_reference(p->at + first + 1, &to);
-    if (second == 0) {
+    const size_t length = read_range(p->at, &r, &inside);
+    if (length == 0) {
         (void)bad(p);
         return;
     }
-    p->at += first + 1 + second;
-    if (!in_sheet(&from) || !in_sheet(&to)) {
+    p->at += length;
+    if (!inside) {
         gather(g, error_value("#REF!"));
         return;
     }
-    const int top = from.row < to.row ? from.row : to.row;
-    const int bottom = from.row < to.row ? to.row : from.row;
-    const int left = from.column < to.column ? from.column : to.column;
-    const int right = from.column < to.column ? to.column : from.column;
-    for (int row = top; row <= bottom && row < p->sheet->rows; row++) {
-        for (int column = left; column <= right; column++) {
+    for (int row = r.top; row <= r.bottom && row < p->sheet->rows; row++) {
+        for (int column = r.left; column <= r.right; column++) {
             gather(g, cell_value(p, row, column));
         }
     }
@@ -247,10 +262,10 @@ static struct sheet_value call(struct parser *p, const char *name, size_t length
     static const struct {
         const char *name;
         int least, most; /* values; 0: any number of them, and ranges */
-    } functions[] = {{"SUM", 0, 0}, {"AVERAGE", 0, 0}, {"MIN", 0, 0},
-                     {"MAX", 0, 0}, {"COUNT", 0, 0},   {"ROUND", 1, 2},
-                     {"ABS", 1, 1}, {"SQRT", 1, 1},    {"IF", 2, 3}};
-    enum { SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS, SQRT, IF, NONE };
+    } functions[] = {{"SUM", 0, 0},   {"AVERAGE", 0, 0}, {"MIN", 0, 0},       {"MAX", 0, 0},
+                     {"COUNT", 0, 0}, {"ROUND", 1, 2},   {"ABS", 1, 1},       {"SQRT", 1, 1},
+                     {"IF", 2, 3},    {"CHART", 0, 0},   {"LINECHART", 0, 0}, {"PIECHART", 0, 0}};
+    enum { SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS, SQRT, IF, CHART, LINECHART, PIECHART, NONE };
     struct gathered g = {.sum = decimal_from(0), .error = {.kind = SHEET_EMPTY}};
     struct sheet_value values[3] = {{.kind = SHEET_EMPTY, .text = ""},
                                     {.kind = SHEET_EMPTY, .text = ""},
@@ -281,6 +296,12 @@ static struct sheet_value call(struct parser *p, const char *name, size_t length
     } while (!p->bad && take(p, ','));
     if (p->bad || !take(p, ')') || count < functions[which].least) {
         return bad(p);
+    }
+    if (which >= CHART) { /* what is wrong in its cells is only left out */
+        const char *shown = which == CHART       ? "Column chart"
+                            : which == LINECHART ? "Line chart"
+                                                 : "Pie chart";
+        return count != 1 ? bad(p) : plain_value(shown);
     }
     if (which < ROUND) {
         return which == COUNT                ? number_value(decimal_from(g.count))
@@ -569,6 +590,28 @@ void sheet_show(const struct sheet *s, int row, int column, char out[SHEET_TEXT]
         out[i] = text[i];
     }
     out[i] = '\0';
+}
+
+enum sheet_chart sheet_chart(const struct sheet *s, int row, int column, struct sheet_range *of)
+{
+    static const char *const names[] = {"", "=CHART(", "=LINECHART(", "=PIECHART("};
+    const struct sheet_cell *cell = &s->cells[row][column];
+    if (cell->text[0] != '=' || cell->value.kind != SHEET_WORDS) {
+        return SHEET_NO_CHART;
+    }
+    for (int kind = SHEET_COLUMN_CHART; kind <= SHEET_PIE_CHART; kind++) {
+        size_t n = 0;
+        bool inside;
+        while (names[kind][n] != '\0' && upper(cell->text[n]) == names[kind][n]) {
+            n++;
+        }
+        const size_t length = names[kind][n] == '\0' ? read_range(cell->text + n, of, &inside) : 0;
+        if (length > 0 && inside && cell->text[n + length] == ')' &&
+            cell->text[n + length + 1] == '\0') {
+            return (enum sheet_chart)kind;
+        }
+    }
+    return SHEET_NO_CHART;
 }
 
 void sheet_name(int row, int column, char out[8])
