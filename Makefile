@@ -196,6 +196,7 @@ UNIT_TEST_LINK_test_outline := lib/font/font.c lib/font/fonts.c
 UNIT_TEST_LINK_test_aurora := lib/art/aurora.c lib/art/pixel_art.c
 UNIT_TEST_LINK_test_decimal := lib/number/decimal.c
 UNIT_TEST_LINK_test_sheet := lib/office/sheet.c lib/number/decimal.c
+UNIT_TEST_LINK_test_chart := lib/office/chart.c lib/office/sheet.c lib/number/decimal.c
 UNIT_TEST_LINK_test_rich := lib/office/rich.c
 UNIT_TEST_LINK_test_args := lib/text/args.c
 UNIT_TEST_LINK_test_font := drivers/video/font.c
@@ -425,8 +426,11 @@ $(APP_ELFS): $(USER_DIR)/app.o $(USER_DIR)/icons.o $(CANVAS_OBJS)
 $(DOCUMENT_ELFS:.elf=.o): user/lib/document.h
 $(DOCUMENT_ELFS): $(USER_DIR)/document.o
 $(USER_DIR)/files.elf $(DOCUMENT_ELFS): $(USER_DIR)/lib/fs/path.o
-$(USER_DIR)/sheets.o: lib/office/sheet.h lib/number/decimal.h
-$(USER_DIR)/sheets.elf: $(USER_DIR)/lib/office/sheet.o $(USER_DIR)/lib/number/decimal.o
+$(USER_DIR)/chart_view.o: USER_CFLAGS += -I.
+$(USER_DIR)/chart_view.o: user/lib/chart_view.h user/lib/app.h user/lib/window.h user/lib/canvas.h user/lib/icons.h lib/font/font.h
+$(USER_DIR)/chart_view.o $(USER_DIR)/lib/office/chart.o $(USER_DIR)/sheets.o: lib/office/chart.h lib/office/sheet.h lib/number/decimal.h
+$(USER_DIR)/sheets.o: user/lib/chart_view.h
+$(USER_DIR)/sheets.elf: $(USER_DIR)/chart_view.o $(USER_DIR)/lib/office/chart.o $(USER_DIR)/lib/office/sheet.o $(USER_DIR)/lib/number/decimal.o
 $(USER_DIR)/rich_view.o: USER_CFLAGS += -I.
 $(USER_DIR)/rich_view.o $(RICH_ELFS:.elf=.o): user/lib/rich_view.h user/lib/app.h user/lib/window.h \
 	user/lib/canvas.h user/lib/icons.h lib/font/font.h lib/office/rich.h lib/text/key_codes.h
