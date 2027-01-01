@@ -525,7 +525,7 @@ windows-zip: $(ISO_IMAGE)
 BOOT_TEST := $(PYTHON) tests/integration/boot_test.py \
 	--qemu $(QEMU) --ovmf-code $(OVMF_CODE) --ovmf-vars $(OVMF_VARS)
 
-# The normal boot gets a fresh, empty 64 MiB disk.
+# The normal boot gets a fresh, empty 64 MiB disk, and time: it took 800 s in CI.
 # The empty disk `make test` attaches, in the system's temporary directory:
 # a build directory on a slow filesystem (such as a Windows drive under
 # WSL) makes every disk request slow.
@@ -534,7 +534,7 @@ TEST_DISK ?= $(or $(TMPDIR),/tmp)/aureon-test-disk-$(shell id -u).img
 test: $(ISO_IMAGE)
 	rm -f $(TEST_DISK)
 	truncate -s 64M $(TEST_DISK)
-	$(BOOT_TEST) --case normal --iso $(ISO_IMAGE) --disk $(TEST_DISK)
+	$(BOOT_TEST) --case normal --timeout 1200 --iso $(ISO_IMAGE) --disk $(TEST_DISK)
 
 # Windows in user space: desk, and programs that draw in it.
 test-desk: $(ISO_IMAGE)
