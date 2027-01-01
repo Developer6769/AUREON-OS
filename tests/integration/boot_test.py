@@ -1317,12 +1317,15 @@ SHELL_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     (keys_for("write /proc/version hi") + ("ret",), [
         lit(f"{PROMPT}write /proc/version hi"), lit("write: /proc/version: read-only")]),
     # time: the command's output, then how long it took.
-    # netstat, after the network has been used: counters, and the gateway
-    # (QEMU's user network) in the ARP cache.
+    # netstat, after the network has been used: counters, and in the ARP cache a
+    # host (QEMU's name server) that was not asked before: an entry is kept for 5
+    # minutes, and the gateway's may be as old by now.
+    (keys_for("ping 10.0.2.3 1") + ("ret",), [
+        lit(f"{PROMPT}ping 10.0.2.3 1"), lit("1 sent, 1 received")]),
     (keys_for("netstat") + ("ret",), [
         lit(f"{PROMPT}netstat"), r"frames received  [1-9][0-9]*", r"frames sent      [1-9][0-9]*",
         r"interrupts       [1-9][0-9]*",
-        lit("TCP connections:"), lit("ARP cache:"), r"10\.0\.2\.2 +52:55:0a:00:02:02"]),
+        lit("TCP connections:"), lit("ARP cache:"), r"10\.0\.2\.3 +52:55:0a:00:02:03"]),
     # rmdir, rename, which and neofetch.
     (keys_for("mkdir /tmp/empty") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/empty")]),
     (keys_for("rmdir /tmp/empty /readme.txt") + ("ret",), [
