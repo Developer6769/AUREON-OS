@@ -239,7 +239,7 @@ SMP_BUSY = "; ".join(["spin 3 > /dev/null &" if SMP_CPUS <= 4 else "spin 3 &"] *
 SMP_SPAWNS = "; ".join(["spawn spawn hello > /dev/null &"] * 3)
 SESSION_CASES = ("install", "installed", "fallback", "smp", "diskerror", "nvme", "iommu", "iommu-nvme", "usb", "users",
                  "users-again", "users-refused", "nmi", "ext2", "ext2-marked", "desk",
-                 "apps")
+                 "apps", "office")
 CASES = ("normal", "virtio", *SESSION_CASES, *POWER_CASES, *SELFTEST_CASES)
 
 
@@ -322,6 +322,15 @@ DESKTOP_TEXT_TOP = 8
 def mouse_double_click() -> tuple[str, ...]:
     """Monitor commands, typed as keys (see type_keys): two clicks."""
     return ("mouse_button 1", "mouse_button 0", "mouse_button 1", "mouse_button 0")
+
+
+def mouse_click_at(x: int, y: int) -> tuple[str, ...]:
+    """The same: one click, on the way from the screen's top left corner."""
+    keys = ("mouse_move -120 -120",) * 12
+    while x > 0 or y > 0:
+        keys += (f"mouse_move {min(x, 100)} {min(y, 100)}",)
+        x, y = x - min(x, 100), y - min(y, 100)
+    return keys + ("mouse_button 1", "mouse_button 0")
 
 
 # The UTC date yesterday, today and tomorrow: the clock's date must be one.
@@ -2006,6 +2015,43 @@ APPS_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
         lit(f"{PROMPT}shutdown"), lit("[power] powering off")]),
 ]
 
+# The office programs of desk that came after Sheets: Writer and Slides.
+OFFICE_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
+    (keys_for("mkdir /tmp/of") + ("ret",), [lit(f"{PROMPT}mkdir /tmp/of")]),
+    (keys_for("cd /tmp/of") + ("ret",), [lit(f"{PROMPT}cd /tmp/of")]),
+    # Writer: a title and a list with the buttons, bold with the keys; a word made
+    # italic with the mouse, that taken back and done again.
+    (keys_for("desk /bin/writer") + ("ret",), [lit(f"{PROMPT}desk /bin/writer")]),
+    ((FrontCheck("Untitled - Writer"),) + keys_for("plan") + mouse_click_at(527, 152)
+     + ("ret",) + keys_for("we ") + ("ctrl-b",) + keys_for("do") + ("ctrl-b",) + keys_for(" it*")
+     + ("ret",) + mouse_click_at(409, 152) + keys_for("one") + ("ret",) + keys_for("two")
+     + ("shift-home",) + mouse_click_at(273, 152) + ("ctrl-z", "ctrl-y", "ctrl-s")
+     + ("backspace",) * 20 + keys_for("/tmp/of/a") + ("ret", FrontCheck("a.md - Writer"),
+      "alt-f4", FrontCheck("the desktop"), "ctrl-q"), [lit("desk: 1 program was open")]),
+    (keys_for("cat a.md") + ("ret",), [
+        lit(f"{PROMPT}cat a.md"), lit("# plan"), lit("we **do** it\\*"), lit("- one"),
+        lit("- *two*")]),
+    # Slides: two, the second moved up, shown to the end, and a third one deleted.
+    (keys_for("desk /bin/slides") + ("ret",), [lit(f"{PROMPT}desk /bin/slides")]),
+    ((FrontCheck("Untitled - Slides"),) + keys_for("one") + ("ret",) + keys_for("first")
+     + ("ctrl-d",) + keys_for("two") + ("ret",) + keys_for("second") + mouse_click_at(693, 152)
+     + ("ctrl-p", "right", "spc", "ctrl-d") + keys_for("three") + mouse_click_at(626, 152)
+     + ("ctrl-s",) + ("backspace",) * 20 + keys_for("/tmp/of/t")
+     + ("ret", FrontCheck("t.slides.md - Slides"), "alt-f4", FrontCheck("the desktop"), "ctrl-q"),
+     [lit("desk: 1 program was open")]),
+    (keys_for("cat t.slides.md") + ("ret",), [
+        lit(f"{PROMPT}cat t.slides.md"), lit("# two"), lit("second"), lit("# one"), lit("first")]),
+    (keys_for("grep three t.slides.md") + ("ret",), [
+        lit(f"{PROMPT}grep three t.slides.md"), lit("grep: no matching lines")]),
+    # Files opens each with its program.
+    (keys_for("desk") + ("ret",), [lit(f"{PROMPT}desk")]),
+    ((FrontCheck("sh 1"), "meta_l-e", FrontCheck("Files - /tmp/of"), "down", "ret",
+      FrontCheck("a.md - Writer"), "alt-f4", FrontCheck("Files - /tmp/of"), "down", "ret",
+      FrontCheck("t.slides.md - Slides"), "alt-f4", FrontCheck("Files - /tmp/of"), "alt-f4",
+      FrontCheck("sh 1"), "ctrl-q"), [lit("desk: 4 programs were open")]),
+    SHUTDOWN_STEP,
+]
+
 DESK_SESSION: list[tuple[tuple[str, ...], list[str]]] = [
     # Windows in user space: shells in terminals, the system's state; the
     # console is back when desk leaves.
@@ -2486,7 +2532,8 @@ def session_for(case: str) -> list[tuple[tuple[str, ...], list[str]]]:
             "users": USERS_SESSION, "users-refused": USERS_REFUSED_SESSION,
             "users-again": USERS_AGAIN_SESSION, "nmi": NMI_SESSION, "ext2": EXT2_SESSION,
             "ext2-marked": EXT2_MARKED_SESSION,
-            "desk": DESK_SESSION, "apps": APPS_SESSION}.get(case, SHELL_SESSION)
+            "desk": DESK_SESSION, "apps": APPS_SESSION,
+            "office": OFFICE_SESSION}.get(case, SHELL_SESSION)
 
 
 def cpus_for(case: str) -> int:
