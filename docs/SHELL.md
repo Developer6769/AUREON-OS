@@ -155,8 +155,8 @@ terminating NUL), and treating quotes as ordinary characters (20 failures).
 
 ## Verification
 
-`make test` types a whole session into the shell through the QEMU monitor
-and checks every line of output:
+`make test` types a whole session, in four parts, into the shell through the
+QEMU monitor and checks every line of output:
 
 | Typed | Checks |
 |-------|--------|

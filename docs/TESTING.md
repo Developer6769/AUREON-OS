@@ -9,7 +9,7 @@ Test categories that do not exist yet are listed as planned.
 |-------|---------|------------|--------|
 | Formatting | `make check-format` | Yes | Implemented |
 | Build (warnings are errors) | `make` | Yes | Implemented |
-| QEMU boot test | `make test` | Yes | Implemented |
+| QEMU boot test, in four parts at the same time | `make test`; one of them: `make test-part-shell`, `-disk`, `-programs`, `-desktop` | Yes | Implemented |
 | QEMU shutdown and reboot tests | `make test-power` | Yes | Implemented |
 | QEMU fault-injection tests | `make test-faults` | Yes | Implemented |
 | QEMU boot test on a virtio-net card | `make test-virtio` | Yes | Implemented |
@@ -135,10 +135,16 @@ project-owned code fails the build. Third-party headers are included with
 
 `tests/integration/boot_test.py`, run by `make test`.
 
+The session typed into the shell is in four parts, `PARTS`, which `make test`
+runs at the same time, each on a machine and an empty disk of its own. Typing
+takes 3 to 4 minutes a part; one after another they took 14. A part may use
+only what it made itself. Each new step goes where what it needs is, and a part
+that types for more than 5 minutes is due to be split.
+
 The test boots `build/aureon-os.iso` in QEMU (q35 machine, 256 MiB, OVMF
 UEFI firmware) with no display and COM1 connected to a pipe, then checks:
 
-1. **Expected output, in order, within 60 seconds:**
+1. **Expected output, in order, within 10 minutes:**
    ```
    AUREON OS <version>
    [boot] Limine base revision 6 accepted
@@ -186,8 +192,7 @@ UEFI firmware) with no display and COM1 connected to a pipe, then checks:
    empty line, history with Up, editing in the middle of a line, Tab
    completion and the `pci` command, and prints enough to scroll the screen; [SHELL.md](SHELL.md) lists the
    steps. Lines are matched as a terminal shows them: a backspace moves the
-   cursor left and characters overwrite. Typing the session takes about 18
-   seconds, which is why the limit is 60.
+   cursor left and characters overwrite.
 2. **No unexpected fatal errors:** any line containing `FATAL` or `PANIC`
    that is not itself the next expected line fails the test immediately.
 3. **The kernel keeps running:** after the last line, the VM must still be
@@ -209,7 +214,7 @@ shared copy was once left corrupt by an interrupted run, which made every
 later boot hang in the firmware.
 
 The captured serial output is printed and saved to
-`build/boot_test_<case>.log` (`build/boot_test_normal.log` here). In CI, it is uploaded as part of the
+`build/boot_test_<case>.log` (`build/boot_test_disk.log`, for one part). In CI, it is uploaded as part of the
 `aureon-os-boot` artifact, together with the ISO and kernel ELF.
 
 Exit status: `0` pass, `1` test failure, `2` setup error (for example, a
@@ -275,7 +280,7 @@ a test configuration cannot pass silently.
 
 The harness was checked against the wrong expectation: booting the
 `fault-ud` image as `--case fault-pf`, and the `fault-gp` image as
-`--case normal`, both fail with exit status 1. Disabling the double-free
+`--case shell`, both fail with exit status 1. Disabling the double-free
 check in `pmm_free_page()` makes the `pmm-double-free` case fail with
 `self-test fault did not occur`. Mapping text writable and data
 executable makes `vmm-write-text` and `vmm-exec-data` fail. Mapping the
