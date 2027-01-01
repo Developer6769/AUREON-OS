@@ -333,7 +333,7 @@ $(RUN_DISK):
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all kernel iso windows-zip deps run run-gui debug tools test test-desk test-apps test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
+.PHONY: all kernel iso windows-zip deps run run-gui debug tools test test-desk test-apps test-office test-virtio test-diskerror test-nvme test-iommu test-usb test-nmi test-users test-users-refused test-ext2 test-install test-power test-fallback test-smp test-smp2 test-smp8 test-smp16 test-smp-long test-faults test-fat unit-test check-format format clean distclean help
 
 all: iso
 
@@ -363,7 +363,7 @@ $(OBJ_DIR)/%.asm.o: %.asm
 USER_PROGRAMS := sandbox hello fault spin churn tree worm note life starfall spawn copy env \
                  sh init echo cat ls cp mv rm mkdir grep wc ps top memtest fetch \
                  filetest fputest waitbench chmod whoami fuzz httpd udp ping nc desk paint \
-                 files notepad calculator tasks settings calendar sheets
+                 files notepad calculator tasks settings calendar sheets writer slides
 USER_DIR      := $(BUILD_DIR)/user
 USER_ELFS     := $(USER_PROGRAMS:%=$(USER_DIR)/%.elf)
 USER_CFLAGS   := --target=x86_64-unknown-none-elf -std=c17 -O2 -g -ffreestanding -fno-builtin \
@@ -413,7 +413,8 @@ $(USER_DIR)/desk.o: user/lib/window.h user/lib/icons.h user/lib/canvas.h lib/fon
 $(USER_DIR)/desk.elf: $(CANVAS_OBJS) $(USER_DIR)/icons.o $(USER_DIR)/lib/fs/path.o $(USER_DIR)/lib/time/calendar.o $(USER_DIR)/lib/net/weather.o
 
 # The applications: a window, and what each works with.
-DOCUMENT_ELFS := $(USER_DIR)/notepad.elf $(USER_DIR)/sheets.elf
+RICH_ELFS := $(USER_DIR)/writer.elf $(USER_DIR)/slides.elf
+DOCUMENT_ELFS := $(USER_DIR)/notepad.elf $(USER_DIR)/sheets.elf $(RICH_ELFS)
 APP_ELFS := $(USER_DIR)/files.elf $(USER_DIR)/calculator.elf \
             $(USER_DIR)/tasks.elf $(USER_DIR)/settings.elf $(USER_DIR)/calendar.elf \
             $(DOCUMENT_ELFS)
@@ -426,6 +427,10 @@ $(DOCUMENT_ELFS): $(USER_DIR)/document.o
 $(USER_DIR)/files.elf $(DOCUMENT_ELFS): $(USER_DIR)/lib/fs/path.o
 $(USER_DIR)/sheets.o: lib/office/sheet.h lib/number/decimal.h
 $(USER_DIR)/sheets.elf: $(USER_DIR)/lib/office/sheet.o $(USER_DIR)/lib/number/decimal.o
+$(USER_DIR)/rich_view.o: USER_CFLAGS += -I.
+$(USER_DIR)/rich_view.o $(RICH_ELFS:.elf=.o): user/lib/rich_view.h user/lib/app.h user/lib/window.h \
+	user/lib/canvas.h user/lib/icons.h lib/font/font.h lib/office/rich.h lib/text/key_codes.h
+$(RICH_ELFS): $(USER_DIR)/rich_view.o $(USER_DIR)/lib/office/rich.o
 $(USER_DIR)/notepad.elf: $(USER_DIR)/lib/text/text_editor.o
 $(USER_DIR)/calculator.elf: $(USER_DIR)/lib/number/decimal.o
 $(USER_DIR)/calendar.elf: $(USER_DIR)/lib/time/calendar.o
@@ -534,6 +539,10 @@ test-desk: $(ISO_IMAGE)
 # desk's applications: files, notepad, calculator, tasks and settings.
 test-apps: $(ISO_IMAGE)
 	$(BOOT_TEST) --case apps --iso $(ISO_IMAGE)
+
+# desk's Writer and Slides.
+test-office: $(ISO_IMAGE)
+	$(BOOT_TEST) --case office --iso $(ISO_IMAGE)
 
 # The network on a virtio-net card in place of the e1000e.
 test-virtio: $(ISO_IMAGE)

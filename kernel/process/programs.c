@@ -56,6 +56,8 @@ DECLARE(tasks);
 DECLARE(settings);
 DECLARE(calendar);
 DECLARE(sheets);
+DECLARE(writer);
+DECLARE(slides);
 
 #define PROGRAM(name)                                                                              \
     {                                                                                              \
@@ -72,7 +74,7 @@ const struct program programs[] = {
     PROGRAM(sandbox),  PROGRAM(chmod),   PROGRAM(whoami),     PROGRAM(fuzz),    PROGRAM(httpd),
     PROGRAM(udp),      PROGRAM(ping),    PROGRAM(nc),         PROGRAM(desk),    PROGRAM(paint),
     PROGRAM(files),    PROGRAM(notepad), PROGRAM(calculator), PROGRAM(tasks),   PROGRAM(settings),
-    PROGRAM(calendar), PROGRAM(sheets),
+    PROGRAM(calendar), PROGRAM(sheets),  PROGRAM(writer),     PROGRAM(slides),
 };
 
 const size_t program_count = sizeof programs / sizeof programs[0];

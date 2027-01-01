@@ -39,6 +39,8 @@ PROGRAM tasks
 PROGRAM settings
 PROGRAM calendar
 PROGRAM sheets
+PROGRAM writer
+PROGRAM slides
 PROGRAM chmod
 PROGRAM whoami
 PROGRAM copy

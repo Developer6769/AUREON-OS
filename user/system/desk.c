@@ -454,7 +454,7 @@ static char battery[24]; /* as /proc/battery has it: "87 charging" or "none" */
 
 /* What Start lists: these first, then what else is in /bin. */
 #define APPS_MAX 80
-#define PINNED   9
+#define PINNED   11
 static struct app {
     char label[24], name[24]; /* what it is called; in /bin */
     enum icon icon;
@@ -464,7 +464,8 @@ static struct app {
     {"Notepad", "notepad", ICON_NOTEPAD, 0},    {"Calculator", "calculator", ICON_CALCULATOR, 0},
     {"Paint", "paint", ICON_PAINT, 0},          {"Task Manager", "tasks", ICON_TASKS, 1},
     {"Settings", "settings", ICON_SETTINGS, 1}, {"Calendar", "calendar", ICON_CALENDAR, 1},
-    {"Sheets", "sheets", ICON_SHEETS, 0}};
+    {"Writer", "writer", ICON_WRITER, 0},       {"Sheets", "sheets", ICON_SHEETS, 0},
+    {"Slides", "slides", ICON_SLIDES, 0}};
 static int app_count = PINNED;
 
 static const struct app *app_named(const char *name)
@@ -492,7 +493,9 @@ static const struct shortcut {
     {"Tasks", "tasks", ICON_TASKS, NULL},
     {"Monitor", "tasks", ICON_MONITOR, "monitor"},
     {"Settings", "settings", ICON_SETTINGS, NULL},
+    {"Writer", "writer", ICON_WRITER, NULL},
     {"Sheets", "sheets", ICON_SHEETS, NULL},
+    {"Slides", "slides", ICON_SLIDES, NULL},
     {"Starfall", "starfall", ICON_STARFALL, NULL},
     {"Worm", "worm", ICON_WORM, NULL},
     {"Life", "life", ICON_LIFE, NULL},
@@ -1186,7 +1189,7 @@ static void draw_start(void)
                     colors.text);
     }
     if (searched_length == 0) {
-        canvas_text(&canvas, interface, m.x + 36, app_place(2 * COLUMNS_IN).y + 12, m.w - 72,
+        canvas_text(&canvas, interface, m.x + 130, m.y + 76, m.w - 160,
                     "The other programs in /bin are found by name.", colors.dim);
     }
     canvas_fill(&canvas, m.x + 1, m.y + m.h - 60, m.w - 2, 1, colors.border);
@@ -2116,9 +2119,11 @@ static void open_path(const char *path)
     if (runs) {
         open_program(path, NULL);
     } else {
-        open_program(info.directory            ? "/bin/files"
-                     : ends_with(path, ".csv") ? "/bin/sheets"
-                                               : "/bin/notepad",
+        open_program(info.directory                  ? "/bin/files"
+                     : ends_with(path, ".csv")       ? "/bin/sheets"
+                     : ends_with(path, ".slides.md") ? "/bin/slides"
+                     : ends_with(path, ".md")        ? "/bin/writer"
+                                                     : "/bin/notepad",
                      path);
     }
 }
